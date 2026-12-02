@@ -2,6 +2,7 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('omni', {
+  issueReport: (action, title, body) => ipcRenderer.invoke('issue-report', action, title, body),
   iosInterfaces: () => ipcRenderer.invoke('ios-interfaces'),
   iosPair: address => ipcRenderer.invoke('ios-pair',address),
   iosStop: id => ipcRenderer.invoke('ios-stop',id),

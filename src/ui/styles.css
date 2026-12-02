@@ -217,3 +217,10 @@ body{grid-template-rows:auto 1fr auto auto}
 #settings-form .checkbox{display:flex;gap:10px;align-items:center;min-height:36px;padding:5px 0}
 #settings-form input[type=checkbox]{accent-color:var(--mint);width:17px;height:17px;flex-shrink:0}
 #settings-form>.guide-card>p{margin-top:12px}
+
+#issue-form { display: grid; gap: 12px; margin-block: 16px; }
+#issue-form label { display: block; }
+#issue-form textarea, #issue-form input[name="title"] { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }
+#issue-form textarea { resize: vertical; }
+#issue-form summary { cursor: pointer; }
+#issue-form [role="status"] { overflow-wrap: anywhere; user-select: text; }

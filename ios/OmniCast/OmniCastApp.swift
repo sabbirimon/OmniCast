@@ -51,6 +51,7 @@ private struct StudioView: View {
                         Text("End the broadcast with the screen recording indicator or Control Center.")
                     }
                 }
+                Link("Report an issue on GitHub", destination: URL(string: "https://github.com/sabbirimon/OmniCast/issues/new")!)
                 if !feedback.isEmpty { Text(feedback).accessibilityLabel(feedback) }
             }
             .navigationTitle("OmniCast Mobile")

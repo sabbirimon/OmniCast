@@ -1,0 +1,35 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {createReporter} = require('../src/issue-report.cjs');
+
+test('optional public issue drafts and minimal opt-in crash reporting', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-report-'));
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const sent = [], opened = [];
+  const reporter = createReporter({dir, version:'fixture', send: (...args) => sent.push(args), openExternal: url => opened.push(url)});
+  const {handle, record} = reporter;
+  record('Renderer crash');
+  await handle('flush');
+  assert.equal(await handle('status'), 'false');
+  assert.equal(sent.length, 0);
+  await handle('browser', 'Broken image & photo', 'Approved log only');
+  assert.equal(new URL(opened[0]).searchParams.get('title'), 'Broken image & photo');
+  await handle('submit', 'Issue title', 'Only this log');
+  assert.deepEqual(sent[0], ['Issue title','Only this log']);
+  await assert.rejects(handle('submit', '', 'details'));
+  await handle('enable');
+  record('Private path or stack');
+  await handle('flush');
+  assert.equal(sent.length, 1);
+  record('Renderer crash');
+  await handle('flush');
+  assert.deepEqual(sent[1], ['Automatic crash report', 'OmniCast fixture\nPlatform: ' + process.platform + '\nCategory: Renderer crash']);
+  record('Renderer crash');
+  await handle('flush');
+  assert.equal(sent.length, 2);
+  await handle('disable');
+  assert.deepEqual(fs.readdirSync(dir), []);
+});

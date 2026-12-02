@@ -761,6 +761,9 @@ fun DeviceListScreen(
             AlertDialog(
                 onDismissRequest = { showInfoDialog = false },
                 title = { Text("About OmniCast Mobile") },
+                dismissButton = {
+                    TextButton(onClick = { uriHandler.openUri("https://github.com/sabbirimon/OmniCast/issues/new") }) { Text("Report an issue") }
+                },
                 text = {
                     ClickableText(
                         text = annotated,

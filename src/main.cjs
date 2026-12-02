@@ -1379,6 +1379,7 @@ function handle(name, handler) {
   });
 }
 
+let reporter;
 function openWindow() {
   window = new BrowserWindow({
     width: 1030, height: 760, minWidth: 745, minHeight: 580, show: false,
@@ -1387,7 +1388,10 @@ function openWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
   window.removeMenu();
-  window.webContents.on('render-process-gone', () => { stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure'].includes(details.reason)) reporter.record('Renderer crash');
+    stopGroupMirror(); liveWall.stop(); stopAppleReceivers();
+  });
   window.webContents.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) { stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); }
   });
@@ -1408,6 +1412,13 @@ if (!app.requestSingleInstanceLock()) {
     if (window && !window.isDestroyed()) { window.restore(); window.focus(); }
   });
   app.whenReady().then(() => {
+    reporter = require('./issue-report.cjs').createReporter({
+      dir: path.join(app.getPath('userData'), 'issue-reporting'), version: app.getVersion(), openExternal: url => shell.openExternal(url)
+    });
+    process.on('uncaughtExceptionMonitor', () => reporter.record('Main process failure'));
+    handle('issue-report', (action, title, body) => action === 'activity'
+      ? events.slice(0, 20).map(event => [new Date(event.time).toISOString(), event.type, event.message].join(' · ')).join('\n')
+      : reporter.handle(action, title, body));
     if (app.dock) app.dock.setIcon(nativeImage.createFromPath(path.join(__dirname, 'ui', 'omnicast.png')));
     stateFile = path.join(app.getPath('userData'), 'devices.json');
     callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg });
