@@ -9,7 +9,7 @@
     <string name="status_pushing">Pushing server…</string>
     <string name="status_starting">Starting server…</string>
     <string name="status_streaming">Streaming</string>
-    <string name="error_no_server">scrcpy-server not found in assets.\nBuild it first:\n  ./gradlew :server:assembleRelease</string>
+    <string name="error_no_server">The Android mirror server is missing. Reinstall OmniCast Mobile.</string>
     <string name="error_connection">Connection failed: %1$s</string>
     <string name="trust_prompt">Tap "Allow" on the target device to trust this connection.</string>
 </resources>

@@ -4,9 +4,11 @@ OmniCast controls a physical Android phone. Android still runs and renders the g
 
 ## Available in the desktop preview
 
-Use **Settings → Use gaming defaults**, then **Save settings** and start **Mirror & Control**. This enables physical keyboard and mouse emulation through UHID, gamepad forwarding, and keep awake. Start with USB, a 60 fps cap, and H.264. Settings also offers 90 or 120 fps and other encoders when the phone supports them. Select software decoding if a driver or graphics device has trouble with hardware decoding. Scrcpy's pointer-capture shortcut releases the mouse back to the computer.
+Use **Settings → Use gaming defaults**, then **Save settings** and start **Mirror & Control**. This enables physical keyboard and mouse emulation through UHID, gamepad forwarding, and keep awake. Start with USB, a 60 fps cap, and H.264. Settings also offers 90 or 120 fps and other encoders when the phone supports them. Select software decoding if a driver or graphics device has trouble with hardware decoding. The mirror's pointer-capture shortcut releases the mouse back to the computer.
 
 Games that already accept Android keyboard, mouse, or gamepad input can use these devices directly. Frame rate depends on the game, phone display, encoder, and computer decoder.
+
+**Group control → Keyboard tap shortcuts** supports placing letter and digit bindings on a lead screenshot. One focused keypress sends a tap to each selected phone. This mode is suited to discrete taps. Sustained game input and directional-pad handling are part of the work below.
 
 ## Per-game profiles and touch mapping
 
@@ -17,3 +19,5 @@ Games that already accept Android keyboard, mouse, or gamepad input can use thes
 5. Verify with games that use native HID and games that only accept touch. Measure input latency separately from encoder output delay over USB and Wi-Fi. Verify that disconnect, focus loss, and app switches release all pressed keys and touch pointers.
 
 This plan covers input mapping. It does not add an Android emulator or install games.
+
+Mapped letter and digit shortcuts also work when a live wall tile has focus. The tile uses the lead phone’s normalized target positions. **Sync touch to group** selects whether the mapped tap goes to the tile or the group.

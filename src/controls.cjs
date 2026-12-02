@@ -14,6 +14,7 @@ const library = [
   key('back', 'Navigation', '←', 'Back', 'BACK', true),
   key('home', 'Navigation', '⌂', 'Home', 'HOME', true),
   key('recents', 'Navigation', '≡', 'Recents', 'APP_SWITCH', true),
+  { id: 'clearRecents', group: 'Navigation', icon: '×', label: 'Close all apps', standard: true },
   key('menu', 'Navigation', '☰', 'Menu', 'MENU'),
   key('search', 'Navigation', '⌕', 'Search', 'SEARCH'),
   key('up', 'Navigation', '↑', 'Up', 'DPAD_UP'),

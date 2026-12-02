@@ -6,7 +6,7 @@ const { isIP } = require('node:net');
 const path = require('node:path');
 
 const deviceStates = new Set(['device', 'offline', 'unauthorized', 'authorizing', 'connecting', 'recovery', 'sideload', 'bootloader', 'no']);
-const audioModes = new Set(['off', 'output', 'mic']);
+const audioModes = new Set(['off', 'output', 'mic', 'voice-call', 'voice-call-uplink', 'voice-call-downlink']);
 const { normalizePreferences } = require('./preferences.cjs');
 
 function readDevices(output) {
@@ -77,6 +77,9 @@ function findTools(resources) {
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const home = process.env.HOME || process.env.USERPROFILE || '';
   const bundled = path.join(resources, 'tools');
+  const bundledMirror = process.platform === 'darwin'
+    ? path.join(bundled, 'OmniCast Mirror.app', 'Contents', 'MacOS', 'omnicast-mirror')
+    : path.join(bundled, 'omnicast-mirror' + suffix);
   const developmentBundle = path.join(__dirname, '..', '.cache', 'engines', process.platform + '-' + process.arch, 'tools');
   const base = [
     path.join(home, 'Library', 'Android', 'sdk', 'platform-tools'),
@@ -94,10 +97,16 @@ function findTools(resources) {
     });
   }
   const adb = firstExecutable('adb', [...base, bundled, developmentBundle, gui], process.env.ADB);
-  const scrcpy = firstExecutable('scrcpy', [bundled, developmentBundle, ...base, gui], process.env.SCRCPY);
-  if (!adb || !scrcpy) throw new Error('OmniCast could not find ADB and scrcpy. Re-extract the full app or install both tools.');
-  const server = path.join(path.dirname(scrcpy), 'scrcpy-server');
-  const env = { ...process.env, ADB: adb };
+  const builtMirror = path.join(developmentBundle, 'omnicast-mirror' + suffix);
+  const custom = firstExecutable('omnicast-mirror', [], process.env.OMNICAST_MIRROR_BINARY)
+    || firstExecutable('omnicast-mirror', [], bundledMirror)
+    || firstExecutable('omnicast-mirror', [], builtMirror);
+  const scrcpy = firstExecutable('scrcpy', [bundled, developmentBundle, ...base, gui], process.env.OMNICAST_MIRROR_BINARY || process.env.SCRCPY || custom);
+  if (!adb || !scrcpy) throw new Error('OmniCast could not find ADB and its mirror engine. Re-extract the full app or configure the development tools.');
+  const engineResources = scrcpy === bundledMirror ? bundled : path.dirname(scrcpy);
+  const server = path.join(engineResources, 'scrcpy-server');
+  const env = { ...process.env, ADB: adb, SDL_APP_NAME: 'OmniCast Mirror', SDL_APP_ID: 'com.omnicast.mirror' };
+  if (scrcpy === bundledMirror) env.SCRCPY_ICON_DIR = bundled;
   try { accessSync(server, constants.R_OK); env.SCRCPY_SERVER_PATH = server; } catch { /* System scrcpy knows its server path. */ }
   return { adb, scrcpy, env };
 }
@@ -113,7 +122,11 @@ function run(file, args, { env, input, timeout = 6_000 } = {}) {
     child.once('error', reject);
     child.once('close', (code, signal) => {
       if (signal) reject(new Error('The device did not respond in time. Try again.'));
-      else if (code !== 0) reject(new Error(output.trim().slice(-360) || 'The device command failed.'));
+      else if (code !== 0) {
+        const error = new Error(output.trim().slice(-360) || 'The device command failed.');
+        error.output = output.trim();
+        reject(error);
+      }
       else resolve(output.trim());
     });
     child.stdin.end(input);
@@ -153,7 +166,11 @@ function mirrorArgs(serial, title, options) {
   }
   if (options.record) {
     args.push('--record=' + options.record);
-    if (audio !== 'off') args.push('--audio-codec=aac');
+    if (audio !== 'off') {
+      args.push('--audio-codec=aac');
+      if (!options.callCapture) args.push('--require-audio');
+    }
+    if (options.callCapture) args.push('--no-audio-playback');
   }
   if (options.audioOnly) args.push('--no-video', '--no-playback');
   else if (options.camera) args.push('--video-source=camera', '--camera-facing=' + options.camera);

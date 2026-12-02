@@ -186,12 +186,7 @@ class ScrcpySession private constructor(
             return runCatching {
                 context.assets.open(SERVER_ASSET).use { it.readBytes() }
             }.getOrElse {
-                throw IOException(
-                    "scrcpy-server not found in app assets.\n" +
-                    "Build it first:\n" +
-                    "  cd /path/to/scrcpy && ./gradlew :server:assembleRelease\n" +
-                    "Then rebuild this app."
-                )
+                throw IOException("The Android mirror server is missing. Reinstall the complete OmniCast Mobile app.")
             }
         }
 

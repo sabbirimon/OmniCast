@@ -8,7 +8,8 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const cache = path.join(root, '.cache');
-const dist = path.join(root, 'dist');
+const dist = process.env.OMNICAST_OUTPUT_DIRECTORY
+  ? path.resolve(process.env.OMNICAST_OUTPUT_DIRECTORY) : path.join(root, 'dist');
 const manifest = require('../package.json');
 const version = manifest.devDependencies.electron;
 const engine = '5.0.1';
@@ -18,6 +19,13 @@ const platforms = {
     archive: 'scrcpy-macos-x86_64-v5.0.1.tar.gz',
     sha: '31a5467a9e907f162b093267cbbab1276b15c6e709c2ea8159566a8d165beb50',
     title: 'macOS-Intel', extension: 'zip',
+  },
+  'darwin-arm64': {
+    platform: 'darwin', arch: 'arm64',
+    electron: '25ae0ce40ee462433c1029b8fcc485949fc8a89394b62b70887d7793898edc89',
+    archive: 'scrcpy-macos-aarch64-v5.0.1.tar.gz',
+    sha: '33611e51977a8289e2e124b220f727895181ef2eb9060e0987a4dc2db9cf0d6b',
+    title: 'macOS-Apple-Silicon', extension: 'zip',
   },
   win32: {
     electron: '49dd2d3875944f08de03d34595cd30093c588b9edcabb41a0ac481028a3a5a8a',
@@ -53,10 +61,52 @@ async function download(asset, url, sha) {
   return target;
 }
 
-async function packagePlatform(platform) {
-  const config = platforms[platform];
-  if (!config) throw new Error('Choose darwin, win32, or linux.');
-  const electronArchive = 'electron-v' + version + '-' + platform + '-x64.zip';
+function stageMirror(tools, platform, arch) {
+  const base = platform === 'win32' ? 'scrcpy.exe' : 'scrcpy';
+  const original = path.join(tools, base);
+  const cached = path.join(cache, 'engines', platform + '-' + arch, 'tools', 'omnicast-mirror' + (platform === 'win32' ? '.exe' : ''));
+  const build = process.env['OMNICAST_MIRROR_BINARY_' + platform.toUpperCase() + '_' + arch.toUpperCase()]
+    || (arch === 'x64' && process.env['OMNICAST_MIRROR_BINARY_' + platform.toUpperCase()])
+    || (platform === process.platform && arch === process.arch && process.env.OMNICAST_MIRROR_BINARY)
+    || (fs.existsSync(cached) && cached);
+  if (platform === 'darwin') execute('lipo', [build || original, '-verify_arch', arch === 'arm64' ? 'arm64' : 'x86_64']);
+  if (build) {
+    fs.copyFileSync(build, original);
+    fs.copyFileSync(path.join(root, 'docs', 'SCRCPY.md'), path.join(tools, 'OmniCast-Mirror-credits.md'));
+  }
+  fs.copyFileSync(path.join(root, 'src', 'ui', 'omnicast.png'), path.join(tools, 'scrcpy.png'));
+  if (platform !== 'darwin') {
+    fs.renameSync(original, path.join(tools, 'omnicast-mirror' + (platform === 'win32' ? '.exe' : '')));
+    return;
+  }
+
+  const mirror = path.join(tools, 'OmniCast Mirror.app');
+  const contents = path.join(mirror, 'Contents');
+  fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+  fs.mkdirSync(path.join(contents, 'Resources'));
+  fs.renameSync(original, path.join(contents, 'MacOS', 'omnicast-mirror'));
+  fs.copyFileSync(path.join(root, 'assets', 'omnicast.icns'), path.join(contents, 'Resources', 'omnicast.icns'));
+  fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.omnicast.mirror</string>
+  <key>CFBundleName</key><string>OmniCast Mirror</string>
+  <key>CFBundleDisplayName</key><string>OmniCast Mirror</string>
+  <key>CFBundleExecutable</key><string>omnicast-mirror</string>
+  <key>CFBundleIconFile</key><string>omnicast.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${manifest.version}</string>
+  <key>CFBundleVersion</key><string>${manifest.version}</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>\n`);
+  if (process.platform === 'darwin') execute('codesign', ['--force', '--sign', '-', mirror]);
+}
+
+async function packagePlatform(target) {
+  const config = platforms[target];
+  if (!config) throw new Error('Choose ' + Object.keys(platforms).join(', ') + '.');
+  const { platform = target, arch = 'x64' } = config;
+  const electronArchive = 'electron-v' + version + '-' + platform + '-' + arch + '.zip';
   await download(electronArchive, 'https://github.com/electron/electron/releases/download/v' + version + '/' + electronArchive, config.electron);
   const engineArchive = await download(config.archive, 'https://github.com/Genymobile/scrcpy/releases/download/v' + engine + '/' + config.archive, config.sha);
   const unpack = fs.mkdtempSync(path.join(cache, platform + '-'));
@@ -66,6 +116,7 @@ async function packagePlatform(platform) {
     const tools = path.join(unpack, 'tools');
     const engineFolder = fs.readdirSync(unpack).find((name) => name.startsWith('scrcpy-'));
     fs.renameSync(path.join(unpack, engineFolder), tools);
+    stageMirror(tools, platform, arch);
     if (platform === 'win32') {
       execute('go', ['build', '-trimpath', '-o', path.join(tools, 'mirror-host.exe'), path.join(root, 'scripts', 'mirror-host-windows.go')], {
         env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
@@ -82,7 +133,7 @@ async function packagePlatform(platform) {
       description: manifest.description, main: manifest.main, dependencies: manifest.dependencies,
     }));
     const [bundle] = await packager({
-      dir: source, name: 'OmniCast', platform, arch: 'x64', electronVersion: version,
+      dir: source, name: 'OmniCast', platform, arch, electronVersion: version,
       electronZipDir: cache, extraResource: tools, out: dist, overwrite: true,
       asar: true, prune: false,
       icon: platform === 'linux' ? undefined : path.join(root, 'assets', 'omnicast.' + (platform === 'darwin' ? 'icns' : 'ico')),

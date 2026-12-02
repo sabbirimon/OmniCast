@@ -15,6 +15,7 @@ async function createMeter() {
   const reservation = net.createServer();
   const forwardPort = await listen(reservation);
   const sockets = new Set();
+  let closed = false;
   let down = 0;
   let up = 0;
   let sampled = { down: 0, up: 0, time: Date.now(), rate: { down: 0, up: 0, live: false } };
@@ -51,6 +52,8 @@ async function createMeter() {
       return sampled.rate;
     },
     close() {
+      if (closed) return;
+      closed = true;
       for (const socket of sockets) socket.destroy();
       proxy.close();
     },

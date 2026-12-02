@@ -13,7 +13,7 @@ const createNewConsole = 0x00000010
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "Missing scrcpy executable.")
+		fmt.Fprintln(os.Stderr, "Missing OmniCast Mirror executable.")
 		os.Exit(1)
 	}
 	child := exec.Command(os.Args[1], os.Args[2:]...)

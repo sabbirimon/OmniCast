@@ -1,0 +1,494 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1D363BB41260C347B862CD47 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C79CC7B355C7A31D9BC7949 /* Foundation.framework */; };
+		2680D0FD731CA987DECC0ADF /* PairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5694E310121912AA88306E4 /* PairingStore.swift */; };
+		50184A90AB8B08E93C3E1D75 /* Broadcast.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7A11CF1795D83CAC388FADF9 /* Broadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		64D1F2DD95BE5C6700DFD8B4 /* StudioConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DA7042B96E158440E3B073 /* StudioConnection.swift */; };
+		7ABD155B3FE48066D470FF56 /* StudioConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DA7042B96E158440E3B073 /* StudioConnection.swift */; };
+		8C1D35F6E3BFB3A3CB43CFFF /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C79CC7B355C7A31D9BC7949 /* Foundation.framework */; };
+		9F4282372FA2A601BFA4FAAA /* OmniCastApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC6504E8AD72B3790ABCCA7C /* OmniCastApp.swift */; };
+		E06E4B6FB3DC903262CDC7D6 /* PairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5694E310121912AA88306E4 /* PairingStore.swift */; };
+		E9B8FAB1919C4A494BF94087 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CB92ED644D85FE7F2FA7266 /* SampleHandler.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B719499A6C7A86D1623122F5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1CA8B303E6214DB2E5BC59BD /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4CF4597BB41133DCB8BD6E3A;
+			remoteInfo = Broadcast;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8D52408A43036F4EE8576993 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				50184A90AB8B08E93C3E1D75 /* Broadcast.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		15DA7042B96E158440E3B073 /* StudioConnection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudioConnection.swift; sourceTree = "<group>"; };
+		2BBFC7F79FFA3F9FEABB24B2 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		3CB92ED644D85FE7F2FA7266 /* SampleHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		61FC286310A02069327AEF5B /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6C79CC7B355C7A31D9BC7949 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		7A11CF1795D83CAC388FADF9 /* Broadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Broadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A17B2D8D63A357CDCCFC1F47 /* OmniCast.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = OmniCast.entitlements; sourceTree = "<group>"; };
+		AC6990F32370E0274D10E992 /* OmniCastMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OmniCastMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C5694E310121912AA88306E4 /* PairingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairingStore.swift; sourceTree = "<group>"; };
+		E4B4EDF88133A44F7C433064 /* Broadcast.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Broadcast.entitlements; sourceTree = "<group>"; };
+		FC6504E8AD72B3790ABCCA7C /* OmniCastApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OmniCastApp.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1D2007DB65CDF65D80366827 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8C1D35F6E3BFB3A3CB43CFFF /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C5D5971E592390E00AB10D41 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D363BB41260C347B862CD47 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		04A6ECD855390FD8617D0577 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AC6990F32370E0274D10E992 /* OmniCastMobile.app */,
+				7A11CF1795D83CAC388FADF9 /* Broadcast.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		66751DE20E1A7ADECEF55152 = {
+			isa = PBXGroup;
+			children = (
+				04A6ECD855390FD8617D0577 /* Products */,
+				7ABCF985CB8B30EC56A00579 /* Frameworks */,
+				B38FAECF5DDB85C87E9854C4 /* Shared */,
+				F1B30F0FC56B8C51C8F7304B /* OmniCast */,
+				7689C4EC7BCD2D9759F95F84 /* Broadcast */,
+			);
+			sourceTree = "<group>";
+		};
+		7689C4EC7BCD2D9759F95F84 /* Broadcast */ = {
+			isa = PBXGroup;
+			children = (
+				E4B4EDF88133A44F7C433064 /* Broadcast.entitlements */,
+				61FC286310A02069327AEF5B /* Info.plist */,
+				3CB92ED644D85FE7F2FA7266 /* SampleHandler.swift */,
+			);
+			name = Broadcast;
+			path = Broadcast;
+			sourceTree = "<group>";
+		};
+		7ABCF985CB8B30EC56A00579 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				EED168B4D6289C36DFD0F5A5 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		B38FAECF5DDB85C87E9854C4 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				C5694E310121912AA88306E4 /* PairingStore.swift */,
+				15DA7042B96E158440E3B073 /* StudioConnection.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		EED168B4D6289C36DFD0F5A5 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				6C79CC7B355C7A31D9BC7949 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		F1B30F0FC56B8C51C8F7304B /* OmniCast */ = {
+			isa = PBXGroup;
+			children = (
+				2BBFC7F79FFA3F9FEABB24B2 /* Info.plist */,
+				A17B2D8D63A357CDCCFC1F47 /* OmniCast.entitlements */,
+				FC6504E8AD72B3790ABCCA7C /* OmniCastApp.swift */,
+			);
+			name = OmniCast;
+			path = OmniCast;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3B3F12EE65359C1352CA7BC3 /* OmniCastMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8FF69BAB7C950AFB08E22A95 /* Build configuration list for PBXNativeTarget "OmniCastMobile" */;
+			buildPhases = (
+				5E4885CBB36071DD01F8CEB7 /* Sources */,
+				C5D5971E592390E00AB10D41 /* Frameworks */,
+				E921FC6A508072C36C02E688 /* Resources */,
+				8D52408A43036F4EE8576993 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7DA966F2CEED47E0FC785FB6 /* PBXTargetDependency */,
+			);
+			name = OmniCastMobile;
+			productName = OmniCastMobile;
+			productReference = AC6990F32370E0274D10E992 /* OmniCastMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4CF4597BB41133DCB8BD6E3A /* Broadcast */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5806B0F200EB86C78785CC22 /* Build configuration list for PBXNativeTarget "Broadcast" */;
+			buildPhases = (
+				11050FF905847C2E3D274D7C /* Sources */,
+				1D2007DB65CDF65D80366827 /* Frameworks */,
+				6349360FE79B7D6D8462682E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Broadcast;
+			productName = Broadcast;
+			productReference = 7A11CF1795D83CAC388FADF9 /* Broadcast.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1CA8B303E6214DB2E5BC59BD /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = E9320A7A566EE5A74F4D9C59 /* Build configuration list for PBXProject "OmniCastMobile" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 66751DE20E1A7ADECEF55152;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
+			productRefGroup = 04A6ECD855390FD8617D0577 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3B3F12EE65359C1352CA7BC3 /* OmniCastMobile */,
+				4CF4597BB41133DCB8BD6E3A /* Broadcast */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6349360FE79B7D6D8462682E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E921FC6A508072C36C02E688 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		11050FF905847C2E3D274D7C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E06E4B6FB3DC903262CDC7D6 /* PairingStore.swift in Sources */,
+				64D1F2DD95BE5C6700DFD8B4 /* StudioConnection.swift in Sources */,
+				E9B8FAB1919C4A494BF94087 /* SampleHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E4885CBB36071DD01F8CEB7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2680D0FD731CA987DECC0ADF /* PairingStore.swift in Sources */,
+				7ABD155B3FE48066D470FF56 /* StudioConnection.swift in Sources */,
+				9F4282372FA2A601BFA4FAAA /* OmniCastApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7DA966F2CEED47E0FC785FB6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Broadcast;
+			target = 4CF4597BB41133DCB8BD6E3A /* Broadcast */;
+			targetProxy = B719499A6C7A86D1623122F5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1814444D552D5EA9F14A24CA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = OmniCast/OmniCast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = OmniCast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OMNICAST_BUNDLE_ID)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		37D76C457F250E15CC395DA2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = OmniCast/OmniCast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = OmniCast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OMNICAST_BUNDLE_ID)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		436B2022701B817D1EC190CC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Broadcast/Broadcast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Broadcast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OMNICAST_BUNDLE_ID).Broadcast";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		46BDCC2EF15BD4CD35495826 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				OMNICAST_APP_GROUP = group.com.omnicast.ios;
+				OMNICAST_BUNDLE_ID = com.omnicast.ios;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		69A9B3F3D82E6C9AB5EAF818 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OMNICAST_APP_GROUP = group.com.omnicast.ios;
+				OMNICAST_BUNDLE_ID = com.omnicast.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E1ECAC99118905D1A1E6E4F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Broadcast/Broadcast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Broadcast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OMNICAST_BUNDLE_ID).Broadcast";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5806B0F200EB86C78785CC22 /* Build configuration list for PBXNativeTarget "Broadcast" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E1ECAC99118905D1A1E6E4F1 /* Release */,
+				436B2022701B817D1EC190CC /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8FF69BAB7C950AFB08E22A95 /* Build configuration list for PBXNativeTarget "OmniCastMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				37D76C457F250E15CC395DA2 /* Release */,
+				1814444D552D5EA9F14A24CA /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E9320A7A566EE5A74F4D9C59 /* Build configuration list for PBXProject "OmniCastMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				46BDCC2EF15BD4CD35495826 /* Debug */,
+				69A9B3F3D82E6C9AB5EAF818 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1CA8B303E6214DB2E5BC59BD /* Project object */;
+}

@@ -1,11 +1,15 @@
 'use strict';
 
+const { findModel } = require('./model-database.cjs');
+
 const samsungPhotos = 'https://images.samsung.com/is/image/samsung/p6pim/ca/2401/gallery/';
 const googlePhotos = 'https://lh3.googleusercontent.com/';
 const oneplusPhotos = 'https://oasis.opstatics.com/content/dam/oasis/page/';
 const modelGroups = [
   { models: ['A202SH'], title: 'AQUOS R7', style: 'aquos', brand: 'Sharp', photo: 'https://jp.sharp/products/aquos-r7/s/images/img_spec_color_black.png' },
   { models: ['SH-52C'], title: 'AQUOS R7', style: 'aquos', brand: 'Sharp', photo: 'https://jp.sharp/products/aquos-r7/d/images/img_spec_color_black.png' },
+  { models: ['M2101K7AI', 'M2101K7AG', 'Redmi Note 10'], title: 'Redmi Note 10', brand: 'Xiaomi', retailBrand: 'Redmi',
+    photo: 'https://i01.appmifile.com/v1/MI_18455B3E4DA706226CF7535A58E875F0267/pms_1666350692.95218417.png' },
   { models: ['SM-A207F', 'SM-A207F/DS', 'Galaxy A20s'], title: 'Galaxy A20s', style: 'galaxy', brand: 'Samsung',
     photo: 'https://images.samsung.com/is/image/samsung/es-galaxy-a20s-sm-a207fzkdeub-front-thumb-263572451?fmt=png-alpha&wid=480' },
   { models: ['SM-S9210', 'SM-S921B', 'SM-S921B/DS', 'SM-S921N', 'SM-S921U', 'SM-S921U1', 'SM-S921W', 'Galaxy S24'],
@@ -31,17 +35,23 @@ const brands = [
   ['Xiaomi', 'xiaomi|redmi|poco'], ['Motorola', 'motorola|moto'], ['Sony', 'sony|xperia'],
   ['OPPO', 'oppo'], ['Honor', 'honor'], ['Huawei', 'huawei'], ['ASUS', 'asus'],
   ['Lenovo', 'lenovo'], ['vivo', 'vivo|iqoo'], ['Nokia', 'nokia|hmd'],
-].map(([name, value]) => [name, new RegExp('\\\\b(?:' + value + ')\\\\b', 'i')]);
+].map(([name, value]) => [name, new RegExp('\\b(?:' + value + ')\\b', 'i')]);
 
-function profile(model, manufacturer = '', form = '') {
+function profile(model, { manufacturer = '', form = '', retailBrand, device, marketingName } = {}, index = new Map()) {
   const exact = catalog.get((model || '').trim().toLowerCase());
-  if (exact) return exact;
-  const brand = brands.find(([, pattern]) => pattern.test(manufacturer) || pattern.test(model))?.[0]
-    || (/^SM-/i.test(model) ? 'Samsung' : /^Pixel\b/i.test(model) ? 'Google' : /aquos/i.test(model) ? 'Sharp' : manufacturer);
-  let style = { Sharp: 'aquos', Samsung: 'galaxy', Google: 'pixel' }[brand] || 'phone';
+  const indexed = findModel(index, model, { retailBrand, manufacturer, device });
+  const reported = marketingName?.trim();
+  const marketed = reported && reported.length <= 128 && !/^(?:null|unknown|android(?: device)?)$/i.test(reported)
+    && reported.toLowerCase() !== model.toLowerCase() ? reported : '';
+  const realBrand = exact?.retailBrand || indexed?.brand || retailBrand || manufacturer || exact?.brand || '';
+  const brand = exact?.brand || brands.find(([, pattern]) => pattern.test(realBrand) || pattern.test(manufacturer))?.[0]
+    || realBrand || (/^SM-/i.test(model) ? 'Samsung' : /^Pixel\b/i.test(model) ? 'Google' : /aquos/i.test(model) ? 'Sharp' : '');
+  let style = exact?.style || { Sharp: 'aquos', Samsung: 'galaxy', Google: 'pixel' }[brand] || 'phone';
   if (/tablet/i.test(form)) style = 'tablet';
-  if (/tv|television/i.test(form)) style = 'tv';
-  return { title: model, style, brand };
+  if (/\b(?:tv|television)\b/i.test(form)) style = 'tv';
+  const verifiedTitle = exact?.title || indexed?.title || marketed;
+  return { title: verifiedTitle || model, style, brand, retailBrand: realBrand, photo: exact?.photo || '',
+    catalogPhoto: Boolean(verifiedTitle && style !== 'tv') };
 }
 
 function logo(brand) {

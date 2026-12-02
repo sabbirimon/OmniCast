@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
-  <title>OmniCast</title>
+  <title>OmniCast Studio</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="xterm.css">
   <link rel="icon" href="omnicast.png">
@@ -12,16 +12,25 @@
   <script src="fit.js" defer></script>
   <script src="jsqr.js" defer></script>
   <script src="qrcode.js" defer></script>
+  <script src="wall-handoff.js" defer></script>
   <script src="renderer.js" defer></script>
+  <script src="talkback-ui.js" defer></script>
+  <script src="storage-ui.js" defer></script>
+  <script src="call-ui.js" defer></script>
+  <script src="ios-ui.js" defer></script>
+  <script src="group-ui.js" defer></script>
   <script src="adb-help.js" defer></script>
   <script src="adb-tools.js" defer></script>
   <script src="wireless-ui.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img class="brand-mark" src="omnicast.png" alt=""><span>OmniCast</span></div>
+    <div class="brand"><img class="brand-mark" src="omnicast.png" alt=""><span>OmniCast Studio</span></div>
     <nav aria-label="Main navigation" class="tabs">
       <button type="button" class="tab" data-page="devices" aria-current="page">Devices</button>
+      <button type="button" class="tab" data-page="groups">Group control</button>
+      <button type="button" class="tab" data-page="storage">Storage</button>
+      <button type="button" class="tab" data-page="calls">Call capture</button>
       <button type="button" class="tab" data-page="adb-tools">ADB tools</button>
       <button type="button" class="tab" data-page="logs">Logs</button>
       <button type="button" class="tab" data-page="setup">Setup guide</button>
@@ -44,6 +53,111 @@
       <button type="button" class="link sidebar-guide" data-page="setup">How to connect a phone <span aria-hidden="true">↗</span></button>
     </section>
     <section class="device-detail" id="device-detail" aria-label="Selected device"></section>
+  </main>
+
+  <main id="groups" class="page subpage" hidden>
+    <div class="page-intro"><h1>Group control</h1><p>Select phones to watch them side by side. Turn on Sync touch to group to control them together.</p></div>
+    <div class="group-layout">
+      <section class="guide-card group-members">
+        <div class="card-head"><h2>Devices</h2><button class="link" id="group-all">Select online</button></div>
+        <div id="group-members"></div>
+        <label class="search-label">Saved groups<select id="group-presets"></select></label>
+        <form id="group-save"><label class="search-label">Group name<input id="group-name" maxlength="48" required></label>
+          <div class="action-row"><button class="button secondary">Save group</button><button type="button" class="link" id="group-remove">Delete group</button></div></form>
+        <details class="batch-tools"><summary>Batch operations</summary><div class="action-row">
+          <button class="button secondary" data-batch="files">Send files</button><button class="button secondary" data-batch="install">Install APKs</button><button class="button secondary" data-batch="setup">Restore setup folder</button><button class="button secondary" data-batch="screens">Export screenshots</button>
+        </div><p>Choose standalone APKs, or restore an OmniCast backup. A setup folder can contain an APKs folder and shared folders such as Download or Documents.</p><label class="search-label">Android package ID<input id="batch-package" placeholder="com.example.app"></label>
+        <div class="action-row"><button class="button secondary" data-batch="launch">Launch app</button><button class="button secondary" data-batch="stop-app">Stop app</button></div></details>
+        <details class="batch-tools"><summary>Record and replay actions</summary>
+          <p>Record group navigation, text, and touch. Replay the sequence once on the selected phones. Saving a sequence stores its text on this computer.</p>
+          <div class="action-row"><button class="button secondary" id="routine-record">Record</button><button class="button secondary" id="routine-play">Replay</button><button class="link" id="routine-cancel">Stop replay</button></div>
+          <div class="group-inline"><input id="routine-name" aria-label="Sequence name" placeholder="Sequence name" maxlength="48"><button class="link" id="routine-save">Save</button></div>
+          <div class="group-inline"><select aria-label="Saved sequences" id="routine-list"></select><button class="link" id="routine-delete">Delete</button></div><div class="action-row"><button class="link" id="routine-import">Import sequence</button><button class="link" id="routine-export">Export sequence</button></div>
+          <label class="search-label">Schedule in local time<input type="datetime-local" id="task-time"></label>
+          <div class="action-row"><select id="task-repeat" aria-label="Task frequency"><option value="once">Once</option><option value="daily">Every 24 hours</option></select><button class="button secondary" id="task-add">Queue sequence</button></div>
+          <p>Leave the time empty to run next. Each task uses the phones selected when queued.</p><p id="routine-status" role="status"></p>
+        </details>
+        <details class="batch-tools" id="task-panel"><summary>Task queue</summary><div id="task-list"></div></details>
+        <p id="group-status" role="status"></p>
+        <ul id="group-results" aria-label="Last action results"></ul>
+      </section>
+    <section class="guide-card group-wall">
+      <div class="card-head"><h2>Live device wall</h2><span id="group-count"></span><div class="action-row"><button class="link" id="wall-overview" hidden>Show all screens</button><button class="link" id="wall-full">Full screen</button><button class="link" id="wall-refresh">Capture previews</button><button class="button primary" id="wall-live">Start live wall</button></div></div>
+      <div class="wall-options">
+        <label>Columns<select id="wall-columns"><option value="0">Auto</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option></select></label>
+        <label>Stream quality<select id="wall-quality"><option value="compact">Compact · 480p / 10 fps</option><option value="balanced" selected>Balanced · 720p / 20 fps</option><option value="detailed">Detailed · 1080p / 30 fps</option></select></label>
+        <label class="checkbox"><input type="checkbox" id="wall-sync" checked> Sync touch to group</label>
+        <button type="button" class="button secondary" data-group-key="clearRecents" title="Clear visible recent apps on every selected Android phone" disabled>Close all apps on selected phones</button>
+      </div>
+      <p id="wall-recents-status" role="status" hidden></p>
+      <p id="wall-status" role="status">Select Android phones or pair an iPhone or iPad.</p><p id="group-native-handoff" role="status" hidden></p><div id="wall-grid"></div><div id="apple-grid"></div>
+      <section id="group-controls-panel" aria-label="Selected phone controls">
+        <div class="card-head"><h3>Phone controls · selected phones</h3><button type="button" class="link" id="group-customize">Customize controls</button></div>
+        <div class="pad" id="group-controls-pad"></div>
+      </section>
+      <details class="batch-tools" id="apple-pair"><summary>Pair iPhone or iPad</summary>
+        <p>Connect both devices to the same network. The iPhone or iPad starts its own screen broadcast.</p>
+        <div class="group-inline"><select id="apple-interface" aria-label="Studio network interface"></select><button class="button secondary" id="apple-add">Create pairing link</button></div>
+      </details>
+    </section>
+      <details class="guide-card group-console"><summary>Lead snapshot, text &amp; keyboard mapping</summary>
+        <div class="card-head"><h2>Lead phone snapshot</h2></div>
+        <label class="search-label">Lead phone<select id="group-leader"></select></label>
+        <div class="group-stage"><p id="group-preview-note">Select an online phone to see its screen.</p><div class="group-canvas"><img id="group-screen" alt="Lead phone screen" draggable="false" hidden><div id="group-markers" aria-hidden="true"></div></div></div>
+        <div class="action-row"><button class="button primary" id="group-show-live">Start live video</button><button class="button secondary" id="group-full">Full screen</button><button class="button secondary" id="group-refresh">Refresh snapshot</button><button class="button secondary" id="lead-screen-check">Check screen</button><button class="button secondary" id="lead-talkback">Start TalkBack</button><button class="button secondary" id="group-native">Open tiled windows</button></div>
+        <p id="group-mode" hidden>Primary clicks, holds, and straight swipes in the mirror reach followers after release. Use the controls below for group navigation and text.</p>
+        <div class="action-row group-keys" aria-label="Group navigation">
+          <button class="button secondary" data-group-key="back">Back</button><button class="button secondary" data-group-key="home">Home</button><button class="button secondary" data-group-key="recents">Recents</button><button class="button secondary" data-group-key="clearRecents" title="Clear the recent-app list on the selected phones">Close all apps</button><button class="button secondary" data-group-key="wake">Wake</button><button class="button secondary" data-group-key="sleep">Sleep</button>
+        </div>
+        <form id="group-type" class="group-inline"><input id="group-text" maxlength="256" required aria-label="Text to send to selected phones" placeholder="Text to send to selected phones"><button class="button secondary">Send text</button></form>
+        <details id="group-map"><summary>Keyboard tap shortcuts</summary><p>Choose a key, then click its target on the preview. Press the mapped key on the preview or a live tile. Live tiles follow Sync touch to group.</p>
+          <div class="group-inline"><select aria-label="Shortcut key" id="group-map-key"></select><button class="button secondary" id="group-bind">Set target</button><button class="link" id="group-unbind">Remove</button></div><p id="group-bindings"></p></details>
+      </details>
+    </div>
+
+  </main>
+
+  <main id="storage" class="page subpage" hidden>
+    <div class="page-intro"><h1>Storage browser</h1><p>SocketSweep scans Android shared storage over authorized ADB. Browse and search the cached result without rescanning each folder. Android 12+ is required.</p></div>
+    <section class="guide-card">
+      <div class="options"><label>Android phone<select id="storage-device"></select></label><label>Scan folder<select id="storage-root"><option value="/sdcard">Shared storage</option><option value="/sdcard/Download">Downloads</option><option value="/sdcard/Documents">Documents</option><option value="/sdcard/Movies">Movies</option><option value="/sdcard/DCIM">Camera</option><option value="/sdcard/Music">Music</option><option value="/sdcard/Pictures">Pictures</option></select></label></div>
+      <div class="action-row"><button class="button primary" id="storage-scan">Scan storage</button><button class="button secondary" id="storage-cancel" disabled>Cancel scan</button><span id="storage-status" role="status">Choose a phone and scan a folder.</span></div>
+      <p><button type="button" class="link" data-project="socketsweep">SocketSweep project &amp; credits</button></p><p class="capture-note">The scan lists accessible shared files. Access errors are reported. Rescan to see changes made on the phone.</p>
+    </section>
+    <section class="guide-card"><form id="storage-create" class="group-inline"><input id="storage-folder-name" maxlength="100" aria-label="New folder name" placeholder="New folder name" required><button type="submit" id="storage-mkdir" class="button secondary" disabled>New folder</button></form><nav id="storage-breadcrumbs" class="action-row" aria-label="Storage folder"></nav>
+      <label class="search-label">Filter this folder<input id="storage-filter" type="search" placeholder="Filename or extension"></label>
+      <div id="storage-map" class="storage-map" aria-label="Largest folders and files"></div>
+      <div class="storage-table"><table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Action</th></tr></thead><tbody id="storage-files"></tbody></table></div><p id="storage-count"></p><button class="link" id="storage-more" hidden>Show more files</button>
+    </section>
+  </main>
+
+  <main id="calls" class="page subpage" hidden>
+    <div class="page-intro"><h1>Call capture</h1><p>Record the phone screen and available call audio over authorized ADB. Start and stop manually. Review a short test before relying on the recording.</p></div>
+    <section class="guide-card">
+      <div id="call-active"></div>
+      <form id="call-form">
+        <div class="options">
+          <label>Android phone<select id="call-device"></select></label>
+          <label>Call type<select id="call-type"><option value="cellular">SIM / cellular</option><option value="app-audio">App voice call</option><option value="app-video">App video call</option><option value="meeting">Group meeting</option></select></label>
+          <label>Capture<select id="call-mode"><option value="video">Screen + selected audio</option><option value="audio">Audio only</option></select></label>
+          <label>Audio source<select id="call-audio"><option value="voice-call">Cellular call · both directions</option><option value="voice-call-uplink">Cellular uplink</option><option value="voice-call-downlink">Cellular downlink</option><option value="voip">App call · local mic + remote voice · Android 14+</option><option value="output">Phone playback · app support varies</option><option value="mic">Phone microphone</option><option value="both">Phone playback + microphone · FFmpeg</option><option value="off">Screen only</option></select></label>
+        </div>
+        <p id="call-audio-help" class="capture-note"></p>
+        <details class="call-details"><summary>Call details · contact, number, app and notes</summary><div class="options">
+          <label>Contact name<input id="call-contact" maxlength="100" autocomplete="off"></label>
+          <label>Phone number or account<input id="call-number" maxlength="80" autocomplete="off"></label>
+          <label>App name<input id="call-app" maxlength="100" placeholder="Phone, WhatsApp, Meet…"></label>
+          <label>App package<input id="call-package" maxlength="180" placeholder="Optional"></label>
+          <label>Direction<select id="call-direction"><option value="unspecified">Unspecified</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option></select></label>
+        </div>
+        <label class="search-label">Notes<textarea id="call-notes" maxlength="2000" rows="2"></textarea></label>
+        </details><div class="action-row"><button type="button" class="link" id="call-detect">Use foreground app</button><label class="checkbox"><input type="checkbox" id="call-phone-copy"> Also copy finished media and details to this phone</label></div>
+        <p class="capture-note">Call audio depends on the device, Android version, and calling app. Android can return silence or exclude protected video. A saved audio track still needs a listening check. Number and contact details are entered by you. Let participants know you are recording.</p>
+        <div class="action-row"><button type="submit" class="button primary" id="call-start">Start call capture</button><span id="call-status" role="status"></span></div>
+      </form>
+    </section>
+    <details class="guide-card component-credits"><summary>Call audio helper credits</summary><p>This call audio helper is an edited fork of ShizuCallRecorder through CallVault. The app-call policy adapter uses CallVault’s approach. License, original source and modified helper source are bundled with Studio.</p><div class="action-row"><button type="button" class="link" data-project="shizu">ShizuCallRecorder</button><button type="button" class="link" data-project="callvault">CallVault</button></div></details>
+    <section><h2>Call library</h2><p>Media and a call.json sidecar stay in your chosen computer folder. Phone copies go to Movies/OmniCast/Calls or Music/OmniCast/Calls. A failed copy can be retried here.</p><div id="call-library"></div></section>
   </main>
 
   <main id="logs" class="page subpage" hidden>
@@ -117,13 +231,40 @@
     </section>
   </main>
 
-  <nav id="android-nav" aria-label="Android navigation" hidden>
+  <nav class="android-navigation" id="android-nav" aria-label="Android navigation" hidden>
     <button type="button" data-key="back" title="Android Back" aria-label="Android Back"><span class="nav-back" aria-hidden="true"></span></button>
     <button type="button" data-key="home" title="Android Home" aria-label="Android Home"><span class="nav-home" aria-hidden="true"></span></button>
     <button type="button" data-key="recents" title="Android Recents" aria-label="Android Recents"><span class="nav-recents" aria-hidden="true"></span></button>
   </nav>
   <footer><span id="footer-status">Detecting Android devices…</span><button type="button" class="link" id="recording" hidden>Show latest recording</button></footer>
   <div id="notice" class="notice" role="status" hidden></div>
+
+  <dialog id="talkback-dialog" aria-labelledby="talkback-title" aria-describedby="talkback-target">
+    <div class="dialog-heading"><h2 id="talkback-title">Listen with TalkBack</h2><button class="icon-button" type="button" data-close="talkback-dialog" aria-label="Close TalkBack controls">×</button></div>
+    <p id="talkback-target"></p>
+    <p id="talkback-result" role="status" aria-live="polite"></p>
+    <p id="talkback-speaker" class="capture-note"></p>
+    <p id="talkback-help"></p>
+    <div class="action-row">
+      <button type="button" class="button primary" id="talkback-start" hidden>Start TalkBack</button>
+      <button type="button" class="button secondary" id="talkback-settings" hidden>Open Android accessibility settings</button>
+      <button type="button" class="link" id="talkback-refresh">Check status</button>
+    </div>
+  </dialog>
+
+  <dialog id="display-check" aria-labelledby="display-check-title">
+    <div class="dialog-heading"><h2 id="display-check-title">Check phone screen</h2><button class="icon-button" type="button" data-close="display-check" aria-label="Close">×</button></div>
+    <p id="display-check-target"></p>
+    <p id="display-check-result" role="status"></p>
+    <details id="display-check-r7" hidden><summary>Using an R7 with a broken display?</summary>
+      <p>The AQUOS R7 supports USB-C video output. To keep control from Studio, connect over Wi-Fi and verify Home works before unplugging USB. Connect the phone directly to a compatible HDMI monitor or TV. Apps can also restrict external displays.</p>
+    </details>
+    <div class="action-row">
+      <button class="button secondary" type="button" id="display-check-action" hidden></button>
+      <button class="button secondary" type="button" id="display-check-talkback" hidden>Start TalkBack</button>
+      <button class="link" type="button" id="display-check-again">Check again</button>
+    </div>
+  </dialog>
 
   <dialog id="wireless-dialog" class="wide-dialog" aria-labelledby="wireless-title">
     <div class="dialog-heading"><h2 id="wireless-title">Wireless debugging manager</h2><button type="button" class="icon-button" data-close="wireless-dialog" aria-label="Close">×</button></div>
@@ -179,6 +320,17 @@
     </form>
   </dialog>
 
+  <dialog id="device-notifications" aria-labelledby="notification-title">
+    <div class="dialog-heading"><h2 id="notification-title">Device notifications</h2><button type="button" class="icon-button" data-close="device-notifications" aria-label="Close">×</button></div>
+    <p id="notification-status" role="status"></p>
+    <div class="action-row notification-actions">
+      <button type="button" class="button secondary" id="notification-previews">Load previews</button>
+      <button type="button" class="link" id="notification-read">Mark all read</button>
+    </div>
+    <p id="notification-preview-status" role="status"></p>
+    <div id="notification-list"></div>
+  </dialog>
+
   <dialog id="save-dialog">
     <form id="save-form">
       <div class="dialog-heading"><h2>Save device</h2><button type="button" class="icon-button" data-close="save-dialog" aria-label="Close">×</button></div>
@@ -186,6 +338,15 @@
       <label class="checkbox"><input id="save-auto" type="checkbox"> Mirror automatically when connected by USB</label>
       <p>Automatic mirroring starts muted. Android still decides whether a debugging connection is authorized.</p>
       <div class="dialog-actions"><button type="button" class="button secondary" data-close="save-dialog">Cancel</button><button type="submit" class="button primary">Save device</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="backup-dialog" aria-labelledby="backup-title">
+    <form id="backup-form">
+      <div class="dialog-heading"><h2 id="backup-title">Back up shared folders</h2><button type="button" class="icon-button" data-close="backup-dialog" aria-label="Close">×</button></div>
+      <p>Choose the folders to copy to your computer.</p>
+      <fieldset class="backup-folders"><legend>Shared storage</legend><div id="backup-folders"></div></fieldset>
+      <div class="dialog-actions"><button type="submit" class="button primary">Choose backup location</button></div>
     </form>
   </dialog>
 </body>

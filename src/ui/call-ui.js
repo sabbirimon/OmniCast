@@ -1,0 +1,166 @@
+'use strict';
+
+(() => {
+  let routes = [];
+  let routeStamp;
+  let libraryStamp;
+  let opening = false;
+  let captureDefaults;
+  const form = $('call-form');
+  function target() {
+    const choice = JSON.parse($('call-device').value || 'null');
+    return routes.find(r => r.key === choice?.[0] && r.kind === choice?.[1]);
+  }
+  function audioHelp() {
+    const source = $('call-audio').value;
+    $('call-audio-help').textContent = ({
+      voip: 'Start capture BEFORE placing or answering the app call so Android can attach its remote voice to the loopback policy. Local microphone and remote voice are preserved separately. FFmpeg combines them with the screen. Android 14+ is required.',
+      'voice-call': 'Uses Android’s ADB voice-call source for cellular uplink and downlink. Device support varies. Start a short test during a call and listen to the saved result.',
+      'voice-call-uplink': 'Captures the cellular uplink when Android exposes it. Review the result before relying on it.',
+      'voice-call-downlink': 'Captures the cellular downlink when Android exposes it. Review the result before relying on it.',
+      output: 'Captures phone playback available to the ADB engine. App call audio may be excluded.',
+      mic: 'Uses the phone microphone. Android may restrict it while a call is using the mic.',
+      both: 'Records phone playback and phone mic separately, then mixes them with FFmpeg. Originals are retained.',
+      off: 'Records the phone screen without audio.',
+    })[source];
+    updateControls();
+  }
+  function updateControls() {
+    const r = target();
+    const active = state.sessions.find(s => s.key === r?.key && s.kind === r?.kind);
+    const unsupportedVoip = $('call-audio').value === 'voip' && r?.sdk < 34;
+    $('call-start').disabled = unsupportedVoip || opening || !r || Boolean(active) || ($('call-mode').value === 'audio' && $('call-audio').value === 'off') ||
+      ($('call-audio').value === 'both' && !state.canMix);
+    $('call-detect').disabled = !r;
+    $('call-status').textContent = opening ? 'Starting capture…' : unsupportedVoip ? 'App-call loopback needs Android 14+. Choose another source for this phone.' : active ? (active.finalizing ? 'Saving capture…' : active.callCapture ? (active.recordingReady ? 'Call capture active · use Stop & save above.' : 'Starting the screen/audio recorder…') : 'This connection has a session open. Stop it before starting call capture.') :
+      $('call-audio').value === 'both' && !state.canMix ? 'Install FFmpeg to mix phone playback and microphone.' : 'Ready for a manual capture.';
+  }
+  $('call-device').onchange = updateControls;
+  $('call-audio').onchange = audioHelp;
+  $('call-mode').onchange = updateControls;
+  $('call-type').onchange = () => {
+    $('call-audio').value = $('call-type').value === 'cellular' ? 'voice-call' : 'voip';
+    $('call-mode').value = $('call-type').value === 'app-video' ? 'video' : $('call-mode').value;
+    audioHelp();
+  };
+  $('call-detect').onclick = async () => {
+    const r = target();
+    if (!r) return;
+    const response = await invoke(omni.callDetect(r.key, r.kind));
+    if (response?.result) {
+      document.querySelector('.call-details').open = true;
+      $('call-package').value = response.result.package;
+      if (!$('call-app').value) $('call-app').value = response.result.app;
+      if (!response.result.package) showNotice('Android did not report the foreground package.', 'error');
+    }
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const r = target();
+    if (!r || opening) return;
+    opening = true;
+    updateControls();
+    const details = { type: $('call-type').value, app: $('call-app').value, package: $('call-package').value,
+      contact: $('call-contact').value, number: $('call-number').value, notes: $('call-notes').value,
+      direction: $('call-direction').value, copyToPhone: $('call-phone-copy').checked };
+    try {
+      await invoke(omni.start(r.key, r.kind, { record: $('call-mode').value, audio: $('call-audio').value,
+        source: 'screen', callCapture: details, retry: false, viewOnly: true, size: '1080', fps: '30' }));
+    } finally { opening = false; updateControls(); }
+  };
+  function render() {
+    if (currentPage !== 'calls') return;
+    routes = state.phones.flatMap(phone => phone.connections.filter(c => c.state === 'device').map(c => ({
+      key: phone.key, kind: c.kind, sdk:c.sdk, label: nameOf(phone) + ' · ' + (({ usb: 'USB', wifi: 'Wi-Fi', emulator: 'Emulator' })[c.kind] || c.kind),
+    })));
+    const stamp = JSON.stringify(routes);
+    if (stamp !== routeStamp) {
+      const previous = $('call-device').value;
+      $('call-device').replaceChildren(...routes.map(r => new Option(r.label, JSON.stringify([r.key, r.kind]))));
+      if (routes.some(r => JSON.stringify([r.key, r.kind]) === previous)) $('call-device').value = previous;
+      routeStamp = stamp;
+    }
+    const nextDefaults = JSON.stringify([state.settings?.callMode,state.settings?.callCopyToPhone]);
+    if (!opening && captureDefaults !== nextDefaults && state.settings) {
+      $('call-mode').value = state.settings.callMode;
+      $('call-phone-copy').checked = state.settings.callCopyToPhone;
+      captureDefaults = nextDefaults;
+    }
+    updateControls();
+    const active = state.sessions.filter(s => s.callCapture);
+    $('call-active').replaceChildren(...active.map(s => {
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      const text = document.createElement('span');
+      const name = state.phones.find(p => p.key === s.key);
+      text.textContent = (name ? nameOf(name) : s.key) + (s.captureWarning ? ' · ' + s.captureWarning : '') + ' · ' + (s.finalizing ? 'Saving…' : (s.recordingReady ? '● Recording · ' : 'Starting recorder · ') + Math.floor((Date.now() - s.clock) / 1000) + ' sec');
+      const button = document.createElement('button');
+      button.className = 'button danger';
+      button.textContent = 'Stop & save';
+      button.disabled = s.finalizing;
+      button.onclick = () => invoke(omni.stop(s.key, s.kind));
+      row.append(text, button);
+      return row;
+    }));
+    const listStamp = JSON.stringify([state.calls, state.callTransfers, routes]);
+    if (listStamp === libraryStamp) return;
+    libraryStamp = listStamp;
+    $('call-library').replaceChildren();
+    const entries = state.calls || [];
+    if (!entries.length) {
+      $('call-library').textContent = 'Your saved calls and capture results appear here.';
+      return;
+    }
+    for (const entry of entries) {
+      const card = document.createElement('article');
+      card.className = 'card';
+      const title = document.createElement('h3');
+      title.textContent = entry.contact || entry.number || entry.app || 'Call capture';
+      const details = document.createElement('p');
+      details.textContent = [entry.number, entry.app, entry.type, entry.status, new Date(entry.startedAt).toLocaleString(),
+        Number.isFinite(entry.mediaDurationSeconds) ? Math.round(entry.mediaDurationSeconds) + ' sec media' : Number.isFinite(entry.durationSeconds) ? entry.durationSeconds + ' sec capture' : '', entry.device.name].filter(Boolean).join(' · ');
+      const status = document.createElement('p');
+      status.className = 'capture-note';
+      status.textContent = (entry.warnings || []).join(' ') + (entry.phonePath ? ' Phone copy · ' + entry.phonePath : '') +
+        (entry.phoneError ? ' Copy failed · ' + entry.phoneError : '');
+      const quality = document.createElement('p');
+      quality.className = 'capture-note';
+      const probes = [['Local microphone',entry.localAudioProbe],['Remote voice',entry.remoteAudioProbe]].filter(([,probe])=>probe?.peakDb!==undefined);
+      quality.textContent = probes.map(([label,probe])=>label + ' peak · ' + probe.peakDb + ' dB').join(' / ');
+      const buttons = document.createElement('div');
+      buttons.className = 'action-row';
+      function button(label, run, disabled = false) {
+        const b = document.createElement('button');
+        b.className = 'button secondary';
+        b.textContent = label;
+        b.disabled = disabled;
+        b.onclick = run;
+        buttons.append(b);
+      }
+      for (const file of entry.files) button('Play ' + file.name, async () => {
+        const reply = await invoke(omni.callOpen(entry.id, file.name));
+        if (reply?.result) showNotice(reply.result, 'error');
+      });
+      button('Show folder & metadata', () => invoke(omni.callReveal(entry.id)));
+      button(state.callTransfers?.includes(entry.id) ? 'Copying…' : 'Copy to selected phone', async () => {
+        const r = target();
+        if (!r) return;
+        const reply = await invoke(omni.callExport(entry.id, r.key, r.kind));
+        if (reply) showNotice('Copied to ' + reply.result);
+      }, !target() || !entry.files.length || !['saved', 'partial'].includes(entry.status) || state.callTransfers?.includes(entry.id));
+      if (entry.engineMessage) {
+        const diagnostic = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Capture diagnostics';
+        const pre = document.createElement('pre');
+        pre.textContent = entry.engineMessage;
+        diagnostic.append(summary, pre);
+        card.append(diagnostic);
+      }
+      card.prepend(title, details, status, quality, buttons);
+      $('call-library').append(card);
+    }
+  }
+  document.addEventListener('omni-selection', render);
+  audioHelp();
+})();

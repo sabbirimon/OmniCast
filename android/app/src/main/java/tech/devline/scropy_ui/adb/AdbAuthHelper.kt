@@ -72,7 +72,7 @@ object AdbAuthHelper {
         val model = android.os.Build.MODEL
             ?.replace(Regex("[^A-Za-z0-9._-]"), "-")
             ?.takeIf { it.isNotBlank() } ?: "android"
-        return "scrcpy@$model"
+        return "OmniCast@$model"
     }
 
     /**

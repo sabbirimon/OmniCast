@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="430" viewBox="0 0 1000 430" role="img" aria-labelledby="title desc">
+  <title id="title">How Sync touch to group works in OmniCast Studio</title>
+  <desc id="desc">Two phones are selected in both examples. With sync off, only Phone A receives the tap. With sync on, Phone A and Phone B both receive it. The group toolbar acts on every selected Android phone in either mode.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#142c3a"/><stop offset="1" stop-color="#0c171d"/></linearGradient>
+    <g id="phone">
+      <rect width="67" height="109" rx="12" fill="#131f29" stroke="#64808b" stroke-width="2"/>
+      <rect x="6" y="6" width="55" height="94" rx="8" fill="#243a49"/>
+      <rect x="25" y="10" width="17" height="3" rx="1.5" fill="#79949d"/>
+      <path d="M12 32h42M12 43h30" stroke="#638391" stroke-width="4" stroke-linecap="round"/>
+      <rect x="12" y="58" width="43" height="24" rx="5" fill="#345360"/>
+      <path d="M26 104h15" stroke="#79949d" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g id="tap">
+      <circle cx="33.5" cy="70" r="14" fill="#173f3c" stroke="#85ebc9" stroke-width="2"/>
+      <circle cx="33.5" cy="70" r="5" fill="#85ebc9"/>
+    </g>
+  </defs>
+  <rect x="1" y="1" width="998" height="428" rx="20" fill="url(#background)" stroke="#365362" stroke-width="2"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="36" y="58" font-size="32" font-weight="700" fill="#eff8fa">Control one phone or the whole group</text>
+    <text x="37" y="92" font-size="19" fill="#c4d7df">Both phones are selected. Watch where a tap on Phone A goes.</text>
+    <g fill="#152833" stroke="#395462">
+      <rect x="36" y="117" width="452" height="235" rx="14"/>
+      <rect x="512" y="117" width="452" height="235" rx="14"/>
+    </g>
+    <g font-size="20" font-weight="650" fill="#eff8fa">
+      <text x="58" y="156">Sync touch off</text><text x="534" y="156">Sync touch on</text>
+    </g>
+    <g><rect x="416" y="136" width="48" height="25" rx="13" fill="#394f5a"/><circle cx="429" cy="148.5" r="8" fill="#d4e2e8"/>
+      <rect x="892" y="136" width="48" height="25" rx="13" fill="#86edc9"/><circle cx="927" cy="148.5" r="8" fill="#13352f"/>
+    </g>
+    <g transform="translate(127 186)"><use xlink:href="#phone"/><use xlink:href="#tap"/></g>
+    <g transform="translate(328 186)"><use xlink:href="#phone"/></g>
+    <g transform="translate(604 186)"><use xlink:href="#phone"/><use xlink:href="#tap"/></g>
+    <g transform="translate(805 186)"><use xlink:href="#phone"/><use xlink:href="#tap"/></g>
+    <path d="M686 256h103m-8-6 8 6-8 6" fill="none" stroke="#85ebc9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g font-size="17" text-anchor="middle" fill="#d5e3e9">
+      <text x="160" y="326">Phone A · tap</text><text x="362" y="326">Phone B · idle</text>
+      <text x="637" y="326">Phone A · tap</text><text x="839" y="326">Phone B · tap</text>
+    </g>
+    <path d="M37 372h926" stroke="#395462"/>
+    <text x="37" y="403" font-size="18" fill="#d4e4ea"><tspan fill="#85ebc9" font-weight="650">Group toolbar</tspan>  ·  Back, Home and Close all apps act on every selected Android phone in either mode.</text>
+  </g>
+</svg>

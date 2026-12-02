@@ -1,10 +1,18 @@
-<img src="src/ui/omnicast.png" width="96" alt="OmniCast logo">
+<img src="src/ui/omnicast.png" width="72" alt="OmniCast logo">
 
-# OmniCast · Android screen mirroring and control
+# OmniCast Studio
 
-Mirror, control, and record Android devices over USB or local Wi-Fi on Windows, macOS, and Linux. OmniCast Desktop includes ADB and [scrcpy 5.0.1](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1). OmniCast Mobile lets an Android phone act as a separate USB OTG or wireless controller for another phone.
+Watch Android phones side by side on your desktop. Click a screen to control one phone, synchronize input across a group, or install the same apps and files on every selected device. Studio connects over authorized USB or local Wi-Fi.
 
-## Download
+![With two Android phones selected, turning sync off sends a tap to Phone A alone. Turning it on sends the tap to both phones. The group toolbar always acts on the selection.](docs/images/group-control.svg)
+
+[Get Studio](#get-studio) · [Connect a phone](#connect-your-first-phone) · [Use the live wall](#use-the-live-wall) · [Install apps and restore a setup](#install-apps-and-restore-a-setup) · [Troubleshooting](#troubleshooting)
+
+## Get Studio
+
+**For the group-control features in this guide**, use a desktop package built from the current source tree. It supports Intel and Apple Silicon Macs, Windows x64, and Linux x64. Extract the entire archive and launch OmniCast. If you have the repository and need a package, follow the [source build instructions](#build-from-source).
+
+**Published v2.1.1 preview.** These downloads contain the earlier device manager, single-phone mirroring, and Android controller. Group control and the Apple Silicon package arrived after this preview. [Release notes](docs/RELEASE.md)
 
 | Platform | Package |
 | --- | --- |
@@ -15,13 +23,115 @@ Mirror, control, and record Android devices over USB or local Wi-Fi on Windows, 
 
 Extract the whole desktop archive. The macOS build is locally signed and the APK is debug signed. [Checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/SHA256SUMS.txt)
 
-## Get connected
+## Connect your first phone
 
-1. On the phone, open **Settings → About phone** and tap **Build number** seven times. On Samsung, find it under **Software information**. Enter the PIN if asked.
-2. Open **Settings → System → Developer options**. Enable **USB debugging**, attach a data cable, and approve the debugging prompt on the phone. On Android 11+, you can instead choose **Wireless debugging → Pair device with pairing code**.
-3. Select a device and connection in OmniCast. Click **Mirror & Control** for mouse and keyboard control, or **View only** to watch. Use **Wireless manager** to discover nearby phones, enter an IP and pairing code, or pair by QR.
+| Connection | On the Android phone | In Studio |
+| --- | --- | --- |
+| **USB** | Open **Settings → About phone** and tap **Build number** seven times. On Samsung, look under **Software information**. Enable **USB debugging** in Developer options, connect a data cable, unlock the phone, and approve the debugging prompt. | Open **Devices**, select the USB connection, and choose **Mirror & Control**. Choose **View only** to watch. |
+| **Wi-Fi** · Android 11+ | Join the same local network as the computer. In **Developer options → Wireless debugging**, choose **Pair device with pairing code**. | Open **Wireless manager** and enter the pairing address, port, and six-digit code. If the phone stays offline after pairing, choose **Connect** and use the connection address on the main Wireless debugging screen. QR pairing is also available. |
 
-The desktop works offline over USB. Wireless mirroring uses the local network and does not need internet access. Android must authorize each controller. Saving a device name does not grant debugging access. On Windows, a phone may require its OEM USB driver. On Linux, USB detection may require Android udev rules.
+**Using a phone as the controller?** Install OmniCast Mobile on the controlling Android device and connect the target Android phone over USB OTG or wireless debugging. [Android controller guide](android/README.md)
+
+**Sharing an iPhone or iPad screen?** The separate iOS 16+ broadcast client requires an Xcode build. Open **Group control → Pair iPhone or iPad**, create a pairing link, then start the broadcast on the device. Apple tiles are view-only. The receiver was tested with a synthetic frame. Physical iPhone capture remains unverified. [iOS setup](ios/README.md) · [Validation](docs/STATUS.md)
+
+## Use the live wall
+
+1. Connect a second Android phone, open **Group control**, and check the two phones under **Devices**. Or click **Select online**. The **Live device wall** opens automatically, with a named tile for each phone. Studio counts a recognized phone once if both USB and Wi-Fi are connected.
+2. Clear **Sync touch to group** and try a tap on one tile. Enable it when you want the same action on all selected Android screens. For setup work, open the same app and page on each phone first.
+3. Choose **Columns** and **Stream quality** for your display. Use **Full screen** above the wall for the entire group, or **Full screen** on a tile for just that phone. Each tile reports frame rate, video bitrate, and battery level.
+4. To reuse the selection, choose a **Lead phone**, enter a **Group name**, and click **Save group**. To use separate desktop windows, choose **Open tiled windows**. With the patched native client, completed taps, holds, and straight swipes on the lead window reach the followers. The embedded wall also sends movement during a drag.
+
+| Control | What it does |
+| --- | --- |
+| Click, drag, scroll, or type on a focused live tile | Sends input to the tile or to the group according to **Sync touch to group**. |
+| Right-click / middle-click | Sends Android **Back** / **Home**. **Shift + right-click** forwards the secondary mouse button to apps that handle it. |
+| Bottom navigation bar or **Phone controls** | Applies the chosen action to every selected Android phone, including when touch sync is off. **Close all apps** clears visible recent tasks. Android decides which tasks it keeps. |
+| **Close apps on this phone** beneath a live tile | Clears Recents on that phone alone, including in full screen with touch sync enabled. For the group, use **Close all apps on selected phones** above the wall. For a single device in **Devices**, use **Mirror & record → Close all apps**. |
+| **Keyboard tap shortcuts** | Choose a letter or digit, click **Set target**, then click the spot on the lead snapshot. Focus a live tile and press the key to tap that location. |
+| **Capture previews** / **Send text** | Capture still images on demand, or send text to the selection. The live wall supports Unicode paste. The ADB preview accepts printable ASCII. |
+
+## Install apps and restore a setup
+
+Open **Group control → Batch operations** after selecting the destination phones. Results appear per phone so you can identify a failed installation or transfer.
+
+| Task | Steps |
+| --- | --- |
+| Install apps | Click **Install APKs** and choose one or more standalone `.apk` files. To start an installed app, enter its Android package ID and select **Launch app**. |
+| Send files or save screenshots | Choose **Send files** to distribute desktop files, or **Export screenshots** to save a separately named image for each phone. For one phone, you can also drop files onto **Devices → Files & backup**. |
+| Copy a setup from a phone | On the source phone, open **Devices → Files & backup → Back up folders**. In **Group control**, select the destination phones, click **Restore setup folder**, and choose the backup on your computer. Review the folder list before confirming. Files at matching paths will be replaced. |
+
+To distribute apps and shared files together, choose a local folder arranged like this. Each subfolder is optional. Shared-folder restores also support `DCIM`, `Pictures`, `Movies`, and `Music`. Use each app’s migration flow for accounts and private data.
+
+```text
+Studio setup/
+├── APKs/
+│   └── inventory.apk
+├── Download/
+│   └── catalog.csv
+└── Documents/
+    └── setup-guide.pdf
+```
+
+## Record and schedule actions
+
+1. In **Group control → Record and replay actions**, click **Record**, perform the setup steps, and click **Finish recording**. Give the sequence a name and select **Save**. Its actions, timing, and submitted text are stored on this computer.
+2. Select the destination phones. Choose **Replay** to run it once. **Export sequence** and **Import sequence** let you move the sequence as JSON between Studio installations.
+3. To run it later, choose a local start time and click **Queue sequence**. Leave the time empty to run next, or select **Every 24 hours** to repeat. Studio keeps the actions and phone identities selected when you queued the job.
+4. Open **Task queue** for per-phone run history, cancellation, or retry. A phone that fails a step skips subsequent steps. Failed and interrupted runs wait for a manual retry.
+
+Keep Studio running for scheduled work. The desktop executable also accepts `--task-worker` to use the same queue without opening the Studio window. On macOS, use `OmniCast.app/Contents/MacOS/OmniCast`. The Linux worker requires a graphical session. After host downtime, a recurring job runs once and advances to its next future slot.
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| USB phone is missing or unauthorized | Unlock it, use a data-capable cable, enable USB debugging, and approve the computer on the phone. Windows may need the OEM USB driver. Linux may need Android udev rules. |
+| Two phones selected, one picture visible | Find **Live device wall** beside the device list. **Lead phone snapshot** shows one still image. If streaming was stopped, click **Start live wall**. |
+| Snapshot or live tile is black | Use **Check screen** on the tile or under **Devices → Mirror & record** while the affected app is open. Studio checks whether the phone is asleep and whether the focused window on its main display requests capture protection. **Wake this phone** and **Home on this phone** in the result affect only that phone. |
+| A Xiaomi, Redmi, or POCO phone streams but ignores navigation | If MIUI reports an input permission error, enable **USB debugging (Security settings)** on the phone, restart it, and reconnect. |
+| Group control is missing | Check which build you opened. The v2.1.1 preview predates the Studio wall. Use the current source build and restart Studio after replacing an older copy. |
+
+A protected app window can go black while the mirror stays connected. When Android confirms window protection, Studio marks the affected dark live tile or native session. The same stream shows the next shareable screen automatically. A protected video inside an otherwise visible app may have its own capture rules. [Android secure windows](https://developer.android.com/security/fraud-prevention/activities#flag_secure)
+
+**Listen when the mirror goes dark.** Choose **Devices → Mirror & record → Start TalkBack**, or choose **Listen with TalkBack** under the affected live tile when the dark-screen suggestion appears. The button targets that phone even when group touch sync is enabled. Studio checks the reader and the phone’s accessibility audio output. The Devices dashboard also suggests TalkBack when the selected native screen mirror stays dark. Video resumes when a shareable screen returns.
+
+On first use, choose **Open Android accessibility settings → TalkBack**. Turn on **Use TalkBack** there, or assign **TalkBack shortcut → Hold volume keys** to TalkBack alone. Once assigned, Studio can start the reader with Android’s volume-key shortcut. Confirm Android’s first-use prompt if it appears. If the reader is still off, choose **Start TalkBack** again. Listen on the phone’s speaker or connected audio output. Swipe right or left to hear another item and double-tap to activate it. Each app determines which controls it describes. [Google’s TalkBack guide](https://support.google.com/accessibility/android/answer/6007100)
+
+To navigate from the Mac keyboard, select **Keyboard input → Physical keyboard (UHID)** before opening **Mirror & Control**. Focus the mirror and press the TalkBack modifier with the right or left arrow to hear the next or previous item. Use right Option for an Alt-based keymap or right Command for the enhanced Mac keymap. [TalkBack keyboard shortcuts](https://support.google.com/accessibility/android/answer/6110948?hl=en)
+
+**Using an AQUOS R7 with a broken panel.** Sharp lists the R7 as supporting DisplayPort Alt Mode. While USB mirroring still works, pair Studio over Wi-Fi and verify that connection. Then use a compatible USB-C-to-HDMI adapter from the phone directly to a TV or monitor. Test Home first. A protected app may also restrict external output. [Sharp’s wired display guide](https://k-tai.sharp.co.jp/appli/useful/photo/01tv.html)
+
+## Record a call or meeting
+
+Open **Call capture**, select the connected Android phone, and choose **SIM / cellular**, **App voice call**, **App video call**, or **Group meeting**. Select **Screen + selected audio** to keep the phone display and sound together, or **Audio only** for a voice recording.
+
+| Source | Capture path |
+| --- | --- |
+| **Cellular call · both directions** | Uses Android’s ADB voice-call source for uplink and downlink. Individual uplink and downlink sources are also available. |
+| **App call · local mic + remote voice** | Android 14+ uses a voice-communication loopback policy for the remote party and the phone microphone for the local party. Start capture **before** placing, answering, or joining the app call so Android can attach its audio stream. This works by audio usage, so calling and meeting apps can use the same path. |
+| **Phone playback**, **Phone microphone**, **Phone playback + microphone** | Alternative sources for the phone and app. Playback availability and microphone sharing depend on Android and app policy. |
+
+Expand **Call details** to enter the number or account, contact, app name, direction, and notes. **Use foreground app** fills the reported package. Date, time, time zone, device, duration, selected sources, and save status are added automatically.
+
+Choose **Start call capture**, select a computer folder, then use **Stop & save**. Studio creates a unique folder containing the media and a **call.json** sidecar. The **Call library** offers playback, folder access, and copying to a connected phone. Enable **Also copy finished media and details to this phone** for an automatic copy after saving. Phone copies go under **Movies/OmniCast/Calls** or **Music/OmniCast/Calls**. A failed phone copy keeps the computer recording and offers retry.
+
+FFmpeg combines the app-call remote stream with the screen and microphone. Source tracks are kept for review. When FFmpeg is available, Studio checks the beginning of the remote track for a silent signal and reports partial results. A signal or audio track still requires a listening check to confirm the voices. Protected content, capture policies, and OEM audio implementations can limit a recording. Let participants know you are recording.
+
+The app-call policy helper is an edited fork of ShizuCallRecorder through CallVault. Its modified source, original reference, notices and license are bundled. [CallVault](https://github.com/madkongo/CallVault) · [ShizuCallRecorder](https://github.com/kitsumed/ShizuCallRecorder) · [Helper source and build information](src/vendor/callvault/BUILD.md)
+
+## Browse storage with SocketSweep
+
+Open **Storage**, choose an Android 12+ phone and a shared-storage folder, then select **Scan storage**. Studio uses the SocketSweep C++ daemon over an authenticated ADB-forwarded socket. The completed tree stays cached on the desktop, so opening folders and filtering filenames use that cached result.
+
+Click a folder or a breadcrumb to navigate. The size blocks show the largest entries in the current view. **Download** saves a file into a new local download folder. Enter a name and choose **New folder** to create it in the currently displayed phone folder. Studio rescans afterward to refresh the result. **Cancel scan** ends a running scan. Access errors and skipped entries remain visible in the scan summary.
+
+SocketSweep’s native source, GPL license and pinned revision are bundled with Studio. [SocketSweep](https://github.com/VishnuSrivatsava/SocketSweep) · [Build information](src/vendor/socketsweep/BUILD.md)
+
+## Configure Studio
+
+**Settings** offers Balanced, Low bandwidth, High quality, and Gaming presets. A preset fills the form. Choose **Save settings** to apply it to new sessions. An unsaved-change indicator and a persistent save bar keep the status visible.
+
+Video quality, input, clipboard, screen power and reconnect controls sit beside defaults for group wall quality, columns and touch sync, plus call-capture mode and phone copying. The power options resolve the conflict between keeping the display awake and starting with it off. Existing device photos and brand images have fallback icons for failed loads and unfamiliar models.
 
 ## Devices and sessions
 
@@ -29,8 +139,15 @@ The desktop works offline over USB. Wireless mirroring uses the local network an
 - Open multiple mirrors, including USB and Wi‑Fi sessions for the same phone when it supports concurrent encoders. Each session has its own capture source and transfer rate. The **Active sessions** list lets you switch between and stop individual mirrors while others continue. The rate is the screen, audio, and input traffic through OmniCast, excluding USB or Wi‑Fi protocol overhead.
 - Screen mirrors can retry up to three times after an unexpected drop. If enabled, USB can fall back to an already authorized Wi‑Fi connection. Camera, microphone, and recording sessions require a fresh start after a drop.
 - Open Android's Quick Settings, notifications, Cast, Location, Accessibility, Developer options, or About phone directly. Use Android's Quick Settings to change Wi‑Fi, Bluetooth, and mobile data. Switching off Wi‑Fi breaks a Wi‑Fi mirror.
-- The device panel can read the model, display size, battery, Android version, security patch, current Wi‑Fi MAC, and link rate where exposed. Wi‑Fi MAC may be randomized. Open **About phone** to see IMEI on devices that show it there.
-- OmniCast loads exact product images for catalog matches and stores a local thumbnail for offline use. To add or replace a photo, open **Device information → Choose a device photo**. [Model coverage and logo sources](docs/DEVICE-CATALOG.md)
+- **USB** lists cable connections first. **Wireless debugging** below shows connected Wi‑Fi devices and nearby Android debugging services, with shortcuts to pairing or connection.
+- OmniCast downloads and caches Google's [Play supported-device catalog](https://support.google.com/googleplay/answer/1727131). It uses the exact model code, brand, and codename to identify phones. An exact match can load manufacturer product photos or licensed photos from Wikimedia Commons. Device photos stay available offline after the first download. To use a local photo, open **Device information → Choose a device photo**. [Model coverage and logo sources](docs/DEVICE-CATALOG.md)
+- **Device information** reads Android build, chipset, CPU, RAM, storage, display, battery, IMEI, and current or factory Wi‑Fi MAC where Android exposes them. The current Wi‑Fi MAC can vary by network. The **About phone** shortcut helps you find identifiers Android keeps out of ADB.
+- On Xiaomi, Redmi, and POCO devices that block standard input, OmniCast tries a physical USB HID mouse and keyboard through Android's UHID interface when available. Phone toolbar buttons that use standard Android input still need **USB debugging (Security settings)** followed by a restart.
+- **Files & backup** accepts dropped desktop files or a file-picker selection and sends them to a new folder under Android Downloads and copies selected shared folders to a local backup. Android debugging must be authorized and shared storage must be readable.
+
+## Device notifications
+
+Click the bell beside a device to see active notifications and the unread badge. OmniCast refreshes using authorized USB or wireless ADB while the app is running. Unlock the phone and choose **Load previews** to read preview text.
 
 ## ADB and recovery tools
 
@@ -42,7 +159,7 @@ If the display or touch is broken, an already authorized connection can still mi
 
 Settings covers keep awake, screen-off mirroring, hardware or software decoding, clipboard, fullscreen, quality, physical keyboard and mouse, and gamepads. **Keep Android display awake** applies to controllable screen mirrors over USB and Wi-Fi. In **Advanced capture**, create a fixed or flex virtual display and optionally launch an Android package on it. On Linux, a configured V4L2 loopback device can receive the captured video.
 
-[Gaming controls plan](docs/GAMING.md) · [scrcpy codebase and architecture](docs/SCRCPY.md)
+[Gaming controls plan](docs/GAMING.md) · [Mirror engine architecture and credits](docs/SCRCPY.md) · [Feature comparison](docs/COMPARISON.md)
 
 ## Recording
 
@@ -54,12 +171,25 @@ The microphone source is the **target phone's microphone**. OmniCast shows its o
 
 ## Build from source
 
-    npm ci
-    npm start
-    npm run package
-    bash scripts/build-android.sh
+From the repository root, install the dependencies and start Studio.
 
-For desktop development, install Node.js 22.12 or newer and local ADB and scrcpy. The packaging script downloads checksum-verified upstream engines and produces Intel macOS, Windows x64, and Linux x64 archives. Use git submodule update --init to inspect the pinned scrcpy source. The packaging host needs curl, unzip, tar, zip, and Go for the Windows helper. macOS packaging uses Apple's codesign and ditto.
+```sh
+npm ci
+npm start
+```
+
+To create a desktop archive on macOS, choose one target. The packager writes the archive to `dist/` by default.
+
+```sh
+npm run package -- darwin        # Intel Mac
+npm run package -- darwin-arm64  # Apple Silicon
+```
+
+The other desktop targets are `win32` and `linux`. Run `bash scripts/build-android.sh` to build the separate Android controller APK.
+
+For desktop development, install Node.js 22.12 or newer and local ADB plus a compatible mirror client. The packaging script downloads checksum-verified engines and produces Intel macOS, Apple Silicon macOS, Windows x64, and Linux x64 archives. Use `git submodule update --init` to get the pinned engine source. The packaging host needs curl, unzip, tar, zip, and Go for the Windows helper. macOS packaging uses Apple's codesign and ditto.
+
+On macOS and Linux, `bash scripts/build-mirror-engine.sh` builds the pinned native client with [OmniCast's source patch](scripts/omnicast-mirror.patch). The patch adds group gesture reporting, a capability probe, and OmniCast process identity. The build stages the client and matching Android server for development. Packaging automatically picks up the staged client for the target platform and CPU architecture. Set `OMNICAST_MIRROR_BINARY` for a host build or `OMNICAST_MIRROR_BINARY_DARWIN`, `_WIN32`, or `_LINUX` (with the same prefix) for a target-specific build. Packages made with the stock compatibility client support the group preview, device wall, and batch actions. Native lead-window broadcasting requires the patched client. Each distribution retains its upstream license.
 
 The APK build needs JDK 17 or 21, Android SDK 36, NDK 28.2.13676358, and the SDK's CMake. See [mobile attribution](android/UPSTREAM.md) for the upstream project and native pairing dependency.
 

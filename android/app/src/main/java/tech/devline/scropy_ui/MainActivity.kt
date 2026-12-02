@@ -745,7 +745,7 @@ fun DeviceListScreen(
             val linkColor = MaterialTheme.colorScheme.primary
             val bodyColor = MaterialTheme.colorScheme.onSurface
             val annotated = buildAnnotatedString {
-                withStyle(SpanStyle(color = bodyColor)) { append("Developed by ") }
+                withStyle(SpanStyle(color = bodyColor)) { append("OmniCast Mobile includes Scropy Android by ") }
                 pushStringAnnotation(tag = "URL", annotation = "https://github.com/feggaa")
                 withStyle(SpanStyle(color = linkColor)) { append("Rabi3") }
                 pop()
@@ -760,7 +760,7 @@ fun DeviceListScreen(
             }
             AlertDialog(
                 onDismissRequest = { showInfoDialog = false },
-                title = { Text("About Scropy Android") },
+                title = { Text("About OmniCast Mobile") },
                 text = {
                     ClickableText(
                         text = annotated,

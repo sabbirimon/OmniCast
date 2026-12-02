@@ -1,0 +1,191 @@
+diff --git a/app/src/main.c b/app/src/main.c
+index 89d7829..ab2a88f 100644
+--- a/app/src/main.c
++++ b/app/src/main.c
+@@ -2,6 +2,7 @@
+ 
+ #include <stdbool.h>
+ #include <stdio.h>
++#include <string.h>
+ #ifdef HAVE_V4L2
+ # include <libavdevice/avdevice.h>
+ #endif
+@@ -31,10 +32,16 @@ main_scrcpy(int argc, char *argv[]) {
+     // even line buffering (setvbuf() with mode _IOLBF) is not sufficient
+     setbuf(stdout, NULL);
+     setbuf(stderr, NULL);
++#else
++    // Keep the desktop host’s diagnostic stream responsive over a pipe.
++    setvbuf(stdout, NULL, _IOLBF, 0);
+ #endif
+ 
+-    printf("scrcpy " SCRCPY_VERSION
+-           " <https://github.com/Genymobile/scrcpy>\n");
++    if (argc == 2 && !strcmp(argv[1], "--omnicast-capabilities")) {
++        puts("group-gestures-v1");
++        return 0;
++    }
++    puts("OmniCast Mirror");
+ 
+     struct scrcpy_cli_args args = {
+         .opts = scrcpy_options_default,
+@@ -60,7 +67,7 @@ main_scrcpy(int argc, char *argv[]) {
+ 
+     if (args.opts.update_terminal_title) {
+         sc_term_save_title();
+-        sc_term_set_title("scrcpy");
++        sc_term_set_title("OmniCast Mirror");
+         term_title_saved = true;
+     }
+ 
+diff --git a/app/src/mouse_sdk.c b/app/src/mouse_sdk.c
+index 7eceffa..8c9000a 100644
+--- a/app/src/mouse_sdk.c
++++ b/app/src/mouse_sdk.c
+@@ -2,6 +2,9 @@
+ 
+ #include <assert.h>
+ #include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <SDL3/SDL_timer.h>
+ 
+ #include "android/input.h"
+ #include "control_msg.h"
+@@ -82,6 +85,35 @@ sc_mouse_processor_process_mouse_motion(struct sc_mouse_processor *mp,
+     }
+ }
+ 
++// OmniCast forwards completed primary gestures in video coordinates. A token
++// scopes events to the desktop host that launched this particular group.
++static void
++report_group_click(struct sc_mouse_sdk *m,
++                   const struct sc_mouse_click_event *event) {
++    if (!m->group_token || !*m->group_token || event->button != SC_MOUSE_BUTTON_LEFT) {
++        return;
++    }
++    struct sc_position pos = event->position;
++    uint64_t now = SDL_GetTicks();
++    if (event->action == SC_ACTION_DOWN) {
++        m->group_start = pos;
++        m->group_start_ms = now;
++        m->group_pressed = true;
++    } else if (m->group_pressed) {
++        m->group_pressed = false;
++        struct sc_position from = m->group_start;
++        if (pos.screen_size.width != from.screen_size.width
++                || pos.screen_size.height != from.screen_size.height) {
++            return;
++        }
++        uint64_t elapsed = now - m->group_start_ms;
++        printf("OMNI_GESTURE %s %u %u %d %d %d %d %u\n", m->group_token,
++               (unsigned) pos.screen_size.width, (unsigned) pos.screen_size.height,
++               from.point.x, from.point.y, pos.point.x, pos.point.y,
++               (unsigned) (elapsed > 5000 ? 5000 : elapsed));
++    }
++}
++
+ static void
+ sc_mouse_processor_process_mouse_click(struct sc_mouse_processor *mp,
+                                     const struct sc_mouse_click_event *event) {
+@@ -101,6 +133,9 @@ sc_mouse_processor_process_mouse_click(struct sc_mouse_processor *mp,
+ 
+     if (!sc_controller_push_msg(m->controller, &msg)) {
+         LOGW("Could not request 'inject mouse click event'");
++        m->group_pressed = false;
++    } else {
++        report_group_click(m, event);
+     }
+ }
+ 
+@@ -150,6 +185,8 @@ sc_mouse_sdk_init(struct sc_mouse_sdk *m, struct sc_controller *controller,
+                   bool mouse_hover) {
+     m->controller = controller;
+     m->mouse_hover = mouse_hover;
++    m->group_token = getenv("OMNICAST_GROUP_TOKEN");
++    m->group_pressed = false;
+ 
+     static const struct sc_mouse_processor_ops ops = {
+         .process_mouse_motion = sc_mouse_processor_process_mouse_motion,
+diff --git a/app/src/mouse_sdk.h b/app/src/mouse_sdk.h
+index fe92a2d..4f4953d 100644
+--- a/app/src/mouse_sdk.h
++++ b/app/src/mouse_sdk.h
+@@ -13,6 +13,11 @@ struct sc_mouse_sdk {
+ 
+     struct sc_controller *controller;
+     bool mouse_hover;
++    // OmniCast group leader state, confined to the SDL input thread.
++    const char *group_token;
++    bool group_pressed;
++    struct sc_position group_start;
++    uint64_t group_start_ms;
+ };
+ 
+ void
+diff --git a/app/src/sdl_hints.c b/app/src/sdl_hints.c
+index f90dc01..3126a40 100644
+--- a/app/src/sdl_hints.c
++++ b/app/src/sdl_hints.c
+@@ -1,6 +1,7 @@
+ #include "sdl_hints.h"
+ 
+ #include "util/log.h"
++#include <SDL3/SDL_init.h>
+ 
+ void
+ sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
+@@ -9,7 +10,8 @@ sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
+     }
+ 
+     // App name used in various contexts (such as PulseAudio)
+-    if (!SDL_SetHint(SDL_HINT_APP_NAME, "scrcpy")) {
++    SDL_SetAppMetadata("OmniCast Mirror", SCRCPY_VERSION, "com.omnicast.mirror");
++    if (!SDL_SetHint(SDL_HINT_APP_NAME, "OmniCast Mirror")) {
+         LOGW("Could not set app name");
+     }
+ 
+diff --git a/app/src/input_manager.c b/app/src/input_manager.c
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -1,6 +1,7 @@
+ #include "input_manager.h"
+ 
+ #include <assert.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <SDL3/SDL.h>
+@@ -13,6 +14,14 @@
+ #include "shortcut_mod.h"
+ #include "util/log.h"
+ #include "util/sdl.h"
++
++static void
++report_group_shortcut(const char *key) {
++    const char *token = getenv("OMNICAST_GROUP_TOKEN");
++    if (token && *token) {
++        printf("OMNI_KEY %s %s\n", token, key);
++    }
++}
+ 
+ void
+ sc_input_manager_init(struct sc_input_manager *im,
+@@ -882,11 +891,17 @@
+             case SC_MOUSE_BINDING_BACK:
+                 if (im->kp) {
+                     press_back_or_turn_screen_on(im, action);
++                    if (!down) {
++                        report_group_shortcut("back");
++                    }
+                 }
+                 return;
+             case SC_MOUSE_BINDING_HOME:
+                 if (im->kp) {
+                     action_home(im, action);
++                    if (!down) {
++                        report_group_shortcut("home");
++                    }
+                 }
+                 return;
+             case SC_MOUSE_BINDING_APP_SWITCH:

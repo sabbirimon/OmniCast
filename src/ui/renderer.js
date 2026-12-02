@@ -15,9 +15,11 @@ let previousSettings = '';
 let expandedAdvanced = false;
 let selected = localStorage.getItem('selected') || '';
 let transport = '';
-let detailInfo = null;
+let detailReport = null;
+let displayTarget;
 let expandedInfo = false;
 let saveTarget = '';
+let backupTarget;
 let noticeTimeout;
 let stateShape = '';
 const controlStates = new Map();
@@ -60,6 +62,98 @@ function current() {
   return { phone, route, active };
 }
 
+const nativeHint = createNativeDarkHint({
+  session: selectedScreenSession,
+  sample: active => window.omni.nativeScreenSample(active.key, active.kind, active.screenTransport, active.screenSampleId),
+  changed: paintNativeHint,
+});
+function selectedScreenSession() {
+  if (currentPage !== 'devices' || document.hidden) return;
+  const { route, active } = current();
+  if (route?.state === 'device' && active?.state === 'running' && active.screenSampleId &&
+      active.screenTransport === route.transport && !active.finalizing) return active;
+}
+
+function paintNativeHint() {
+  const note = $('native-screen-hint');
+  if (!note) return;
+  const active = selectedScreenSession();
+  const protectedWindow = active?.protectedScreen;
+  const dark = active && nativeHint.dark(active.screenSampleId);
+  note.hidden = !protectedWindow && !dark;
+  if (note.hidden) return;
+  const label = protectedWindow ? 'Android protects this window. You can listen to its accessible controls with TalkBack. Video resumes when you leave this window.'
+    : 'The phone preview looks dark. If your mirror is blank too, check the phone display or listen with TalkBack.';
+  const message = label + (active.panelOffAtStart ? ' To light the phone display, focus the mirror window and press left Alt + Shift + O.' : '');
+  if (note.firstElementChild.textContent !== message) note.firstElementChild.textContent = message;
+}
+
+function displayRouteMatches(target) {
+  return state.phones.find(phone => phone.key === target.key)?.connections.some(route =>
+    route.state === 'device' && route.kind === target.kind && route.transport === target.transport);
+}
+
+function finishDisplayCheck(message, status) {
+  $('display-check-result').textContent = message;
+  $('display-check-r7').hidden = status !== 'protected' || !displayTarget?.isR7;
+  $('display-check-talkback').hidden = status !== 'protected';
+  const action = $('display-check-action');
+  action.hidden = status !== 'asleep' && status !== 'protected';
+  action.dataset.command = status === 'asleep' ? 'wake' : 'home';
+  action.textContent = status === 'asleep' ? 'Wake this phone' : 'Home on this phone';
+  $('display-check-again').disabled = !displayTarget;
+}
+
+async function runDisplayCheck(command) {
+  const target = displayTarget;
+  if (!target || !displayRouteMatches(target) || $('display-check-again').disabled) return;
+  $('display-check-action').hidden = true;
+  $('display-check-talkback').hidden = true;
+  $('display-check-r7').hidden = true;
+  $('display-check-again').disabled = true;
+  $('display-check-result').textContent = 'Checking the main phone display…';
+  const currentCheck = () => target === displayTarget && $('display-check').open && displayRouteMatches(target);
+  try {
+    if (command) {
+      const action = await window.omni.control(target.key, target.kind, command);
+      if (!currentCheck()) return;
+      if (!action.ok) throw new Error(action.error);
+      // Wake and Home return before Android finishes switching the focused window.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (!currentCheck()) return;
+    }
+    const reply = await window.omni.checkDisplay(target.key, target.kind);
+    if (!currentCheck()) return;
+    if (!reply.ok) throw new Error(reply.error);
+    finishDisplayCheck(reply.result.message, reply.result.status);
+  } catch (error) {
+    if (currentCheck()) finishDisplayCheck(error.message);
+  }
+}
+
+function showDisplayCheck(key, kind) {
+  const phone = state.phones.find(item => item.key === key);
+  const route = (kind ? [kind] : ['usb', 'wifi', 'emulator']).map(choice =>
+    phone?.connections.find(item => item.state === 'device' && item.kind === choice)).find(Boolean);
+  if (!route) return showNotice('Reconnect the phone to check its screen.', 'error');
+  displayTarget = { key, kind: route.kind, transport: route.transport, isR7: phone.title === 'AQUOS R7' };
+  $('display-check-r7').open = false;
+  $('display-check-target').textContent = nameOf(phone) + ' · ' + routes[route.kind];
+  $('display-check-again').disabled = false;
+  if (!$('display-check').open) $('display-check').showModal();
+  void runDisplayCheck();
+}
+
+$('display-check-again').onclick = () => runDisplayCheck();
+$('display-check-action').onclick = event => runDisplayCheck(event.currentTarget.dataset.command);
+$('display-check-talkback').onclick = () => {
+  const target = displayTarget;
+  if (!target || !displayRouteMatches(target)) return;
+  $('display-check').close();
+  showTalkBack(target.key, target.kind);
+};
+$('display-check').addEventListener('close', () => { if (!$('display-check').open) displayTarget = undefined; });
+
 function ensureSelection() {
   if (!state.phones.some((item) => item.key === selected) && state.phones.length) {
     selected = state.phones.find((item) => item.connections.some((link) => link.state === 'device'))?.key || state.phones[0].key;
@@ -74,15 +168,32 @@ function ensureSelection() {
 }
 
 function silhouette(phone, large = false) {
-  if (phone.photo) return '<img class="product-photo' + (large ? ' large' : '') + '" src="' + esc(phone.photo) + '" alt="">';
-  return '<span class="profile ' + (silhouettes.has(phone.style) ? phone.style : '') + (large ? ' large' : '') + '" aria-hidden="true"></span>';
+  const fallback = '<span class="profile ' + (silhouettes.has(phone.style) ? phone.style : '') +
+    (large ? ' large' : '') + '" aria-hidden="true"></span>';
+  if (!phone.photo) return fallback;
+  return '<span class="device-portrait">' + fallback + '<img class="product-photo' + (large ? ' large' : '') +
+    '" data-device-photo src="' + esc(phone.photo) + '" alt="" loading="lazy"></span>';
 }
 
 function brandMark(phone) {
-  if (phone.brandLogo) return '<img class="brand-logo' + (phone.brand === 'Sharp' ? '' : ' manufacturer') + '" src="'
-    + esc(phone.brandLogo) + '" alt="' + esc(phone.brand) + '">';
-  return phone.brand ? '<span class="brand-label">' + esc(phone.brand) + '</span>' : '';
+  const label = phone.retailBrand || phone.brand || '';
+  if (phone.brandLogo) return '<span class="device-brand"><span class="brand-label">' + esc(label) +
+    '</span><img data-brand-image class="brand-logo' + (phone.brand === 'Sharp' ? '' : ' manufacturer') +
+    '" src="' + esc(phone.brandLogo) + '" alt="' + esc(label) + '"></span>';
+  return label ? '<span class="brand-label">' + esc(label) + '</span>' : '';
 }
+
+document.addEventListener('load', event => {
+  const img = event.target;
+  if (!img.matches?.('[data-device-photo],[data-brand-image]')) return;
+  if (img.naturalWidth) img.previousElementSibling.hidden = true;
+}, true);
+document.addEventListener('error', event => {
+  const img = event.target;
+  if (!img.matches?.('[data-device-photo],[data-brand-image]')) return;
+  img.hidden = true;
+  img.previousElementSibling.hidden = false;
+}, true);
 
 function deviceStatus(phone) {
   const names = phone.connections.map((item) => routes[item.kind]).filter(Boolean).join(' + ');
@@ -92,23 +203,101 @@ function deviceStatus(phone) {
   return names + ' · offline';
 }
 
+let notificationKey;
+let notificationViewStamp;
+let previews = new Map();
+
+function showDeviceNotifications(phone) {
+  notificationKey = phone.key;
+  notificationViewStamp = undefined;
+  previews = new Map();
+  $('notification-preview-status').textContent = '';
+  $('device-notifications').showModal();
+  updateNotificationView();
+  invoke(window.omni.notificationRefresh());
+}
+
+function updateNotificationView() {
+  for (const button of $('device-list').querySelectorAll('[data-notifications]')) {
+    const phone = state.phones[Number(button.dataset.notifications)];
+    if (!phone) continue;
+    const online = phone.connections.some((route) => route.state === 'device');
+    const unread = online ? state.notificationFeeds?.[phone.key]?.unread || 0 : 0;
+    const badge = button.querySelector('.bell-badge');
+    badge.hidden = unread === 0;
+    badge.textContent = unread > 99 ? '99+' : unread;
+    button.setAttribute('aria-label', 'Notifications for ' + nameOf(phone) + (unread ? ' · ' + unread + ' unread' : ''));
+  }
+  if (!$('device-notifications').open) return;
+  const phone = state.phones.find((item) => item.key === notificationKey);
+  const online = phone?.connections.some((route) => route.state === 'device');
+  const feed = state.notificationFeeds?.[notificationKey];
+  const rows = online ? feed?.items || [] : [];
+  const stamp = JSON.stringify([online, feed, [...previews]]);
+  if (stamp === notificationViewStamp) return;
+  notificationViewStamp = stamp;
+  $('notification-title').textContent = phone ? nameOf(phone) + ' notifications' : 'Device notifications';
+  $('notification-status').textContent = !online ? 'Reconnect the phone to receive notifications.'
+    : !feed ? 'Checking Android notifications…'
+    : feed.status === 'unsupported' ? 'This Android device does not expose notifications through ADB.'
+    : feed.status === 'unavailable' ? 'Could not refresh notifications. Showing the last available entries.'
+    : rows.length ? feed.active + ' active · ' + feed.unread + ' unread'
+    : 'No active notifications.';
+  $('notification-list').innerHTML = rows.map((item) => {
+    const cached = previews.get(item.key);
+    const preview = cached?.updated === item.updated ? cached : undefined;
+    const time = item.updated ? new Date(item.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    return '<article class="notification-entry"><div><strong>' + esc(item.packageName) + '</strong>'
+      + (item.unread ? '<span class="notification-new">New</span>' : '')
+      + (time ? '<time>' + esc(time) + '</time>' : '') + '</div>'
+      + (preview?.title ? '<b>' + esc(preview.title) + '</b>' : '')
+      + (preview?.text ? '<p>' + esc(preview.text) + '</p>' : '') + '</article>';
+  }).join('');
+  $('notification-previews').disabled = rows.length === 0;
+  $('notification-read').disabled = !online || !feed?.unread;
+}
+
 function renderList() {
   const connected = state.phones.filter((phone) => phone.connections.some((link) => link.state === 'device')).length;
   $('device-summary').textContent = connected + ' connected · ' + state.phones.filter((phone) => phone.saved).length + ' saved';
-  $('device-list').innerHTML = state.phones.length ? state.phones.map((phone, index) => {
-    const available = phone.connections.some((item) => item.state === 'device');
-    return '<button type="button" class="device-row" data-device="' + index + '" aria-pressed="' + (phone.key === selected)
+  const renderRow = (phone, index, kind) => {
+    const link = phone.connections.find((item) => item.kind === kind);
+    const available = link?.state === 'device';
+    const status = link ? routes[kind] + (available ? '' : link.state === 'unauthorized' ? ' · approve debugging' : ' · ' + link.state) : deviceStatus(phone);
+    return '<div class="device-choice"><button type="button" class="device-row" data-device="' + index + '" data-device-route="' + kind
+      + '" aria-pressed="' + (phone.key === selected && transport === kind)
       + '">' + silhouette(phone) + '<span class="row-text"><strong>' + esc(nameOf(phone)) + '</strong><small>'
-      + esc(deviceStatus(phone)) + '</small></span><span class="dot ' + (available ? 'ready' : phone.connections.length ? 'warn' : '')
-      + '" aria-hidden="true"></span></button>';
-  }).join('') : '<p class="empty-side">Connect a phone to see it here.</p>';
+      + esc(status) + '</small></span><span class="dot ' + (available ? 'ready' : link ? 'warn' : '')
+      + '" aria-hidden="true"></span></button><button type="button" class="device-bell icon-button" data-notifications="' + index
+      + '" title="Device notifications"><span class="bell-glyph" aria-hidden="true"></span><span class="bell-badge" hidden></span></button></div>';
+  };
+  const rows = (kind) => state.phones.map((phone, index) => (kind
+    ? phone.connections.some((link) => link.kind === kind) : !phone.connections.length) ? renderRow(phone, index, kind) : '').join('');
+  const available = (state.nearbyWireless || []).map((service, index) => {
+    if (service.connected) return '';
+    const pairing = service.kind === 'adb-tls-pairing';
+    return '<div class="session-row nearby-row"><div><strong>' + esc(service.title || (pairing ? 'Android pairing service' : 'Android device'))
+      + '</strong><span>' + esc(service.address) + '</span></div><button type="button" class="link" data-nearby="' + index + '">'
+      + (pairing ? 'Pair' : 'Connect') + '</button></div>';
+  }).join('');
+  const usb = rows('usb');
+  const wireless = rows('wifi');
+  const emulators = rows('emulator');
+  const saved = rows('');
+  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || '<p class="empty-side">No USB devices</p>')
+    + '</section><section class="device-group"><div class="card-head"><h2>Wireless debugging</h2>'
+    + '<button type="button" class="link" data-action="pair">Manage</button></div>'
+    + (wireless || '') + available + (!wireless && !available ? '<p class="empty-side">No nearby devices advertising ADB</p>' : '')
+    + '</section>' + (emulators ? '<section class="device-group"><h2>Emulators</h2>' + emulators + '</section>' : '')
+    + (saved ? '<section class="device-group"><h2>Saved devices</h2>' + saved + '</section>' : '');
+  updateNotificationView();
 }
 
 function renderSessions() {
   $('active-mirrors').hidden = state.sessions.length === 0;
   $('active-mirror-list').innerHTML = state.sessions.map((session, index) => {
     const phone = state.phones.find((item) => item.key === session.key);
-    const status = session.finalizing ? 'Saving' : session.recording ? 'Recording' : session.state === 'opening' ? 'Opening' : 'Live';
+    const status = session.finalizing ? 'Saving' : session.protectedScreen ? 'Use phone screen' : session.recording ? 'Recording' : session.state === 'opening' ? 'Opening' : 'Live';
     const label = phone ? nameOf(phone) : 'Android device';
     return '<div class="session-row"><button type="button" class="link" data-inspect-session="' + index + '"><strong>'
       + esc(label) + '</strong><span>' + esc(routes[session.kind] + ' · ' + status) + '</span></button>'
@@ -124,25 +313,43 @@ function selectElement(label, key, values, disabled = false) {
 }
 
 function renderInfo(phone, route) {
+  const detailInfo = route?.state === 'device' && detailReport?.key === phone.key
+    && detailReport.transport === route.transport ? detailReport.result : null;
   const date = (value) => value ? new Date(value).toLocaleString() : '—';
+  const gib = (value) => value === undefined ? '' : (value / 1024 ** 2).toFixed(1) + ' GiB';
   const fields = [
-    ['Model', phone.model], ['Added', date(phone.addedAt)], ['Last used', date(phone.lastUsedAt)],
+    ['Product name', phone.title], ['Model code', phone.model], ['Brand', phone.retailBrand || phone.brand],
+    ['Added', date(phone.addedAt)], ['Last used', date(phone.lastUsedAt)],
   ];
   if (detailInfo) fields.push(
-    ['Manufacturer', detailInfo.manufacturer], ['Android', detailInfo.android], ['Security patch', detailInfo.security],
-    ['Display', detailInfo.display], ['Battery', detailInfo.battery ? detailInfo.battery + '%' : ''],
-    ['Device serial', detailInfo.hardwareSerial], ['Current Wi‑Fi MAC', detailInfo.wifiMac],
+    ['Manufacturer', detailInfo.manufacturer], ['Codename', detailInfo.codename],
+    ['Android', [detailInfo.android, detailInfo.api && 'API ' + detailInfo.api].filter(Boolean).join(' · ')],
+    ['Build', detailInfo.build], ['Security patch', detailInfo.security],
+    ['Chipset', [detailInfo.socVendor, detailInfo.soc].filter(Boolean).join(' ') || detailInfo.board],
+    ['CPU', [detailInfo.cpuCount && detailInfo.cpuCount + ' cores', detailInfo.architecture].filter(Boolean).join(' · ')],
+    ['Android-visible RAM', gib(detailInfo.ramKiB)],
+    ['Data partition', detailInfo.dataTotalKiB ? gib(detailInfo.dataFreeKiB) + ' free of ' + gib(detailInfo.dataTotalKiB) : ''],
+    ['Display', [detailInfo.display?.replace('x', ' × '), detailInfo.density && detailInfo.density + ' dpi'].filter(Boolean).join(' · ')],
+    ['Battery', [detailInfo.battery && detailInfo.battery + '%', detailInfo.temperature !== undefined && detailInfo.temperature + ' °C'].filter(Boolean).join(' · ')],
+    ['Device serial', detailInfo.hardwareSerial || 'Unavailable'],
+    ['IMEI', detailInfo.imeis?.join(' · ') || 'See About phone'],
+    ['Current Wi‑Fi MAC', detailInfo.wifiMac ? detailInfo.wifiMac + (parseInt(detailInfo.wifiMac.slice(0, 2), 16) & 2 ? ' (locally assigned)' : '') : 'Unavailable over ADB'],
+    ['Factory Wi‑Fi MAC', detailInfo.factoryWifiMac || 'See About phone'],
     ['Wi‑Fi frequency', detailInfo.frequency ? detailInfo.frequency + ' MHz' : ''],
     ['Wi‑Fi link rate', detailInfo.wifiSpeed ? detailInfo.wifiSpeed + ' Mb/s' : ''],
   );
+  const credit = phone.attribution;
   return '<details class="device-info"' + (expandedInfo ? ' open' : '') + '><summary>Device information</summary><dl class="facts">'
     + fields.filter(([, value]) => value).map(([key, value]) => '<dt>' + esc(key) + '</dt><dd>' + esc(value) + '</dd>').join('')
     + '</dl><div class="action-row"><button type="button" class="link" data-action="info"'
     + (!route || route.state !== 'device' ? ' disabled' : '') + '>Read device details</button><button type="button" class="link" data-key="about"'
-    + (!route || route.state !== 'device' ? ' disabled' : '') + '>Find IMEI in About phone ↗</button></div>'
+    + (!route || route.state !== 'device' ? ' disabled' : '') + '>Find identifiers in About phone ↗</button></div>'
     + '<div class="action-row photo-actions">'
-    + (phone.catalogPhoto ? '<button type="button" class="link" data-action="productPhoto">Load manufacturer photo</button>' : '')
-    + '<button type="button" class="link" data-action="localPhoto">Choose a device photo</button></div></details>';
+    + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Find a model photo</button>' : '')
+    + '<button type="button" class="link" data-action="localPhoto">Choose a device photo</button></div>'
+    + (credit ? '<p class="capture-note">Device image by ' + esc(credit.author || 'Wikimedia Commons') + ' · '
+      + '<button type="button" class="link" data-action="imageLicense">' + esc(credit.license) + '</button> · '
+      + '<button type="button" class="link" data-action="imageSource">Source ↗</button></p>' : '') + '</details>';
 }
 
 function controlsFor(key) {
@@ -153,9 +360,9 @@ function controlsFor(key) {
   return state.controlLibrary.filter((control) => control.standard);
 }
 
-function editControls(phone) {
-  controlsTarget = phone.key;
-  const selected = new Set(controlsFor(phone.key).map(({ id }) => id));
+function editControls(key) {
+  controlsTarget = key;
+  const selected = new Set(controlsFor(key).map(({ id }) => id));
   const groups = Map.groupBy(state.controlLibrary, ({ group }) => group);
   $('controls-library').innerHTML = [...groups].map(([group, controls]) =>
     '<fieldset><legend>' + esc(group) + '</legend>' + controls.map(({ id, label, icon, standard }) =>
@@ -174,7 +381,8 @@ function settingsForm() {
   const check = (label, key) => '<label class="checkbox"><input name="' + key + '" type="checkbox"'
     + (saved[key] ? ' checked' : '') + '> ' + label + '</label>';
   $('settings-form').innerHTML =
-    '<section class="guide-card"><h2>Display and power</h2>'
+    '<section class="guide-card settings-presets"><div><h2>Quick presets</h2><p>Fill the form for your workflow, then save.</p></div><div class="action-row"><button type="button" class="button secondary" data-preset="balanced">Balanced</button><button type="button" class="button secondary" data-preset="compact">Low bandwidth</button><button type="button" class="button secondary" data-preset="quality">High quality</button><button type="button" class="button secondary" id="gaming-settings">Gaming</button></div></section>'
+    + '<section class="guide-card"><h2>Display and power</h2>'
     + check('Keep Android display awake during a mirror', 'keepActive')
     + check('Turn off the phone display when mirroring starts', 'screenOff')
     + check('Show physical touches on the phone', 'showTouches')
@@ -195,9 +403,17 @@ function settingsForm() {
     + '<p>Use physical keyboard and mouse for Android games with native input. Alt, Super, or Command releases a captured pointer.</p></section>'
     + '<section class="guide-card"><h2>Connection recovery</h2>' + check('Retry unexpected drops', 'retry')
     + check('Fall back from USB to Wi‑Fi', 'fallback') + '<p>Wi‑Fi fallback requires an authorized wireless connection to the same phone.</p></section>'
-    + '<div class="action-row"><button class="button primary" type="submit">Save settings</button>'
-    + '<button class="button secondary" id="gaming-settings" type="button">Use gaming defaults</button>'
+    + '<section class="guide-card"><h2>Group wall defaults</h2><div class="options">'
+    + choices('Stream quality','wallQuality',[['compact','Compact · 480p / 10 fps'],['balanced','Balanced · 720p / 20 fps'],['detailed','Detailed · 1080p / 30 fps']])
+    + choices('Columns','wallColumns',[['0','Auto'],...['2','3','4','6','8'].map(n=>[n,n])])
+    + '</div>' + check('Sync touch to the selected group','wallSync') + '<p>These defaults apply when the wall is idle. Each tile can be controlled individually when sync is off.</p></section>'
+    + '<section class="guide-card"><h2>Call capture defaults</h2><div class="options">'
+    + choices('Capture mode','callMode',[['video','Screen + audio'],['audio','Audio only']]) + '</div>'
+    + check('Also copy finished calls to the source phone','callCopyToPhone')
+    + '<p>Choose the call audio source in Call capture. Capture support varies by Android version and app.</p></section>'
+    + '<div class="settings-save action-row"><span id="settings-status" role="status">Saved defaults</span><button class="button primary" type="submit">Save settings</button>'
     + '<button class="button secondary" id="restore-settings" type="button">Restore defaults</button></div>';
+
 }
 
 function launchOptions(locked) {
@@ -213,12 +429,12 @@ function launchOptions(locked) {
     + '</div><p>Enter a size to create a separate display. Flex mode needs Mirror &amp; Control.</p></details>';
 }
 
-function controlButton(control, disabled) {
+function controlButton(control, disabled, group = false) {
   const { id, icon, label } = control;
   const { phone } = current();
-  const status = controlStates.get(phone.key);
+  const status = group ? undefined : controlStates.get(phone.key);
   const pressed = id === 'mute' ? status?.muted : ['notifications', 'quickSettings'].includes(id) ? status?.shade : undefined;
-  return '<button type="button" class="button secondary" data-key="' + esc(id) + '"' + disabled
+  return '<button type="button" class="button secondary" data-' + (group ? 'group-key' : 'key') + '="' + esc(id) + '"' + disabled
     + (pressed !== undefined && pressed !== null ? ' aria-pressed="' + pressed + '"' : '')
     + '><small aria-hidden="true">' + esc(icon) + '</small>' + esc(label) + '</button>';
 }
@@ -335,11 +551,14 @@ function renderDetail() {
   if (active?.micActive) live += '<span class="chip capture">● Mic active</span>';
   if (active?.cameraActive) live += '<span class="chip capture">● Camera active</span>';
   if (active?.keepActive) live += '<span class="chip active">Keep awake</span>';
+  const handoff = active?.screenSampleId ? '<div id="native-screen-hint" hidden><p role="status"></p>'
+    + '<button type="button" class="button secondary" data-action="talkBack">Listen with TalkBack</button></div>' : '';
   const accessHint = route?.state === 'unauthorized'
     ? '<p class="capture-note">Unlock the phone and tap <strong>Allow USB debugging</strong>. <button type="button" class="link" data-page="setup">Setup guide ↗</button></p>' : '';
   const audioItems = [['off', 'Muted'], ['output', 'Phone media sound'], ['mic', 'Phone microphone']];
   audioItems.push(['both', 'Media + mic (recording)']);
   const connectionHint = transport === 'wifi' ? '<p class="capture-note">Changing Wi‑Fi on the phone can close this connection.</p>' : '';
+  const xiaomiInput = ready && phone.brand === 'Xiaomi' ? '<p class="capture-note">If MIUI blocks the phone buttons, open Developer options, enable <strong>USB debugging (Security settings)</strong>, then restart the phone and reconnect. <button class="link" type="button" data-key="developer">Open Developer options ↗</button></p>' : '';
 
   $('device-detail').innerHTML = '<div class="detail-top"><div class="detail-id">' + silhouette(phone, true) + '<div>' + brandMark(phone) + '<h1>' + esc(nameOf(phone))
     + '</h1><p>' + esc(phone.model + ' · ' + deviceStatus(phone)) + '</p></div></div><div class="toolbar">'
@@ -347,12 +566,13 @@ function renderDetail() {
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
     + '<section class="card"><div class="card-head"><h2>Mirror &amp; record</h2><div id="live-badges" class="toolbar">' + live + '</div></div>'
-    + accessHint + '<div class="options">' + routeSelect
+    + handoff + accessHint + '<div class="options">' + routeSelect
     + selectElement('Picture', 'source', [['screen', 'Phone screen'], ['back', 'Rear camera'], ['front', 'Front camera']], lock)
     + selectElement('Sound', 'audio', audioItems, lock)
     + selectElement('Resolution limit', 'size', videoSizes, lock)
     + selectElement('Keyboard input', 'keyboard', keyboardModes, lock)
     + '</div>'
+    + (active?.physicalFallback ? '<p class="capture-note">Physical mouse and keyboard are active because MIUI blocked standard input. Press Alt or Command to release the pointer.</p>' : '')
     + (config.audio === 'both' && !state.canMix ? '<p class="capture-note">Install FFmpeg and reopen OmniCast to mix phone media and microphone.</p>' : '')
     + (config.audio === 'mic' || config.audio === 'both' || config.source !== 'screen' ? '<p class="capture-note">Starting this session will use the selected phone microphone or camera.</p>' : '')
     + '<div class="action-row">'
@@ -363,17 +583,27 @@ function renderDetail() {
         + '<button type="button" class="button secondary" data-action="view"' + canStart + '>View only</button>'
         + '<button type="button" class="button secondary" data-action="record"' + canStart + '>Record video</button>'
         + '<button type="button" class="button secondary" data-action="recordAudio"' + canStart + '>Record audio</button>')
+    + '<button type="button" class="button secondary" data-page="calls">Call capture &amp; library</button>'
+    + '<button type="button" class="button secondary" data-key="clearRecents" title="Clear visible recent apps on this phone"' + disabled + '>Close all apps</button>'
+    + '<button type="button" class="link" data-action="checkDisplay"' + disabled + '>Check screen</button>'
+    + '<button type="button" class="button secondary" data-action="talkBack"' + disabled + '>Start TalkBack</button>'
     + '</div>' + launchOptions(lock) + '<div class="options recording-options">'
     + '<label class="checkbox"><input type="checkbox" data-config="retry"' + (config.retry ? ' checked' : '') + '> Retry unexpected drops</label>'
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
     + '<p id="transfer">' + esc(rateText(active)) + '</p></section>'
-    + '<section class="card"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">Customize controls</button></div>' + connectionHint
+    + '<section class="card"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">Customize controls</button></div>' + connectionHint + xiaomiInput
     + '<div class="pad">' + controlsFor(phone.key).map((control) => controlButton(control, disabled)).join('') + '</div>'
     + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>Virtual keyboard</button>'
     + '<button type="button" class="button secondary" data-action="dial"' + disabled + '>Dial pad</button>'
     + '<button type="button" class="button secondary" data-page="adb-tools">ADB tools</button>' + otgButton() + '</div>'
-    + renderInfo(phone, route) + '</section>' + renderShortcuts(disabled);
+    + renderInfo(phone, route) + '</section><section class="card" id="file-drop"><div class="card-head"><h2>Files &amp; backup</h2></div>'
+    + '<p class="capture-note">Drop files here to send them to Downloads, or back up shared folders to this computer.</p><div class="action-row">'
+    + '<button type="button" class="button secondary" data-action="backup"' + (state.transfers?.includes(phone.key) ? ' disabled' : disabled) + '>Back up folders</button>'
+    + '<button type="button" class="button secondary" data-action="sendFiles"' + (state.transfers?.includes(phone.key) ? ' disabled' : disabled) + '>Send files to phone</button>'
+    + (state.lastBackups?.includes(phone.key) ? '<button type="button" class="link" data-action="revealBackup">Show backup</button>' : '') + '</div>'
+    + (state.transfers?.includes(phone.key) ? '<p class="capture-note" role="status">Transferring files…</p>' : '') + '</section>' + renderShortcuts(disabled);
   updateControlHighlights();
+  paintNativeHint();
   $('advanced-capture')?.addEventListener('toggle', (event) => { expandedAdvanced = event.target.open; });
   const info = $('device-detail').querySelector('.device-info');
   info?.addEventListener('toggle', () => { expandedInfo = info.open; });
@@ -395,8 +625,41 @@ function renderLogs() {
     : '<p class="log-empty">Connection events will appear here.</p>';
 }
 
+let nativeGroupStamp;
+function renderNativeGroupHandoff() {
+  const groupHandoff = $('group-native-handoff');
+  const group = state.groupMirror;
+  const targets = (group?.keys || []).flatMap(key => {
+    const route = group.routes?.[key];
+    if (!route || state.nativeDisplayReports?.[key]?.status !== 'protected' || !displayRouteMatches({ key, ...route })) return [];
+    return [{ key, ...route, label: nameOf(state.phones.find(item => item.key === key)) }];
+  });
+  const stamp = JSON.stringify([group?.id, targets]);
+  if (stamp === nativeGroupStamp) return;
+  nativeGroupStamp = stamp;
+  groupHandoff.hidden = !targets.length;
+  groupHandoff.replaceChildren();
+  if (!targets.length) return;
+  groupHandoff.append('Android protects these screens. Choose a phone to listen with TalkBack. ');
+  for (const target of targets) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button secondary';
+    button.textContent = 'TalkBack · ' + target.label;
+    button.onclick = () => {
+      if (state.groupMirror?.id === group.id && displayRouteMatches(target)) showTalkBack(target.key, target.kind);
+    };
+    groupHandoff.append(button);
+  }
+}
+
 function applyState(next) {
   state = { ...state, ...next };
+  renderNativeGroupHandoff();
+  if (displayTarget && !displayRouteMatches(displayTarget)) {
+    displayTarget = undefined;
+    finishDisplayCheck('The phone disconnected. Reopen Check screen after it reconnects.');
+  }
   ensureSelection();
   const nextSettings = JSON.stringify(state.settings);
   if (nextSettings !== previousSettings) {
@@ -404,7 +667,8 @@ function applyState(next) {
     Object.assign(config, state.settings);
     settingsForm();
   }
-  const shape = JSON.stringify([state.phones, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings, state.otg, state.controlLibrary]);
+  const shape = JSON.stringify([state.phones, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
+    state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
   if (shape !== stateShape) {
     stateShape = shape;
     renderList();
@@ -416,6 +680,7 @@ function applyState(next) {
     : 'Ready · USB and local Wi‑Fi');
   $('recording').hidden = !state.lastRecording;
   renderLogs();
+  updateNotificationView();
   document.dispatchEvent(new Event('omni-selection'));
 }
 
@@ -432,7 +697,8 @@ function setPage(page) {
 
 function setTransport(kind) {
   transport = kind;
-  detailInfo = null;
+  detailReport = null;
+  renderList();
   renderDetail();
   document.dispatchEvent(new Event('omni-selection'));
 }
@@ -456,6 +722,11 @@ document.addEventListener('click', async (event) => {
   if (!button || button.disabled) return;
   if (button.dataset.page) return setPage(button.dataset.page);
   if (button.dataset.close) return $(button.dataset.close).close();
+  if (button.dataset.notifications !== undefined) {
+    const phone = state.phones[Number(button.dataset.notifications)];
+    if (phone) showDeviceNotifications(phone);
+    return;
+  }
   if (button.dataset.stopSession !== undefined) {
     const session = state.sessions[Number(button.dataset.stopSession)];
     if (session) await invoke(window.omni.stop(session.key, session.kind));
@@ -475,8 +746,8 @@ document.addEventListener('click', async (event) => {
     const phone = state.phones[Number(button.dataset.device)];
     selected = phone.key;
     localStorage.setItem('selected', selected);
-    transport = '';
-    detailInfo = null;
+    transport = button.dataset.deviceRoute || '';
+    detailReport = null;
     expandedInfo = false;
     ensureSelection();
     document.dispatchEvent(new Event('omni-selection'));
@@ -500,6 +771,14 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.dataset.route) return setTransport(button.dataset.route);
+  if (button.dataset.nearby !== undefined) {
+    const service = state.nearbyWireless?.[Number(button.dataset.nearby)];
+    if (!service) return;
+    $('wireless-dialog').showModal();
+    selectWirelessMethod(service.kind === 'adb-tls-pairing' ? 'pair' : 'connect', service.address);
+    $('wifi-scan').click();
+    return;
+  }
   if (button.id === 'wireless' || button.dataset.action === 'pair') {
     $('wireless-dialog').showModal();
     $('wifi-scan').click();
@@ -515,6 +794,7 @@ document.addEventListener('click', async (event) => {
     fields.gamepad.checked = true;
     fields.keepActive.checked = true;
     fields.screenOff.checked = false;
+    $('settings-status').textContent = 'Gaming preset filled · save to apply';
     showNotice('Gaming defaults filled in. Click Save settings to apply them.');
     return;
   }
@@ -535,6 +815,7 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.id === 'refresh') {
+    void window.omni.wirelessScan();
     const result = await invoke(window.omni.state());
     if (result) applyState(result.result);
     return;
@@ -542,6 +823,8 @@ document.addEventListener('click', async (event) => {
   if (button.id === 'recording') return invoke(window.omni.reveal());
   const { phone, route } = current();
   const action = button.dataset.action;
+  if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
+  if (action === 'talkBack' && phone && route?.state === 'device') return showTalkBack(phone.key, route.kind);
   if (action === 'otg') return invoke(window.omni.otg(phone?.key));
   if (action === 'stopOtg') return invoke(window.omni.stopOtg());
   if (!phone) return;
@@ -558,11 +841,12 @@ document.addEventListener('click', async (event) => {
     if (component) await invoke(window.omni.clickQuickTile(phone.key, route.kind, component));
     return;
   }
-  if (action === 'customize') return editControls(phone);
+  if (action === 'customize') return editControls(phone.key);
   if (action === 'keyboard' || action === 'dial') return showVirtualInput(action === 'dial' ? 'dial' : 'text', phone, route);
   if (button.dataset.key && route) {
     const previous = controlStates.get(phone.key) || {};
     const result = await invoke(window.omni.control(phone.key, route.kind, button.dataset.key, previous.shade));
+    if (button.dataset.key === 'clearRecents' && result) showNotice('Recent apps cleared on ' + nameOf(phone) + '.');
     if (result?.result?.muted !== undefined) {
       controlStates.set(phone.key, { ...controlStates.get(phone.key), muted: result.result.muted });
     }
@@ -582,6 +866,20 @@ document.addEventListener('click', async (event) => {
     return $('save-dialog').showModal();
   }
   if (action === 'forget') return invoke(window.omni.forget(phone.key));
+  if (action === 'revealBackup') return invoke(window.omni.revealBackup(phone.key));
+  if (action === 'sendFiles' && route?.state === 'device') {
+    const reply = await invoke(window.omni.fileTransfer(phone.key, route.kind, 'send'));
+    if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + reply.result.destination + '.');
+    return;
+  }
+  if (action === 'backup' && route?.state === 'device') {
+    backupTarget = { key: phone.key, kind: route.kind };
+    $('backup-folders').innerHTML = state.backupFolders.map((folder) => '<label class="checkbox"><input type="checkbox" name="folder" value="'
+      + esc(folder) + '"' + (['DCIM', 'Pictures', 'Download'].includes(folder) ? ' checked' : '') + '> ' + esc(folder) + '</label>').join('');
+    $('backup-dialog').showModal();
+    return;
+  }
+  if (action === 'imageSource' || action === 'imageLicense') return invoke(window.omni.photoCredit(phone.key, action === 'imageLicense'));
   if (action === 'productPhoto' || action === 'localPhoto') {
     const result = await invoke(window.omni.photo(phone.key, action === 'productPhoto'));
     if (result) {
@@ -593,12 +891,49 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'info' && route) {
     const result = await invoke(window.omni.info(phone.key, route.kind));
-    if (result && selected === phone.key && transport === route.kind) {
-      detailInfo = result.result;
+    if (result && selected === phone.key && current().route?.transport === route.transport) {
+      detailReport = { key: phone.key, transport: route.transport, result: result.result };
       expandedInfo = true;
       renderDetail();
     }
   }
+});
+
+document.addEventListener('dragover', event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  const zone = $('file-drop');
+  const over = currentPage === 'devices' && zone?.contains(event.target) && current().route?.state === 'device';
+  zone?.classList.toggle('drag-over', Boolean(over));
+  event.dataTransfer.dropEffect = over ? 'copy' : 'none';
+});
+document.addEventListener('dragleave', event => {
+  const zone = $('file-drop');
+  if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove('drag-over');
+});
+document.addEventListener('drop', async event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  const zone = $('file-drop');
+  zone?.classList.remove('drag-over');
+  const { phone, route } = current();
+  if (currentPage !== 'devices' || !zone?.contains(event.target) || route?.state !== 'device') return;
+  const reply = await invoke(window.omni.dropFiles(phone.key, route.kind, [...event.dataTransfer.files]));
+  if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + nameOf(phone) + ' · ' + reply.result.destination);
+});
+
+$('backup-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const folders = new FormData(event.currentTarget).getAll('folder');
+  if (!backupTarget || !folders.length) return showNotice('Choose at least one folder.', 'error');
+  const { key, kind } = backupTarget;
+  $('backup-dialog').close();
+  const reply = await invoke(window.omni.fileTransfer(key, kind, 'backup', folders));
+  if (!reply?.result) return;
+  const { copied, unavailable, failed } = reply.result;
+  const message = copied.length ? 'Copied ' + copied.join(', ') + '.' : 'No folders were copied.';
+  showNotice(message + (unavailable.length ? ' Unavailable · ' + unavailable.join(', ') + '.' : '')
+    + (failed.length ? ' Interrupted · ' + failed.join(', ') + '. Partial backup kept.' : ''), failed.length ? 'error' : 'info');
 });
 
 document.addEventListener('change', (event) => {
@@ -613,6 +948,51 @@ document.addEventListener('change', (event) => {
   }
 });
 
+$('notification-read').addEventListener('click', () => invoke(window.omni.notificationRead(notificationKey)));
+$('notification-previews').addEventListener('click', async () => {
+  const key = notificationKey;
+  const status = $('notification-preview-status');
+  status.textContent = 'Loading previews…';
+  let result;
+  try { result = await window.omni.notificationPreviews(key); }
+  catch (error) { result = { ok: false, error: error.message }; }
+  if (key !== notificationKey || !$('device-notifications').open) return;
+  if (!result.ok) {
+    status.textContent = result.error;
+    return;
+  }
+  previews = new Map(result.result.filter((item) => item.title || item.text).map((item) => [item.key, item]));
+  status.textContent = previews.size ? '' : 'Android did not provide preview text.';
+  updateNotificationView();
+});
+$('device-notifications').addEventListener('close', () => {
+  notificationKey = undefined;
+  previews.clear();
+  $('notification-list').replaceChildren();
+});
+
+document.addEventListener('click', event => {
+  const project = event.target.closest('button[data-project]')?.dataset.project;
+  if (project) void invoke(omni.openProject(project));
+});
+$('settings-form').addEventListener('input', event => {
+  if (!event.target.name) return;
+  $('settings-status').textContent = 'Unsaved changes';
+  const fields = $('settings-form').elements;
+  if (event.target.name === 'keepActive' && fields.keepActive.checked) fields.screenOff.checked = false;
+  if (event.target.name === 'screenOff' && fields.screenOff.checked) fields.keepActive.checked = false;
+});
+$('settings-form').addEventListener('click', event => {
+  const preset = event.target.closest('[data-preset]')?.dataset.preset;
+  if (!preset) return;
+  const values = {
+    balanced: { size:'1440',fps:'30',bitRate:'8',codec:'h264',decoder:'auto',wallQuality:'balanced' },
+    compact: { size:'720',fps:'30',bitRate:'2',codec:'h264',decoder:'auto',wallQuality:'compact' },
+    quality: { size:'1920',fps:'60',bitRate:'16',codec:'h264',decoder:'auto',wallQuality:'detailed' },
+  }[preset];
+  for (const [key,value] of Object.entries(values)) $('settings-form').elements[key].value = value;
+  $('settings-status').textContent = 'Preset filled · save to apply';
+});
 $('settings-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const values = Object.fromEntries([...event.currentTarget.elements].filter((field) => field.name).map((field) =>
@@ -621,6 +1001,7 @@ $('settings-form').addEventListener('submit', async (event) => {
   if (result) {
     Object.assign(config, result.result);
     renderDetail();
+    $('settings-status').textContent = 'Settings saved';
     showNotice('Settings saved. They apply to the next mirror.');
   }
 });
@@ -631,6 +1012,7 @@ $('controls-form').addEventListener('submit', (event) => {
   localStorage.setItem('controls:' + controlsTarget, JSON.stringify(controls));
   $('controls-dialog').close();
   renderDetail();
+  document.dispatchEvent(new Event('omni-selection'));
 });
 
 document.addEventListener('input', (event) => {
@@ -661,6 +1043,9 @@ $('virtual-form').addEventListener('submit', async (event) => {
 });
 $('virtual-dialog').addEventListener('close', () => { $('virtual-field').value = ''; });
 setInterval(refreshControls, 3000);
+document.addEventListener('omni-selection', nativeHint.refresh);
+document.addEventListener('visibilitychange', nativeHint.refresh);
+setInterval(nativeHint.refresh, 2000);
 window.omni.onState(applyState);
 window.omni.onNotice(({ message, kind }) => showNotice(message, kind));
 renderDetail();
