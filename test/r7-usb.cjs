@@ -4,7 +4,22 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { profile } = require('../src/catalog.cjs');
-const { findTools, mirrorArgs, readDevices, run } = require('../src/devices.cjs');
+const { findTools, macUsbDebuggingModels, mirrorArgs, readDevices, run } = require('../src/devices.cjs');
+
+test('macOS USB diagnostics only name interfaces with the full ADB descriptor', () => {
+  const iface = (name, cls, sub, proto) => [
+    '+-o Interface@1',
+    '  "USB Product Name" = "' + name + '"',
+    '  "bInterfaceClass" = ' + cls,
+    '  "bInterfaceSubClass" = ' + sub,
+    '  "bInterfaceProtocol" = ' + proto,
+  ].join('\n');
+  const mtp = iface('Camera', 6, 66, 1);
+  const other = iface('Accessory', 255, 1, 1);
+  const adb = iface('A202SH', 255, 66, 1);
+  assert.deepEqual(macUsbDebuggingModels([mtp, other].join('\n')), []);
+  assert.deepEqual(macUsbDebuggingModels([mtp, adb, adb].join('\n')), ['A202SH']);
+});
 
 const resources = process.env.OMNICAST_R7_RESOURCES;
 test('the packaged mirror renders video from the USB AQUOS R7', { skip: !resources }, async () => {

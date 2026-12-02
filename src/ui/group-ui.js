@@ -224,10 +224,17 @@
       if (!busy && !playing && !session.pointer && tile.decoder?.state === 'configured')
         void send({ type: 'key', key: 'home' }, 'Home', $('wall-sync').checked ? [...selectedKeys.keys()] : [key]);
     };
+    canvas.ondblclick = event => {
+      if (event.button !== 0 || !event.shiftKey || !state.settings?.wallZoomGesture) return;
+      event.preventDefault();
+      if (document.fullscreenElement === wallPanel && focusedKey === key) void document.exitFullscreen();
+      else fullScreen(key);
+    };
     canvas.onpointerdown = (event) => {
+      if (event.button === 0 && event.shiftKey && state.settings?.wallZoomGesture) return;
       if (event.button === 1) event.preventDefault();
       if (state.platform === 'darwin' && event.ctrlKey && event.pointerType === 'mouse') return;
-      if (playing || !tile.decoder || session.pointer || event.button !== 0 || !event.isPrimary) return;
+      if (busy || playing || tile.decoder?.state !== 'configured' || session.pointer || event.button !== 0 || !event.isPrimary) return;
       const r = canvas.getBoundingClientRect();
       session.start = {
         x: (event.clientX - r.left) / r.width,

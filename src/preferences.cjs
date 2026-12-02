@@ -2,7 +2,7 @@
 
 const defaults = {
   size: '1440', fps: '0', bitRate: '8', codec: 'h264', keyboard: 'default',
-  mouse: 'default', gamepad: false, clipboard: true, fullscreen: false,
+  mouse: 'default', rightClick: 'auto', wallZoomGesture: false, gamepad: false, clipboard: true, fullscreen: false,
   decoder: 'auto', keepActive: false, screenOff: false, showTouches: false,
   retry: true, fallback: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
   callMode: 'video', callCopyToPhone: false,
@@ -17,8 +17,9 @@ function normalizePreferences(options = {}) {
     bitRate: value('bitRate', ['2', '4', '8', '12', '16', '24']),
     decoder: options.softwareDecoder === true ? 'software' : value('decoder', ['auto', 'hardware', 'software']),
     codec: value('codec', ['h264', 'h265', 'av1']),
-    keyboard: value('keyboard', ['default', 'physical']),
-    mouse: value('mouse', ['default', 'physical']),
+    keyboard: value('keyboard', ['default', 'text', 'raw', 'physical']),
+    mouse: value('mouse', ['default', 'touch', 'physical']),
+    rightClick: value('rightClick', ['auto', 'forward', 'back', 'home', 'panels']),
     ...Object.fromEntries(Object.keys(defaults).filter((key) => typeof defaults[key] === 'boolean')
       .map((key) => [key, toggle(key)])),
     wallQuality: value('wallQuality', ['compact','balanced','detailed']),

@@ -6,7 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress } = require('./devices.cjs');
+const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress } = require('./devices.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
 const { createCallManager, callDetails } = require('./call-manager.cjs');
@@ -43,7 +43,7 @@ const vendors = new Map([
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
-const assets = new Set(['/index.html', '/styles.css', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/storage-ui.js']);
+const assets = new Set(['/index.html', '/styles.css', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/storage-ui.js', '/issue-report.js']);
 let window;
 let tools;
 let stateFile;
@@ -60,6 +60,9 @@ let saved = [];
 let detected = [];
 let connections = [];
 let discovery;
+let usbModels = [];
+let lastUsbProbe = 0;
+let usbRestart;
 let latestError = '';
 let lastRecording;
 let callManager;
@@ -316,6 +319,7 @@ function snapshot() {
         connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => connection),
       };
     }),
+    usbModels,
     notificationFeeds: Object.fromEntries([...notificationFeeds].map(([key, feed]) => [
       key, { ...feed, active: feed.items.length, items: feed.items.slice(0, 80), unread: feed.items.filter((item) => item.unread).length },
     ])),
@@ -374,6 +378,15 @@ async function discover() {
   discovery = (async () => {
     try {
       detected = readDevices(await adb(['devices', '-l']));
+      if (detected.some(device => device.kind === 'usb')) {
+        usbModels = [];
+        lastUsbProbe = 0;
+      } else if (process.platform === 'darwin' && Date.now() - lastUsbProbe > 5000) {
+        lastUsbProbe = Date.now();
+        const registry = await run('/usr/sbin/ioreg', ['-r', '-c', 'IOUSBHostInterface', '-d', '1', '-w0', '-l'])
+          .catch(() => '');
+        usbModels = macUsbDebuggingModels(registry);
+      }
       const identitySlot = device => JSON.stringify([device.transport, device.serial]);
       const live = new Set(detected.map(identitySlot));
       for (const transport of identityCache.keys()) {
@@ -901,7 +914,7 @@ async function startSession(key, kind, request) {
     }
     const primary = { ...session.options };
     if (target.brand === 'Xiaomi' && !primary.viewOnly && !primary.virtualDisplay
-      && (primary.mouse === 'default' || primary.keyboard === 'default')) {
+      && (primary.mouse !== 'physical' || primary.keyboard !== 'physical')) {
       const permissions = await adb([...adbTarget(target), 'shell',
         'input keyevent 0 2>&1; if test -w /dev/uhid; then echo OMNICAST_UHID; fi'], { timeout: 2500 }).catch(() => '');
       if (inputDenied(permissions) && /^OMNICAST_UHID$/m.test(permissions)) {
@@ -1465,6 +1478,19 @@ if (!app.requestSingleInstanceLock()) {
       return new Response(null, { status: 404 });
     });
     handle('state', discover);
+    handle('restart-usb', () => {
+      if (usbRestart) return usbRestart;
+      usbRestart = (async () => {
+        if (!usbModels.length || readDevices(await adb(['devices', '-l'])).length || sessions.size
+          || process.env.ADB_SERVER_SOCKET || process.env.ANDROID_ADB_SERVER_ADDRESS) {
+          throw new Error('Restart is available only for an idle local ADB server. Refresh the device list.');
+        }
+        await adb(['kill-server']);
+        await adb(['start-server']);
+        return discover();
+      })().finally(() => { usbRestart = null; });
+      return usbRestart;
+    });
     handle('notification-refresh', refreshNotifications);
     handle('notification-previews', notificationPreviews);
     handle('notification-read', (key) => {

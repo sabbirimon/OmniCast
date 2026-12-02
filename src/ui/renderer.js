@@ -8,7 +8,7 @@ const silhouettes = new Set(['aquos', 'galaxy', 'pixel', 'tablet', 'tv']);
 const config = { audio: 'off', size: '1440', source: 'screen', keyboard: 'default', retry: true, fallback: true };
 const advanced = { virtualDisplay: '', flex: false, startApp: '', webcam: '' };
 const videoSizes = [['720', '720 px'], ['1080', '1080 px'], ['1440', '1440 px'], ['1920', '1920 px'], ['2560', '2560 px'], ['0', 'Original']];
-const keyboardModes = [['default', 'Standard'], ['physical', 'Physical keyboard (UHID)']];
+const keyboardModes = [['default', 'Standard'], ['text', 'Text entry (composed characters)'], ['raw', 'Key events (games)'], ['physical', 'Physical keyboard (UHID)']];
 let state = { phones: [], sessions: [], events: [], error: '', canMix: false, controlLibrary: [] };
 let controlsTarget;
 let previousSettings = '';
@@ -281,10 +281,19 @@ function renderList() {
       + (pairing ? 'Pair' : 'Connect') + '</button></div>';
   }).join('');
   const usb = rows('usb');
+  let usbEmpty = '<p class="empty-side">No USB devices listed by ADB</p>';
+  if (state.error) usbEmpty = '<p class="empty-side">USB scan failed. ' + esc(state.error) + '</p>';
+  else if (state.usbModels?.length) {
+    usbEmpty = '<p class="empty-side">macOS detects ' + esc(state.usbModels.join(', '))
+      + ' over USB. ADB has no USB connection.</p>';
+    if (!state.phones.some(phone => phone.connections.length) && !state.sessions.length) {
+      usbEmpty += '<button type="button" class="link" id="restart-usb">Restart local ADB</button>';
+    }
+  }
   const wireless = rows('wifi');
   const emulators = rows('emulator');
   const saved = rows('');
-  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || '<p class="empty-side">No USB devices</p>')
+  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || usbEmpty)
     + '</section><section class="device-group"><div class="card-head"><h2>Wireless debugging</h2>'
     + '<button type="button" class="link" data-action="pair">Manage</button></div>'
     + (wireless || '') + available + (!wireless && !available ? '<p class="empty-side">No nearby devices advertising ADB</p>' : '')
@@ -398,15 +407,16 @@ function settingsForm() {
     + '<p>Available codecs and frame rates depend on the phone encoder.</p></section>'
     + '<section class="guide-card"><h2>Input and clipboard</h2><div class="options">'
     + choices('Keyboard', 'keyboard', keyboardModes)
-    + choices('Mouse', 'mouse', [['default', 'Direct pointer'], ['physical', 'Physical mouse (UHID)']])
-    + '</div>' + check('Forward connected gamepads', 'gamepad') + check('Sync clipboard with Android', 'clipboard')
+    + choices('Mouse', 'mouse', [['default', 'Direct pointer'], ['touch', 'Touch gestures (ignore hover)'], ['physical', 'Physical mouse (UHID)']])
+    + choices('Right-click in mirror', 'rightClick', [['auto', 'Mouse mode default'], ['forward', 'Send right-click to Android'], ['back', 'Back'], ['home', 'Home'], ['panels', 'Notifications · double-right-click for Quick Settings']])
+    + '</div><p>Double-click or double-tap your trackpad to send two taps. Hold for a long press, or drag to swipe. Use a secondary click (usually two fingers on a trackpad) for the right-click action.</p>' + check('Forward connected gamepads', 'gamepad') + check('Sync clipboard with Android', 'clipboard')
     + '<p>Use physical keyboard and mouse for Android games with native input. Alt, Super, or Command releases a captured pointer.</p></section>'
     + '<section class="guide-card"><h2>Connection recovery</h2>' + check('Retry unexpected drops', 'retry')
     + check('Fall back from USB to Wi‑Fi', 'fallback') + '<p>Wi‑Fi fallback requires an authorized wireless connection to the same phone.</p></section>'
     + '<section class="guide-card"><h2>Group wall defaults</h2><div class="options">'
     + choices('Stream quality','wallQuality',[['compact','Compact · 480p / 10 fps'],['balanced','Balanced · 720p / 20 fps'],['detailed','Detailed · 1080p / 30 fps']])
     + choices('Columns','wallColumns',[['0','Auto'],...['2','3','4','6','8'].map(n=>[n,n])])
-    + '</div>' + check('Sync touch to the selected group','wallSync') + '<p>These defaults apply when the wall is idle. Each tile can be controlled individually when sync is off.</p></section>'
+    + '</div>' + check('Sync touch to the selected group','wallSync') + check('Shift + double-click a live tile for full screen', 'wallZoomGesture') + '<p>These defaults apply when the wall is idle. Each tile can be controlled individually when sync is off.</p></section>'
     + '<section class="guide-card"><h2>Call capture defaults</h2><div class="options">'
     + choices('Capture mode','callMode',[['video','Screen + audio'],['audio','Audio only']]) + '</div>'
     + check('Also copy finished calls to the source phone','callCopyToPhone')
@@ -668,7 +678,7 @@ function applyState(next) {
     settingsForm();
   }
   const shape = JSON.stringify([state.phones, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
-    state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
+    state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
   if (shape !== stateShape) {
     stateShape = shape;
     renderList();
@@ -812,6 +822,14 @@ document.addEventListener('click', async (event) => {
     for (const input of $('controls-library').querySelectorAll('input')) {
       input.checked = button.id === 'controls-all' || (button.id === 'controls-default' && input.dataset.standard === 'true');
     }
+    return;
+  }
+  if (button.id === 'restart-usb') {
+    button.disabled = true;
+    try {
+      const reply = await invoke(window.omni.restartUsb());
+      if (reply) applyState(reply.result);
+    } finally { button.disabled = false; }
     return;
   }
   if (button.id === 'refresh') {

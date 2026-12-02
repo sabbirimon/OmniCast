@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('omni', {
   groupStart: (keys, leader, columns) => ipcRenderer.invoke('group-start', keys, leader, columns),
   groupStop: () => ipcRenderer.invoke('group-stop'),
   onGroupResults: callback => ipcRenderer.on('group-results', (_event, results) => callback(results)),
+  restartUsb: () => ipcRenderer.invoke('restart-usb'),
   state: () => ipcRenderer.invoke('state'),
   notificationRefresh: () => ipcRenderer.invoke('notification-refresh'),
   notificationPreviews: (key) => ipcRenderer.invoke('notification-previews', key),

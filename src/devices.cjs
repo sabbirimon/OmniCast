@@ -28,6 +28,16 @@ function readDevices(output) {
   });
 }
 
+function macUsbDebuggingModels(output) {
+  const models = [];
+  for (const entry of output.split(/^\+-o /m).slice(1)) {
+    if (!/"bInterfaceClass" = 255\b/.test(entry) || !/"bInterfaceSubClass" = 66\b/.test(entry)
+      || !/"bInterfaceProtocol" = 1\b/.test(entry)) continue;
+    models.push(entry.match(/"USB Product Name" = "([^"\n]+)"/)?.[1] || 'Android device');
+  }
+  return [...new Set(models)];
+}
+
 function identityFor(device, hardwareSerial) {
   const validSerial = /^[a-zA-Z0-9_.-]{4,128}$/;
   if (hardwareSerial && validSerial.test(hardwareSerial) && !/^(unknown|0123456789abcdef)$/i.test(hardwareSerial)) {
@@ -157,6 +167,14 @@ function mirrorArgs(serial, title, options) {
   if (options.viewOnly) args.push('--no-control');
   else {
     if (settings.keyboard === 'physical') args.push('--keyboard=uhid');
+    if (settings.keyboard === 'text') args.push('--prefer-text');
+    if (settings.keyboard === 'raw') args.push('--raw-key-events');
+    if (settings.mouse === 'touch') args.push('--no-mouse-hover');
+    if (settings.rightClick !== 'auto') {
+      const binding = { forward: '+', back: 'b', home: 'h', panels: 'n' }[settings.rightClick];
+      const physical = settings.mouse === 'physical';
+      args.push('--mouse-bind=' + binding + (physical ? '+++:bhsn' : 'hsn:++++'));
+    }
     if (settings.mouse === 'physical') args.push('--mouse=uhid');
     if (settings.gamepad) args.push('--gamepad=uhid');
     if (!settings.clipboard) args.push('--no-clipboard-autosync');
@@ -177,4 +195,4 @@ function mirrorArgs(serial, title, options) {
   return args;
 }
 
-module.exports = { findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress };
+module.exports = { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress };

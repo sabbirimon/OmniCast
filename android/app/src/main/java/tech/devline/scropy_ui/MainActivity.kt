@@ -464,6 +464,9 @@ fun DeviceListScreen(
     var editingDevice by remember { mutableStateOf<SavedDevice?>(null) }
     var showSetup by remember { mutableStateOf(false) }
 
+    var showThisPhone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (showThisPhone) ThisPhoneDialog { showThisPhone = false }
+
     if (showSetup) {
         AlertDialog(
             onDismissRequest = { showSetup = false },
@@ -486,6 +489,7 @@ fun DeviceListScreen(
             TopAppBar(
                 title = { Text("Devices") },
                 actions = {
+                    TextButton(onClick = { showThisPhone = true }) { Text("This phone") }
                     TextButton(onClick = { showSetup = true }) { Text("Setup") }
                     TextButton(onClick = onNewConnection) { Text("+ New") }
                 },
@@ -1458,4 +1462,51 @@ private suspend fun executeShell(
     } catch (e: Exception) {
         withContext(Dispatchers.Main) { output.add("[error] ${e.message}") }
     }
+}
+
+
+@Composable
+private fun ThisPhoneDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var usb by remember { mutableStateOf<Intent?>(null) }
+    var settingsError by remember { mutableStateOf(false) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { usb = intent }
+        }
+        // Android sends the current USB functions as a protected sticky system broadcast.
+        usb = androidx.core.content.ContextCompat.registerReceiver(context, receiver,
+            IntentFilter("android.hardware.usb.action.USB_STATE"),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    val status = when {
+        usb == null -> "USB status unavailable"
+        usb?.getBooleanExtra("connected", false) != true -> "USB disconnected"
+        usb?.getBooleanExtra("configured", false) != true -> "USB connected · waiting for host"
+        usb?.getBooleanExtra("adb", false) == true -> "USB connected · debugging interface active"
+        else -> "USB connected · debugging interface inactive"
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(Build.MODEL) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(status, style = MaterialTheme.typography.titleMedium)
+                Text("Open Devices in OmniCast Studio on your computer. If Android asks to allow USB debugging, check the computer and approve the prompt.")
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Text("For a Wi-Fi connection, join the same network as your computer. In Developer options, open Wireless debugging → Pair device with pairing code. Enter the pairing address and code in Studio’s Wireless manager.")
+                }
+                if (settingsError) Text("Open Developer options from Android Settings.")
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Done") } },
+        confirmButton = {
+            TextButton(onClick = {
+                try { context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                catch (_: android.content.ActivityNotFoundException) { settingsError = true }
+                catch (_: SecurityException) { settingsError = true }
+            }) { Text("Developer options") }
+        },
+    )
 }
