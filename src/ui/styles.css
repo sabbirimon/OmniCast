@@ -229,3 +229,14 @@ body{grid-template-rows:auto 1fr auto auto}
 #hdmi-dialog[open]{display:grid;gap:12px}#hdmi-video{width:100%;max-height:46vh;background:#10191e;object-fit:contain}
 
 .usb-wireless-card{display:grid;gap:9px;margin:12px 0}.usb-wireless-card .card-head,.usb-wireless-card .facts{margin:0}.usb-wireless-card dd{overflow-wrap:anywhere}.usb-wifi-shortcut{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.usb-wifi-shortcut span{color:var(--muted);font-size:12px}
+
+.power-card {display:grid;gap:12px;min-width:0}
+.power-card h2,.power-card h3,.power-card p {margin:0}
+.power-card h2 {font-size:1.2rem;line-height:1.35;font-weight:650;letter-spacing:-.02em}
+.power-card h3 {border-top:1px solid var(--line);padding-top:14px;font-size:.94rem;line-height:1.4;font-weight:600;color:var(--muted)}
+.power-card .action-row {margin:0;gap:8px}
+.power-card .button,.guide-card [data-loader] {font-weight:550;line-height:1.35;min-height:40px;white-space:normal}
+.power-card summary {width:fit-content;padding-block:5px;color:var(--muted);cursor:pointer}
+.power-card details p,#safe-mode-help p {line-height:1.55;color:var(--muted)}
+#safe-mode-help {max-width:min(32rem,90vw)}
+.nearby-row strong,.wifi-service strong {overflow-wrap:anywhere}

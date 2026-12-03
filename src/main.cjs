@@ -20,7 +20,7 @@ const { notificationCommand, notificationsUnlocked, readNotifications, updateFee
 const { controls, controlLibrary } = require('./controls.cjs');
 const { defaults, normalizePreferences } = require('./preferences.cjs');
 const { actions, createTerminal } = require('./terminal.cjs');
-const { parseServices, qrCredentials, readAdbQR } = require('./wireless.cjs');
+const { describeServices, parseServices, qrCredentials, readAdbQR } = require('./wireless.cjs');
 const { createMeter } = require('./meter.cjs');
 const { logo, profile } = require('./catalog.cjs');
 const { catalogUrl, download, findImage, readCatalog } = require('./model-database.cjs');
@@ -81,17 +81,15 @@ async function scanBootModes() {
   if (modeScan || quitting || workerOnly || Date.now() < nextModeScan) return;
   modeScan = true;
   try {
-    const { fastboot } = getTools();
+    // Recheck for Platform-Tools installed while Studio is open.
+    if (!tools?.fastboot) tools = findTools(process.resourcesPath);
+    const { fastboot } = tools;
+    let scanError = '';
     const [loaders, usb] = await Promise.all([
-      fastboot ? run(fastboot, ['devices','-l']).then(power.fastbootSerials).then(serials =>
-        Promise.all(serials.map(async serial => {
-          const output = await run(fastboot, ['-s', serial, 'getvar','is-userspace'], {timeout:2500}).catch(() => '');
-          const mode = /is-userspace:\s*yes/i.test(output) ? 'fastbootd' : 'fastboot';
-          return { serial, mode, actions: power.actionsFor(mode) };
-        }))).catch(() => []) : [],
+      fastboot ? power.listFastboot(run, fastboot).catch(error => { scanError = error.message; return []; }) : [],
       power.usbModes(run).catch(() => []),
     ]);
-    bootDevices = { fastboot: loaders, usb, hasFastboot: Boolean(fastboot) };
+    bootDevices = { fastboot: loaders, usb, hasFastboot: Boolean(fastboot), scanError };
     publish();
   } finally { modeScan = false; nextModeScan = Date.now() + 5000; }
 }
@@ -444,13 +442,14 @@ async function discover() {
         let info = identityCache.get(identitySlot(device));
         if (!info && device.state === 'device') {
           try {
-            const [, serial, manufacturer, sdk, form, model, codename, retailBrand, marketingName] = (await adb(
-              [...adbTarget(device), 'shell', 'echo OMNICAST; getprop ro.serialno; getprop ro.product.manufacturer; getprop ro.build.version.sdk; getprop ro.build.characteristics; getprop ro.product.model; getprop ro.product.device; getprop ro.product.brand; getprop ro.product.marketname'],
+            const [, serial, manufacturer, sdk, form, model, codename, retailBrand, marketingName, androidName] = (await adb(
+              [...adbTarget(device), 'shell', 'echo OMNICAST; getprop ro.serialno; getprop ro.product.manufacturer; getprop ro.build.version.sdk; getprop ro.build.characteristics; getprop ro.product.model; getprop ro.product.device; getprop ro.product.brand; getprop ro.product.marketname; settings get global device_name'],
               { timeout: 2_500 },
             )).split(/\r?\n/);
             const identity = identityFor(device, serial);
             info = { ...identity, hardwareSerial: serial && identity.key === 'serial:' + serial ? serial : '',
               manufacturer: manufacturer || '', sdk: Number(sdk) || 0,
+              deviceName: androidName && androidName !== 'null' ? androidName.trim().slice(0, 128) : '',
               form, model: model?.trim() || device.model, codename, retailBrand, marketingName };
             if (serial || sdk) identityCache.set(identitySlot(device), info);
           } catch { /* A device can disconnect while it is being detected. */ }
@@ -1174,16 +1173,7 @@ async function fileTransfer(key, kind, mode, folders, dropped) {
 }
 
 function describeWireless(services) {
-  return services.map((service) => {
-    const connected = connections.find(({ serial, state }) => state === 'device'
-      && (serial === service.address || serial.startsWith(service.name + '._adb-tls-connect._tcp')));
-    const identified = connected || connections.find(({ hardwareSerial }) => hardwareSerial
-      && service.name.startsWith('adb-' + hardwareSerial + '-'));
-    const stored = saved.find(({ key }) => key === identified?.key
-      || key === 'wireless:' + service.name + '._adb-tls-connect._tcp'
-      || key.startsWith('serial:') && service.name.startsWith('adb-' + key.slice(7) + '-'));
-    return { ...service, connected: Boolean(connected), title: stored?.name || identified?.title || '' };
-  });
+  return describeServices(services, connections, saved, usbWireless.snapshot());
 }
 
 async function wirelessServices() {
@@ -1707,7 +1697,7 @@ if (!app.requestSingleInstanceLock()) {
       const loader = kind === 'fastboot' && bootDevices.fastboot.find(link => link.serial === key && link.mode === mode);
       if (!target && !loader) throw new Error('The selected device changed. Refresh and try again.');
       const name = loader ? loader.serial : target.title + ' (' + target.serial + ')';
-      if (action !== 'wake') {
+      if (action !== 'wake' && action !== 'safeMenu') {
         const result = await dialog.showMessageBox(window, {type:'question', buttons:['Cancel', power.labels[action]],
           defaultId:0, cancelId:0, message:power.labels[action] + ' on ' + name + '?',
           detail:'Active mirroring, recording and transfers may stop. Some modes require the physical buttons to exit.'});
@@ -1715,11 +1705,15 @@ if (!app.requestSingleInstanceLock()) {
       }
       if (loader) {
         const { fastboot } = getTools();
-        if (!power.fastbootSerials(await run(fastboot,['devices','-l'])).includes(key)) throw new Error('The fastboot device disconnected.');
+        const live = await power.listFastboot(run, fastboot);
+        if (!live.some(link => link.serial === key && link.mode === mode && link.actions.includes(action)))
+          throw new Error('The fastboot device or mode changed. Refresh and try again.');
         await run(fastboot,['-s',key,...args], {timeout:8000});
       } else {
         const route = adbTarget(target);
-        if ((await adb([...route,'get-state'])).trim() !== mode) throw new Error('Android changed mode. Refresh and try again.');
+        if (!connections.some(link => link.key === key && link.kind === kind && link.serial === target.serial && link.transport === transport && link.state === mode)
+          || (await adb([...route,'get-serialno'])).trim() !== target.serial
+          || (await adb([...route,'get-state'])).trim() !== mode) throw new Error('Android changed mode. Refresh and try again.');
         await adb([...route,...args], {timeout:8000});
       }
       log('Power', power.labels[action] + ' requested on ' + name);

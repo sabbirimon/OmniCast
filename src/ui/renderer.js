@@ -258,7 +258,7 @@ function updateNotificationView() {
 }
 
 function powerButtons(actions, serial) {
-  return (actions || []).map(action => '<button type="button" class="button secondary" data-power="' + esc(action) + '"'
+  return (actions || []).map(action => '<button type="button" class="button ' + (action === 'normal' ? 'primary' : action === 'off' ? 'danger' : 'secondary') + '" data-power="' + esc(action) + '"'
     + (serial ? ' data-loader="' + esc(serial) + '"' : '') + '>' + esc(state.powerLabels[action]) + '</button>').join('');
 }
 
@@ -296,13 +296,15 @@ function renderList() {
     }
   }
   const boot = state.bootDevices;
+  const toolHint = boot?.hasFastboot === false && !usb ? '<p class="empty-side">Install Android SDK Platform-Tools to detect devices in fastboot.</p>'
+    : boot?.scanError ? '<p class="empty-side">Fastboot scan failed. ' + esc(boot.scanError) + '</p>' : '';
   const loaders = (boot?.fastboot || []).map(loader => '<div class="guide-card"><strong>' + esc(loader.mode + ' · ' + loader.serial)
     + '</strong><div class="action-row">' + powerButtons(loader.actions,loader.serial) + '</div></div>').join('');
-  const passive = (boot?.usb || []).map(mode => '<p>' + esc(mode) + ' · USB detected. Use the manufacturer’s restore tool or physical buttons.</p>').join('');
+  const passive = (boot?.usb || []).map(mode => '<p>' + esc(mode) + ' · USB detected. To exit, use the manufacturer’s restart procedure or restore tool.</p>').join('');
   const wireless = rows('wifi');
   const emulators = rows('emulator');
   const saved = rows('');
-  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || (loaders || passive ? '' : usbEmpty)) + loaders + passive
+  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || (loaders || passive ? '' : usbEmpty)) + loaders + passive + toolHint
     + '</section><section class="device-group"><div class="card-head"><h2>Wireless debugging</h2>'
     + '<button type="button" class="link" data-action="pair">Manage</button></div>'
     + (wireless || '') + available + (!wireless && !available ? '<p class="empty-side">No nearby devices advertising ADB</p>' : '')
@@ -593,7 +595,11 @@ function renderDetail() {
     + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
-    + '<section class="card"><h2>Power &amp; boot modes</h2><div class="action-row">' + powerButtons(route?.powerActions) + '</div>'
+    + '<section class="card power-card"><h2>Power &amp; boot modes</h2>'
+    + '<div class="action-row">' + powerButtons(route?.powerActions.filter(action => ['wake','off','restart','normal'].includes(action))) + '</div>'
+    + (route?.powerActions.some(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))
+      ? '<h3>Boot options</h3><div class="action-row">' + powerButtons(route.powerActions.filter(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))) + '</div>' : '')
+    + (route?.state === 'recovery' || route?.state === 'sideload' ? '<p>If Android declines the command, select <strong>Reboot system now</strong> in recovery. Exit sideload first if required.</p>' : '')
     + '<details><summary>Power on or force restart with buttons</summary><p>' + (phone.title === 'AQUOS R7'
       ? 'Hold Power until SHARP appears. If the R7 is frozen, hold Power and Volume Up for at least 8 seconds to turn it off, then hold Power to start it.'
       : 'Hold the device’s physical power button to start it. A forced hardware restart uses the manufacturer’s button combination.')
@@ -873,6 +879,19 @@ document.addEventListener('click', async (event) => {
     if (button.hasAttribute('data-loader') && !loader) return;
     if (!loader && !route) return;
     const args = loader ? [loader.serial,'fastboot',loader.serial,loader.mode] : [phone.key,route.kind,route.transport,route.state];
+    if (button.dataset.power === 'safeMenu') {
+      const r7 = phone?.model === 'A202SH' || phone?.title === 'AQUOS R7';
+      const help = $('safe-mode-help');
+      $('safe-mode-steps').textContent = r7
+        ? 'On the R7, press Power and Volume Up together, then touch and hold Power off and tap OK. Safe mode turns on airplane mode. After restarting normally, you may need to turn airplane mode off.'
+        : 'Open the device’s power menu, then touch and hold Power off. If a safe mode prompt appears, confirm on the device. Steps vary by manufacturer.';
+      $('safe-mode-menu').hidden = !r7;
+      $('safe-mode-menu').onclick = async () => {
+        if (await invoke(window.omni.powerAction(...args,'safeMenu'))) showNotice('On the R7, touch and hold Power off and tap OK.');
+      };
+      help.showModal();
+      return;
+    }
     button.disabled = true;
     try {
       const response = await invoke(window.omni.powerAction(...args,button.dataset.power));

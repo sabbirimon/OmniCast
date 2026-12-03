@@ -10,18 +10,18 @@ Watch Android phones side by side on your desktop. Click a screen to control one
 
 ## Get Studio
 
-The remote support preview includes Studio, the Android companion, and the iOS ReplayKit sender project. Extract the full desktop archive and launch OmniCast. [Preview release](https://github.com/sabbirimon/OmniCast/releases/tag/v2.1.4-r3)
+The remote support preview includes Studio, the Android companion, and the iOS ReplayKit sender project. Extract the full desktop archive and launch OmniCast. [Preview release](https://github.com/sabbirimon/OmniCast/releases/tag/v2.1.4-r4)
 
 | Platform | Download |
 | --- | --- |
-| Windows x64 | [OmniCast for Windows](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Windows-x64.zip) |
-| Apple Silicon macOS | [OmniCast for Apple Silicon](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-macOS-Apple-Silicon.zip) |
-| Intel macOS | [OmniCast for Intel](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-macOS-Intel.zip) |
-| Linux x64 | [OmniCast for Linux](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Linux-x64.tar.gz) |
-| Android 8+ ARM | [OmniCast Mobile APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Mobile-debug.apk) |
-| iPhone and iPad | [Xcode project for the screen-sharing companion](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-iOS-source.zip) |
+| Windows x64 | [OmniCast for Windows](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Windows-x64.zip) |
+| Apple Silicon macOS | [OmniCast for Apple Silicon](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-macOS-Apple-Silicon.zip) |
+| Intel macOS | [OmniCast for Intel](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-macOS-Intel.zip) |
+| Linux x64 | [OmniCast for Linux](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Linux-x64.tar.gz) |
+| Android 8+ ARM | [OmniCast Mobile APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Mobile-debug.apk) |
+| iPhone and iPad | [Sideload IPA](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-iOS.ipa) · [Xcode project for the screen-sharing companion](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-iOS-source.zip) |
 
-The macOS apps are locally signed and the Android APK is debug signed. [Download checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/SHA256SUMS.txt) · [Build from source](#build-from-source)
+The macOS apps are locally signed and the Android APK is debug signed. [Download checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/SHA256SUMS.txt) · [Build from source](#build-from-source)
 
 ## Connect your first phone
 
@@ -107,8 +107,12 @@ To navigate from the Mac keyboard, select **Keyboard input → Physical keyboard
 | --- | --- |
 | Android phone or tablet over USB or authorized Wi-Fi | Mirror and control it from Studio or another Android device. In OmniCast Mobile use the stream menu for Android navigation, screen rotation and a PNG snapshot. |
 | Android screen shared over the LAN | In Studio choose **Group control → Receive a phone screen over Wi-Fi** and create a pairing link. On Android choose **Share screen**, enter the link, and approve Android’s screen-sharing prompt. End sharing from the app or its foreground notification. |
-| Windows, Linux or Mac computer | Choose **Remote computer** and enter the host and RDP or VNC port. OmniCast opens a compatible installed remote desktop client. Enable the matching remote desktop service on the computer first. |
+| Windows, Linux or Mac computer | Choose **Remote computer** and enter the partner’s RustDesk ID, or select RDP or VNC and enter the host and port. RustDesk handles passwords and approval in its own window. OmniCast opens a compatible installed remote desktop client. Enable the matching remote desktop service on the computer first. |
 | iPhone or iPad | The iOS companion shares video to Studio through ReplayKit. Studio displays the share as a view-only tile. |
+
+**Power and boot modes.** Devices shows the commands available on each Android connection. Select **Return to normal boot** in recovery, sideload, ADB bootloader, fastboot or fastbootd. Fastboot control requires Android SDK Platform-Tools on the computer. Recovery firmware may require selecting **Reboot system now** on the device. Studio identifies Apple DFU and Qualcomm 9008 over USB and shows guidance for exiting those modes.
+
+On the AQUOS R7, **Safe mode…** can open the phone’s power menu. Touch and hold **Power off**, then confirm on the phone. **Restart normally** exits safe mode. The R7 turns on airplane mode when entering safe mode, so use USB if you need to stay connected. [SoftBank AQUOS R7 manual](https://www.softbank.jp/mobile/support/manual/smartphone/aquos-r7/detail/61585/)
 
 **Remote input plugin.** On Android 8–13, enable **OmniCast Remote Input** in Android Accessibility settings and choose **Allow remote input** for a full-screen share. It supports taps, long presses, swipes, Back, Home and Recents. Android 14 and later offer app-specific screen sharing. OmniCast uses the authorized ADB connection for remote control on those versions. Android conceals protected window content from ordinary screen captures.
 

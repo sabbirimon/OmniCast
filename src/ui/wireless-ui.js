@@ -38,7 +38,7 @@ async function scanWireless() {
     const pairing = service.kind === 'adb-tls-pairing';
     const kind = pairing ? 'Pairing service' : service.kind === 'adb' ? 'Legacy ADB' : 'Wireless debugging';
     const action = pairing ? 'Use address' : service.connected ? 'Disconnect' : 'Connect';
-    return '<div class="wifi-service"><div><strong>' + esc(service.address) + '</strong><p>' + kind + '</p></div>'
+    return '<div class="wifi-service"><div><strong>' + esc(service.title || service.name) + '</strong><p>' + esc(service.address) + ' · ' + kind + '</p></div>'
       + '<button type="button" class="link" data-service="' + index + '">' + action + '</button></div>';
   }).join('') : '<p>No services found. Turn on Wireless debugging, or enter an address manually.</p>';
 }

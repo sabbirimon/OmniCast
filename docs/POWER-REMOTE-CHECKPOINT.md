@@ -1,11 +1,15 @@
 # Studio power and remote support checkpoint
 
-The Devices page now exposes wake, power off and reboot requests on authorized Android connections. The available commands change in recovery, sideload and fastboot. Studio polls the local fastboot executable and USB mode identifiers. Apple DFU and Qualcomm 9008 provide detection only. A powered-off or fully frozen phone needs its physical buttons.
+The r4 preview adds RustDesk ID connections and power controls to Studio. Open **Remote computer** to read the local RustDesk ID or enter a partner ID. RustDesk manages the session password and approval. Settings saves the preferred method across launches.
 
-Remote computer now offers RustDesk ID connections alongside RDP and VNC. The local ID comes from installed RustDesk. RustDesk handles passwords and session approval. Settings includes a default connection method.
+The Devices page offers **Return to normal boot** when ADB or fastboot exposes a supported rescue mode. Studio checks the selected transport again after confirmation. Duplicate fastboot serials and devices with unreadable boot modes have no command buttons. Apple DFU and Qualcomm 9008 show physical recovery guidance. In normal Android, the R7 safe-mode dialog can open the handset power menu for local confirmation.
 
-## Verification and next steps
+Wireless discovery matches advertisements against active routes, hardware serials, saved aliases and the wireless debugging ID reported over USB. An unmatched advertisement displays its service name. The advertised address remains visible.
 
-The existing 79 desktop tests and three targeted power/ID tests passed. The installed RustDesk on the development Mac returned a numeric ID. No reboot or power-off command was sent to the physical R7.
+## Verification
 
-Resume by running the updated Electron UI from source, testing the ID dialog and settings persistence, and exercising selected-device recovery/fastboot transitions on a spare device. Check stale selections, reconnect behavior, and missing SDK tools. Test an approved two-device RustDesk connection. Package, install, and publish the next Studio build after those checks. The current public desktop binaries predate this checkpoint.
+The desktop suite passes 85 tests. The Electron UI recognized the USB R7, opened its safe-mode guide, read the installed RustDesk ID, switched between RDP and VNC, and preserved the selected method across reload. Automated tests cover plain reboot requests for each supported rescue mode, duplicate fastboot serials, stale probes and wireless name matching.
+
+## Hardware follow-up
+
+Verify recovery, bootloader and fastbootd round trips on a spare physical handset with a working exit procedure. Verify an attended RustDesk session between two endpoints and physical Apple DFU and Qualcomm 9008 detection. The mobile artifacts in this release come from the existing Android and iOS companion builds.

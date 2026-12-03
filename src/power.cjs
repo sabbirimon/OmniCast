@@ -3,28 +3,48 @@
 const fs = require('node:fs/promises');
 
 const labels = {
-  wake: 'Wake screen', off: 'Power off', restart: 'Restart now', recovery: 'Restart to recovery',
+  wake: 'Wake screen', off: 'Power off', restart: 'Restart normally', normal: 'Return to normal boot', safeMenu: 'Safe mode…', recovery: 'Restart to recovery',
   loader: 'Restart to bootloader', fastbootd: 'Restart to fastbootd',
 };
 function actionsFor(mode) {
-  if (mode === 'device') return ['wake', 'off', 'restart', 'recovery', 'loader', 'fastbootd'];
-  if (mode === 'recovery') return ['restart', 'loader'];
-  if (mode === 'sideload') return ['restart'];
-  if (mode === 'fastboot' || mode === 'fastbootd') return ['restart', 'recovery', mode === 'fastbootd' ? 'loader' : 'fastbootd'];
+  if (mode === 'device') return ['wake', 'off', 'restart', 'recovery', 'loader', 'fastbootd', 'safeMenu'];
+  if (mode === 'recovery') return ['normal', 'loader'];
+  if (mode === 'sideload' || mode === 'bootloader') return ['normal'];
+  if (mode === 'fastboot' || mode === 'fastbootd') return ['normal', 'recovery', mode === 'fastbootd' ? 'loader' : 'fastbootd'];
   return [];
 }
 function powerArgs(mode, action) {
   if (!actionsFor(mode).includes(action)) throw new Error('This action is unavailable in the current device mode.');
+  if (action === 'safeMenu') return ['shell', 'input', 'keycombination', '-t', '500', 'KEYCODE_POWER', 'KEYCODE_VOLUME_UP'];
   if (action === 'wake') return ['shell','input','keyevent','KEYCODE_WAKEUP'];
   if (action === 'off') return ['shell','reboot','-p'];
   const destination = {loader:'bootloader', recovery:'recovery', fastbootd:'fastboot'}[action];
   return destination ? ['reboot', destination] : ['reboot'];
 }
 function fastbootSerials(output) {
-  return [...new Set(output.split(/\r?\n/).flatMap(line => {
+  return output.split(/\r?\n/).flatMap(line => {
     const m = /^([a-z0-9][a-z0-9_.:-]{0,127})\s+fastboot(?:\s|$)/i.exec(line.trim());
     return m ? [m[1]] : [];
-  }))];
+  });
+}
+async function fastbootMode(run, file, serial) {
+  try {
+    const output = await run(file, ['-s', serial, 'getvar', 'is-userspace'], {timeout:2500});
+    const value = /is-userspace:\s*(yes|no)\b/i.exec(output)?.[1].toLowerCase();
+    if (value) return value === 'yes' ? 'fastbootd' : 'fastboot';
+  } catch (error) {
+    // Older bootloaders can explicitly reject this variable.
+    if (/FAILED.*(?:unknown variable|variable not found|getvar variable does not exist)/i.test(error.output || '')) return 'fastboot';
+  }
+  return 'Fastboot mode unconfirmed';
+}
+async function listFastboot(run, file) {
+  const serials = fastbootSerials(await run(file, ['devices', '-l']));
+  return Promise.all([...new Set(serials)].map(async serial => {
+    const mode = serials.indexOf(serial) === serials.lastIndexOf(serial)
+      ? await fastbootMode(run, file, serial) : 'Duplicate fastboot serial';
+    return {serial, mode, actions: actionsFor(mode)};
+  }));
 }
 function usbMode(vendor, product) {
   if (vendor === 0x05ac && product === 0x1227) return 'Apple DFU';
@@ -52,4 +72,4 @@ async function usbModes(run, platform = process.platform) {
   }
   return [...new Set((modes || []).filter(Boolean))];
 }
-module.exports = { labels, actionsFor, powerArgs, fastbootSerials, usbMode, usbModes };
+module.exports = { labels, actionsFor, powerArgs, fastbootSerials, listFastboot, usbMode, usbModes };
