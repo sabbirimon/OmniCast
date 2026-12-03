@@ -1,0 +1,36 @@
+name: Build iOS sideload IPA
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile for iPhone and iPad
+        run: |
+          xcodebuild -project ios/OmniCastMobile.xcodeproj -scheme OmniCastMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO build
+      - name: Package app and broadcast extension for re-signing
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir Payload
+          ditto build/Build/Products/Release-iphoneos/OmniCastMobile.app Payload/OmniCastMobile.app
+          app=Payload/OmniCastMobile.app
+          extension="$app/PlugIns/Broadcast.appex"
+          for bundle in "$extension" "$app"; do
+            group=$(/usr/libexec/PlistBuddy -c 'Print :OmniCastAppGroup' "$bundle/Info.plist")
+            plutil -create xml1 entitlements.plist
+            plutil -insert com\\.apple\\.security\\.application-groups -xml "<array><string>$group</string></array>" entitlements.plist
+            codesign --force --sign - --entitlements entitlements.plist "$bundle"
+            rm entitlements.plist
+          done
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --norsrc --keepParent Payload "$GITHUB_WORKSPACE/OmniCast-iOS.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OmniCast-iOS
+          path: OmniCast-iOS.ipa
+          if-no-files-found: error
