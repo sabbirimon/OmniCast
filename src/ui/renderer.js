@@ -387,7 +387,7 @@ function editControls(key) {
   $('controls-library').innerHTML = [...groups].map(([group, controls]) =>
     '<fieldset><legend>' + esc(group) + '</legend>' + controls.map(({ id, label, icon, standard }) =>
       '<label class="checkbox"><input type="checkbox" value="' + esc(id) + '" data-standard="' + standard + '"'
-      + (selected.has(id) ? ' checked' : '') + '><span aria-hidden="true">' + esc(icon) + '</span>' + esc(label) + '</label>'
+      + (selected.has(id) ? ' checked' : '') + '>' + controlIcon(icon) + esc(label) + '</label>'
     ).join('') + '</fieldset>').join('');
   $('controls-dialog').showModal();
 }
@@ -453,6 +453,11 @@ function launchOptions(locked) {
     + '</div><p>Enter a size to create a separate display. Flex mode needs Mirror &amp; Control.</p></details>';
 }
 
+function controlIcon(name) {
+  return '<svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + '<use href="control-icons.svg#' + esc(name) + '"></use></svg>';
+}
+
 function controlButton(control, disabled, group = false) {
   const { id, icon, label } = control;
   const { phone } = current();
@@ -460,7 +465,7 @@ function controlButton(control, disabled, group = false) {
   const pressed = id === 'mute' ? status?.muted : ['notifications', 'quickSettings'].includes(id) ? status?.shade : undefined;
   return '<button type="button" class="button secondary" data-' + (group ? 'group-key' : 'key') + '="' + esc(id) + '"' + disabled
     + (pressed !== undefined && pressed !== null ? ' aria-pressed="' + pressed + '"' : '')
-    + '><small aria-hidden="true">' + esc(icon) + '</small>' + esc(label) + '</button>';
+    + '>' + controlIcon(icon) + '<span>' + esc(label) + '</span>' + '</button>';
 }
 
 function updateControlHighlights() {
@@ -546,7 +551,7 @@ function renderVirtualKeys() {
 
 function otgButton() {
   return '<button type="button" class="button secondary" data-action="' + (state.otg ? 'stopOtg' : 'otg') + '">'
-    + (state.otg ? 'Stop USB input' : 'USB input without debugging') + '</button>';
+    + controlIcon('usb') + (state.otg ? 'Stop USB input' : 'USB input without debugging') + '</button>';
 }
 
 function renderDetail() {
@@ -632,11 +637,11 @@ function renderDetail() {
     + '<label class="checkbox"><input type="checkbox" data-config="retry"' + (config.retry ? ' checked' : '') + '> Retry unexpected drops</label>'
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
     + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p></section>'
-    + '<section class="card"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">Customize controls</button></div>' + connectionHint + xiaomiInput
+    + '<section class="card phone-controls"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">' + controlIcon('list-filter') + 'Customize controls</button></div>' + connectionHint + xiaomiInput
     + '<div class="pad">' + controlsFor(phone.key).map((control) => controlButton(control, disabled)).join('') + '</div>'
-    + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>Virtual keyboard</button>'
-    + '<button type="button" class="button secondary" data-action="dial"' + disabled + '>Dial pad</button>'
-    + '<button type="button" class="button secondary" data-page="adb-tools">ADB tools</button>' + otgButton() + '</div>'
+    + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>' + controlIcon('keyboard') + 'Virtual keyboard</button>'
+    + '<button type="button" class="button secondary" data-action="dial"' + disabled + '>' + controlIcon('grip') + 'Dial pad</button>'
+    + '<button type="button" class="button secondary" data-page="adb-tools">' + controlIcon('square-terminal') + 'ADB tools</button>' + otgButton() + '</div>'
     + renderInfo(phone, route) + '</section><section class="card" id="file-drop"><div class="card-head"><h2>Files &amp; backup</h2></div>'
     + '<p class="capture-note">Drop files here to send them to Downloads, or back up shared folders to this computer.</p><div class="action-row">'
     + '<button type="button" class="button secondary" data-action="backup"' + (state.transfers?.includes(phone.key) ? ' disabled' : disabled) + '>Back up folders</button>'
