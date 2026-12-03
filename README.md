@@ -178,7 +178,7 @@ Video quality, input, clipboard, screen power and reconnect controls sit beside 
 
 ## Device notifications
 
-Click the bell beside a device to see active notifications and the unread badge. OmniCast refreshes using authorized USB or wireless ADB while the app is running. Unlock the phone and choose **Load previews** to read preview text.
+Click the bell beside a device to see active notifications and the unread badge. OmniCast refreshes using authorized USB or wireless ADB while the app is running. Opening the bell loads app names, titles and available message text while the phone is unlocked. Open a card to mark that notification read in Studio. The red badge decreases by one and disappears at zero. **Mark all read** clears the Studio count for that device.
 
 ## ADB and recovery tools
 

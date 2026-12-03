@@ -42,3 +42,24 @@ test('previews require an explicitly unlocked Android device', () => {
   assert.equal(notificationsUnlocked('showing=true\n mIsShowing=false'), false);
   assert.equal(notificationsUnlocked('unknown lock state'), false);
 });
+
+test('reading one version changes its unread count once and preserves a newer post', () => {
+  const {markNotificationsRead} = require('../src/notifications.cjs');
+  const feed = updateFeed([], [{key:'a', updated:1}, {key:'b', updated:2}]);
+  for (let i = 0; i < 2; i++) markNotificationsRead(feed,'a',1);
+  assert.equal(feed.filter(item => item.unread).length,1);
+  markNotificationsRead(feed,'b',1);
+  assert.equal(feed[1].unread,true);
+  markNotificationsRead(feed,'b',2);
+  assert.equal(feed.filter(item => item.unread).length,0);
+});
+
+test('Android notification keys survive object replacement and longer message text is retained', () => {
+  const record = sample.replace('id=1)', 'id=1 key=0|com.example.app|1|null|42: Notification(channel=inbox))')
+    + '    android.bigText=String (Longer message)\n';
+  const [first] = readNotifications(record);
+  const [replaced] = readNotifications(record.replace('0x87ac','0x1234'));
+  assert.equal(first.key,replaced.key);
+  assert.equal(first.bigText,'Longer message');
+  assert.notEqual(first.key,readNotifications(record.replace('|1|null','|2|null'))[0].key);
+});

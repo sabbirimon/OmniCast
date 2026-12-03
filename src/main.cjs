@@ -16,7 +16,7 @@ const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
 const { createCallManager, callDetails } = require('./call-manager.cjs');
 const { hasAudioTrack } = require('./recording.cjs');
-const { notificationCommand, notificationsUnlocked, readNotifications, updateFeed } = require('./notifications.cjs');
+const { markNotificationsRead, notificationAppName, notificationCommand, notificationsUnlocked, readNotifications, updateFeed } = require('./notifications.cjs');
 const { controls, controlLibrary } = require('./controls.cjs');
 const { defaults, normalizePreferences } = require('./preferences.cjs');
 const { actions, createTerminal } = require('./terminal.cjs');
@@ -108,6 +108,19 @@ const events = [];
 const photoAttempts = new Set();
 let modelIndex = new Map();
 const notificationFeeds = new Map();
+const notificationReceipts = new Map();
+let receiptsFile;
+function saveNotificationReceipts(key, items) {
+  const read = items.filter(item => !item.unread).map(({key, updated}) => [key, updated]);
+  if (JSON.stringify(notificationReceipts.get(key) || []) === JSON.stringify(read)) return;
+  const next = new Map(notificationReceipts);
+  if (read.length) next.set(key, read);
+  else next.delete(key);
+  fs.writeFileSync(receiptsFile + '.tmp', JSON.stringify(Object.fromEntries(next)), {mode:0o600});
+  fs.renameSync(receiptsFile + '.tmp', receiptsFile);
+  if (read.length) notificationReceipts.set(key, read);
+  else notificationReceipts.delete(key);
+}
 let notificationRefresh;
 let knownLinks = new Map();
 const transfers = new Set();
@@ -364,7 +377,7 @@ function snapshot() {
     bootDevices, powerLabels: power.labels,
     usbModels,
     notificationFeeds: Object.fromEntries([...notificationFeeds].map(([key, feed]) => [
-      key, { ...feed, active: feed.items.length, items: feed.items.slice(0, 80), unread: feed.items.filter((item) => item.unread).length },
+      key, { ...feed, active: feed.items.length, items: feed.items.map(item => ({...item, appName:notificationAppName(item.packageName)})), unread: feed.items.filter((item) => item.unread).length },
     ])),
     sessions: [...sessions.values()].map(({ key, kind, clock, options, finalizing, meters = [], mirror, physicalFallback, recordingStartedAt, screenSampleId, target }) => {
       const tracks = meters.map((meter) => meter.stats());
@@ -521,8 +534,11 @@ async function refreshNotifications() {
         const raw = await adb([...adbTarget(target), 'shell', notificationCommand()], { timeout: 6000 });
         if (preferredTarget(key)?.transport !== target.transport) return;
         const items = readNotifications(raw);
-        const previous = notificationFeeds.get(key)?.items || [];
-        notificationFeeds.set(key, items ? { status: 'ready', items: updateFeed(previous, items) }
+        const previous = notificationFeeds.get(key)?.items || (notificationReceipts.get(key) || [])
+          .map(([key, updated]) => ({key, updated, unread:false}));
+        const next = items && updateFeed(previous, items);
+        if (next) saveNotificationReceipts(key, next);
+        notificationFeeds.set(key, next ? { status: 'ready', items: next }
           : { status: 'unsupported', items: [] });
       } catch {
         if (preferredTarget(key)?.transport === target.transport) {
@@ -540,10 +556,28 @@ async function notificationPreviews(key) {
   const target = preferredTarget(key);
   if (!target) throw new Error('Reconnect the phone to load its notifications.');
   const base = [...adbTarget(target), 'shell'];
-  const lock = await adb([...base, 'dumpsys window policy | grep -E "^[[:space:]]*(showingAndNotOccluded|mIsShowing|showing)="']);
-  if (!notificationsUnlocked(lock)) throw new Error('Unlock the phone to load message previews.');
+  async function ensureUnlocked() {
+    const lock = await adb([...base, 'dumpsys window policy | grep -E "^[[:space:]]*(showingAndNotOccluded|mIsShowing|showing)="']);
+    if (preferredTarget(key)?.transport !== target.transport || !notificationsUnlocked(lock))
+      throw new Error('Unlock the connected phone to see message previews.');
+  }
+  await ensureUnlocked();
   const records = readNotifications(await adb([...base, notificationCommand(true)]));
-  return (records || []).slice(0, 80).map(({ key, updated, title, text }) => ({ key, updated, title, text }));
+  if (!records) throw new Error('Android could not provide notification previews.');
+  const packages = [...new Set(records.map(item => item.packageName))].filter(pkg => /^[a-zA-Z0-9._]+$/.test(pkg));
+  const labels = new Map();
+  if (packages.length) {
+    const cmd = 'for p in ' + packages.join(' ') + '; do n=$(cmd overlay lookup "$p" "$p:string/app_name" 2>/dev/null) && printf "%s\\t%s\\n" "$p" "$n"; done; true';
+    const output = await adb([...base, cmd], {timeout: 3500}).catch(() => '');
+    for (const line of output.split(/\r?\n/)) {
+      const [pkg, label] = line.split('\t');
+      if (label && !label.startsWith('@') && packages.includes(pkg)) labels.set(pkg, label.slice(0, 100));
+    }
+  }
+  await ensureUnlocked();
+  return records.map(({key, packageName, updated, title, text, bigText, subText}) =>
+    ({key, updated, appName:labels.get(packageName) || notificationAppName(packageName), title, text:bigText || text || subText}));
+
 }
 
 function adbTarget(target) {
@@ -1540,6 +1574,15 @@ if (!app.requestSingleInstanceLock()) {
     stateFile = path.join(app.getPath('userData'), 'devices.json');
     callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg });
     storageBrowser = createStorageBrowser({ adb, adbTarget, targetFor: groupTarget, getTools });
+    receiptsFile = path.join(app.getPath('userData'), 'notification-read.json');
+    if (fs.existsSync(receiptsFile)) {
+      try {
+        for (const [device, rows] of Object.entries(JSON.parse(fs.readFileSync(receiptsFile, 'utf8')))) {
+          if (Array.isArray(rows)) notificationReceipts.set(device, rows.filter(row => Array.isArray(row)
+            && /^[a-f0-9]{20}$/.test(row[0]) && Number.isFinite(row[1])));
+        }
+      } catch { /* Missing or unreadable receipts start with an unread feed. */ }
+    }
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     try { settings = normalizePreferences(JSON.parse(fs.readFileSync(settingsFile, 'utf8')) || {}); }
     catch { /* New installations use the default settings. */ }
@@ -1606,10 +1649,13 @@ if (!app.requestSingleInstanceLock()) {
     });
     handle('notification-refresh', refreshNotifications);
     handle('notification-previews', notificationPreviews);
-    handle('notification-read', (key) => {
+    handle('notification-read', (key, itemKey, updated) => {
       const feed = notificationFeeds.get(key);
       if (feed) {
-        for (const item of feed.items) item.unread = false;
+        const next = feed.items.map(item => ({...item}));
+        markNotificationsRead(next, itemKey, updated);
+        saveNotificationReceipts(key, next);
+        feed.items = next;
         publish();
       }
     });
