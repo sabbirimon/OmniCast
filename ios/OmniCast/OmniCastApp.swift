@@ -11,7 +11,9 @@ struct OmniCastApp: App {
 private struct BroadcastPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 56, height: 56))
-        picker.preferredExtension = (Bundle.main.bundleIdentifier ?? "") + ".Broadcast"
+        if let plugIns = Bundle.main.builtInPlugInsURL {
+            picker.preferredExtension = Bundle(url: plugIns.appendingPathComponent("Broadcast.appex"))?.bundleIdentifier
+        }
         picker.showsMicrophoneButton = false
         return picker
     }
@@ -25,8 +27,12 @@ private struct StudioView: View {
 
     func pair(_ value: String) {
         let input = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: input), StudioPairing(url: url) != nil, let store = PairingStore.defaults else {
+        guard let url = URL(string: input), StudioPairing(url: url) != nil else {
             feedback = "Paste the pairing link from OmniCast Studio."
+            return
+        }
+        guard let store = PairingStore.defaults else {
+            feedback = "Enable the same OmniCast App Group when signing the app and its Broadcast extension."
             return
         }
         store.set(input, forKey: PairingStore.key)
@@ -39,7 +45,7 @@ private struct StudioView: View {
         NavigationStack {
             Form {
                 Section("Connect to OmniCast Studio") {
-                    Text("On the same Wi-Fi network, open Group control in Studio and choose Pair iPhone or iPad. Scan the QR code with Camera or paste the link below.")
+                    Text("On the same Wi-Fi network, open Group control in Studio and choose Receive a phone screen over Wi-Fi. Scan the QR code with Camera or paste the link below.")
                     SecureField("Studio pairing link", text: $link)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Use pairing link") { pair(link) }.disabled(link.isEmpty)
