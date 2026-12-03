@@ -206,7 +206,8 @@ function deviceStatus(phone) {
 let notificationKey;
 let notificationViewStamp;
 let previews = new Map();
-let expandedNotification;
+let selectedNotification;
+let notificationScroll = 0;
 let previewTimer;
 let previewRequest;
 
@@ -240,11 +241,11 @@ function updateNotificationView() {
   const rows = online ? feed?.items || [] : [];
   if (!online) {
     previews.clear();
-    expandedNotification = undefined;
+    selectedNotification = undefined;
     previewRequest = undefined;
     $('notification-preview-status').textContent = '';
   }
-  const stamp = JSON.stringify([online, feed, expandedNotification, [...previews]]);
+  const stamp = JSON.stringify([online, feed, selectedNotification, [...previews]]);
   if (stamp === notificationViewStamp) return;
   notificationViewStamp = stamp;
   $('notification-title').textContent = phone ? nameOf(phone) + ' notifications' : 'Device notifications';
@@ -254,24 +255,45 @@ function updateNotificationView() {
     : feed.status === 'unavailable' ? 'Could not refresh notifications. Showing the last available entries.'
     : rows.length ? feed.active + ' active · ' + feed.unread + ' unread'
     : 'No active notifications.';
+  $('notification-inbox').hidden = !!selectedNotification;
+  $('notification-detail').hidden = !selectedNotification;
+  if (selectedNotification) {
+    const item = rows.find(row => row.key === selectedNotification.key && row.updated === selectedNotification.updated);
+    const cached = item && previews.get(item.key);
+    const preview = cached && cached.updated === item.updated ? cached : undefined;
+    $('notification-title').textContent = 'Notification details';
+    $('notification-open-app').disabled = !item || !preview;
+    if (item) {
+      const appName = preview?.appName || item.appName;
+      const date = item.updated ? new Date(item.updated).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}) : '';
+      const body = preview?.detail || preview?.text;
+      $('notification-detail-content').innerHTML = '<div class="notification-meta"><strong>' + esc(appName)
+        + '</strong><time>' + esc(date) + '</time></div>' + (preview?.title ? '<h3>' + esc(preview.title) + '</h3>' : '')
+        + '<p class="notification-full-message">' + esc(body || (preview ? 'The app provided no message text.' :
+          $('notification-preview-status').textContent || 'Loading notification…')) + '</p>'
+        + (preview?.subText && preview.subText !== body ? '<small>' + esc(preview.subText) + '</small>' : '');
+    } else {
+      $('notification-detail-content').textContent = 'This notification has changed or is no longer active.';
+    }
+    return;
+  }
+  $('notification-detail-content').replaceChildren();
   const focusedKey = document.activeElement?.dataset.notificationItem;
   $('notification-list').innerHTML = rows.map((item) => {
     const cached = previews.get(item.key);
     const preview = cached?.updated === item.updated ? cached : undefined;
     const time = item.updated ? new Date(item.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
     const appName = preview?.appName || item.appName;
-    const expanded = expandedNotification === item.key;
     const initials = appName.split(/\s+/).slice(0,2).map(word => Array.from(word)[0]).join('');
     return '<button type="button" class="notification-entry" data-notification-item="' + esc(item.key)
-      + '" data-updated="' + item.updated + '" aria-expanded="' + expanded + '">'
+      + '" data-updated="' + item.updated + '" aria-controls="notification-detail">'
       + '<span class="notification-avatar" aria-hidden="true">' + esc(initials) + '</span><span class="notification-content">'
       + '<span class="notification-meta"><strong>' + esc(appName) + '</strong>'
       + (item.unread ? '<span class="notification-new">Unread</span>' : '')
       + (time ? '<time>' + esc(time) + '</time>' : '') + '</span>'
       + (preview?.title ? '<b>' + esc(preview.title) + '</b>' : '')
       + (preview?.text ? '<span class="notification-message">' + esc(preview.text) + '</span>' : '')
-      + (expanded && !preview?.title && !preview?.text ? '<span class="notification-message">No preview available.</span>' : '')
-      + '</span></button>';
+      + '</span>' + controlIcon('chevron-right') + '</button>';
   }).join('');
   if (focusedKey) $('notification-list').querySelector('[data-notification-item="' + CSS.escape(focusedKey) + '"]')?.focus({preventScroll:true});
   $('notification-previews').disabled = rows.length === 0;
@@ -1057,9 +1079,40 @@ $('notification-list').addEventListener('click', event => {
   const card = event.target.closest('[data-notification-item]');
   if (!card) return;
   const key = card.dataset.notificationItem;
-  expandedNotification = expandedNotification === key ? undefined : key;
+  notificationScroll = $('notification-list').scrollTop;
+  selectedNotification = {key, updated:Number(card.dataset.updated)};
+  $('notification-app-status').textContent = '';
   updateNotificationView();
+  $('notification-back').focus();
+  void loadNotificationPreviews();
   void invoke(window.omni.notificationRead(notificationKey, key, Number(card.dataset.updated)));
+});
+function backToNotifications() {
+  const key = selectedNotification?.key;
+  selectedNotification = undefined;
+  updateNotificationView();
+  $('notification-list').scrollTop = notificationScroll;
+  const card = key && $('notification-list').querySelector('[data-notification-item="' + CSS.escape(key) + '"]');
+  (card || $('notification-previews')).focus({preventScroll:true});
+}
+$('notification-back').addEventListener('click', backToNotifications);
+$('device-notifications').addEventListener('cancel', event => {
+  if (selectedNotification) {
+    event.preventDefault();
+    backToNotifications();
+  }
+});
+$('notification-open-app').addEventListener('click', async () => {
+  const selection = selectedNotification;
+  if (!selection) return;
+  const status = $('notification-app-status');
+  status.textContent = 'Opening app…';
+  try {
+    const reply = await window.omni.notificationOpenApp(notificationKey, selection.key, selection.updated);
+    if (selection === selectedNotification) status.textContent = reply.ok ? 'App opened on the phone.' : reply.error;
+  } catch (error) {
+    if (selection === selectedNotification) status.textContent = error.message;
+  }
 });
 async function loadNotificationPreviews() {
   if (previewRequest || !notificationKey || !$('device-notifications').open) return;
@@ -1080,11 +1133,12 @@ $('notification-previews').addEventListener('click', loadNotificationPreviews);
 $('device-notifications').addEventListener('close', () => {
   clearInterval(previewTimer);
   previewRequest = undefined;
-  expandedNotification = undefined;
+  selectedNotification = undefined;
   notificationKey = undefined;
   notificationViewStamp = undefined;
   previews.clear();
   $('notification-list').replaceChildren();
+  $('notification-detail-content').replaceChildren();
 });
 
 document.addEventListener('click', event => {

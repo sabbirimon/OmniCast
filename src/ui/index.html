@@ -419,13 +419,21 @@
 
   <dialog id="device-notifications" aria-labelledby="notification-title">
     <div class="dialog-heading"><h2 id="notification-title">Device notifications</h2><button type="button" class="icon-button" data-close="device-notifications" aria-label="Close">×</button></div>
-    <p id="notification-status" role="status"></p>
-    <div class="action-row notification-actions">
-      <button type="button" class="button secondary" id="notification-previews">Refresh previews</button>
-      <button type="button" class="link" id="notification-read">Mark all read</button>
+    <div id="notification-inbox">
+      <p id="notification-status" role="status"></p>
+      <div class="action-row notification-actions">
+        <button type="button" class="button secondary" id="notification-previews">Refresh previews</button>
+        <button type="button" class="link" id="notification-read">Mark all read</button>
+      </div>
+      <div id="notification-list"></div>
     </div>
+    <section id="notification-detail" hidden>
+      <button type="button" class="link" id="notification-back">← All notifications</button>
+      <div id="notification-detail-content"></div>
+      <button type="button" class="button secondary" id="notification-open-app">Open app on phone</button>
+      <p id="notification-app-status" role="status"></p>
+    </section>
     <p id="notification-preview-status" role="status"></p>
-    <div id="notification-list"></div>
   </dialog>
 
   <dialog id="save-dialog">

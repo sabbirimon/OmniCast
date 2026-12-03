@@ -121,11 +121,11 @@ function findTools(resources) {
   return { adb, scrcpy, env, fastboot: firstExecutable('fastboot', [path.dirname(adb), ...base, bundled], process.env.FASTBOOT) };
 }
 
-function run(file, args, { env, input, timeout = 6_000 } = {}) {
+function run(file, args, { env, input, timeout = 6_000, maxOutput = 128_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { env, windowsHide: true, timeout, stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
-    function append(chunk) { output = (output + chunk.toString()).slice(-128_000); }
+    function append(chunk) { output = (output + chunk.toString()).slice(-maxOutput); }
     child.stdout.on('data', append);
     child.stderr.on('data', append);
     child.stdin.on('error', () => {});

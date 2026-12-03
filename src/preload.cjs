@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('omni', {
   state: () => ipcRenderer.invoke('state'),
   notificationRefresh: () => ipcRenderer.invoke('notification-refresh'),
   notificationPreviews: (key) => ipcRenderer.invoke('notification-previews', key),
+  notificationOpenApp: (key, itemKey, updated) => ipcRenderer.invoke('notification-open-app', key, itemKey, updated),
   notificationRead: (key, itemKey, updated) => ipcRenderer.invoke('notification-read', key, itemKey, updated),
   storageScan: (key,root,resumeId) => ipcRenderer.invoke('storage-scan',key,root,resumeId),
   storageBrowse: (key,id) => ipcRenderer.invoke('storage-browse',key,id),

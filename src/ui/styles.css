@@ -120,7 +120,7 @@ body{grid-template-rows:auto 1fr auto auto}
 #backup-folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 #notification-list{display:grid;gap:6px;max-height:55vh;overflow:auto}
 .notification-entry {display:flex;align-items:flex-start;gap:11px;width:100%;padding:12px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);font-family:system-ui,sans-serif}
-.notification-entry:hover,.notification-entry[aria-expanded=true] {background:var(--card);border-color:#41616a}
+.notification-entry:hover {background:var(--card);border-color:#41616a}
 .notification-avatar {display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:var(--teal);color:var(--mint);font-size:12px;font-weight:650}
 .notification-content {display:grid;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere}
 .notification-meta {display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:var(--muted);font-size:12px}
@@ -128,9 +128,15 @@ body{grid-template-rows:auto 1fr auto auto}
 .notification-meta time {margin-left:auto;font-size:11px}
 .notification-content>b {font-size:14px;font-weight:600}
 .notification-message {white-space:pre-line;color:var(--muted);font-size:13px;line-height:1.45}
-.notification-entry[aria-expanded=false] .notification-message {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.notification-entry .notification-message {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .notification-new {font-size:10px;font-weight:600;color:#ffb5bc}
 #notification-list {padding:3px}
+.notification-entry>.control-icon {width:15px;height:15px;align-self:center;color:var(--muted)}
+#notification-back {min-height:36px}
+#notification-detail-content {display:grid;gap:12px;margin:12px 0 16px;padding:16px;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-wrap:anywhere}
+#notification-detail-content h3 {margin:0;font-size:18px;line-height:1.35}
+#notification-detail-content .notification-full-message {margin:0;color:var(--text);white-space:pre-wrap;font:400 14px/1.6 system-ui,sans-serif;user-select:text}
+#notification-app-status:empty,#notification-preview-status:empty {display:none}
 
 
 .group-layout{display:grid;grid-template-columns:minmax(225px,1fr) minmax(0,2fr);gap:14px;align-items:start}

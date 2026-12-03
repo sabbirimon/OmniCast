@@ -562,7 +562,7 @@ async function notificationPreviews(key) {
       throw new Error('Unlock the connected phone to see message previews.');
   }
   await ensureUnlocked();
-  const records = readNotifications(await adb([...base, notificationCommand(true)]));
+  const records = readNotifications(await adb([...base, notificationCommand(true)], {maxOutput:4 * 1024 * 1024}));
   if (!records) throw new Error('Android could not provide notification previews.');
   const packages = [...new Set(records.map(item => item.packageName))].filter(pkg => /^[a-zA-Z0-9._]+$/.test(pkg));
   const labels = new Map();
@@ -576,7 +576,7 @@ async function notificationPreviews(key) {
   }
   await ensureUnlocked();
   return records.map(({key, packageName, updated, title, text, bigText, subText}) =>
-    ({key, updated, appName:labels.get(packageName) || notificationAppName(packageName), title, text:bigText || text || subText}));
+    ({key, updated, appName:labels.get(packageName) || notificationAppName(packageName), title, text:text || bigText || subText, detail:bigText || text || subText, subText}));
 
 }
 
@@ -1649,6 +1649,16 @@ if (!app.requestSingleInstanceLock()) {
     });
     handle('notification-refresh', refreshNotifications);
     handle('notification-previews', notificationPreviews);
+    handle('notification-open-app', async (key, itemKey, updated) => {
+      const target = preferredTarget(key);
+      const item = notificationFeeds.get(key)?.items.find(row => row.key === itemKey && row.updated === updated);
+      if (!target || !item) throw new Error('This notification is no longer available.');
+      if (!/^\d+$/.test(item.user) || !/^[a-zA-Z0-9_.]+$/.test(item.packageName))
+        throw new Error('Android did not provide a launchable app for this notification.');
+      const out = await adb([...adbTarget(target), 'shell', 'am', 'start', '--user', item.user, '-a',
+        'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', item.packageName]);
+      if (/error|exception|unable to resolve/i.test(out)) throw new Error('Android could not open this app on the phone.');
+    });
     handle('notification-read', (key, itemKey, updated) => {
       const feed = notificationFeeds.get(key);
       if (feed) {

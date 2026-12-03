@@ -63,3 +63,12 @@ test('Android notification keys survive object replacement and longer message te
   assert.equal(first.bigText,'Longer message');
   assert.notEqual(first.key,readNotifications(record.replace('|1|null','|2|null'))[0].key);
 });
+
+test('expanded notification text preserves extra lines and ends at the next notification field', () => {
+  const filtered = sample + '    android.bigText=String (First line\ncontinued>second line\ncontinued>third line)\n'
+    + '    android.subText=String (Account)\n';
+  const [item] = readNotifications(filtered);
+  assert.equal(item.bigText,'First line\nsecond line\nthird line');
+  assert.equal(item.subText,'Account');
+  assert(!notificationCommand().includes('continued>'));
+});
