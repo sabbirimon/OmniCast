@@ -4,7 +4,7 @@ const defaults = {
   size: '1440', fps: '0', bitRate: '8', codec: 'h264', keyboard: 'default',
   mouse: 'default', rightClick: 'auto', wallZoomGesture: false, gamepad: false, clipboard: true, fullscreen: false,
   decoder: 'auto', keepActive: false, screenOff: false, showTouches: false,
-  retry: true, fallback: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
+  retry: true, fallback: true, autoWirelessOnUsb: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
   callMode: 'video', callCopyToPhone: false,
 };
 

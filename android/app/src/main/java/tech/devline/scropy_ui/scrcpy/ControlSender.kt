@@ -49,6 +49,7 @@ class ControlSender(private val stream: AdbStream) {
     }
 
     fun sendScrollEvent(event: MotionEvent, surfaceWidth: Int, surfaceHeight: Int) {
+        if (surfaceWidth < 1 || surfaceHeight < 1 || deviceWidth < 1 || deviceHeight < 1) return
         val x = (event.x / surfaceWidth  * deviceWidth).toInt()
         val y = (event.y / surfaceHeight * deviceHeight).toInt()
         val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
@@ -60,6 +61,11 @@ class ControlSender(private val stream: AdbStream) {
 
     fun sendKeyEvent(action: Int, keycode: Int, repeat: Int = 0, metaState: Int = 0) =
         send(ScrcpyProtocol.buildKeyEvent(action, keycode, repeat, metaState))
+
+    fun pressKey(keycode: Int) {
+        sendKeyEvent(0, keycode)
+        sendKeyEvent(1, keycode)
+    }
 
     fun sendText(text: String) = send(ScrcpyProtocol.buildTextEvent(text))
 

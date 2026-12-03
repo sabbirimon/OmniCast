@@ -412,7 +412,8 @@ function settingsForm() {
     + '</div><p>Double-click or double-tap your trackpad to send two taps. Hold for a long press, or drag to swipe. Use a secondary click (usually two fingers on a trackpad) for the right-click action.</p>' + check('Forward connected gamepads', 'gamepad') + check('Sync clipboard with Android', 'clipboard')
     + '<p>Use physical keyboard and mouse for Android games with native input. Alt, Super, or Command releases a captured pointer.</p></section>'
     + '<section class="guide-card"><h2>Connection recovery</h2>' + check('Retry unexpected drops', 'retry')
-    + check('Fall back from USB to Wi‑Fi', 'fallback') + '<p>Wi‑Fi fallback requires an authorized wireless connection to the same phone.</p></section>'
+    + check('Set up wireless debugging when an authorized phone connects by USB', 'autoWirelessOnUsb')
+    + check('Fall back from USB to Wi‑Fi', 'fallback') + '<p>Android 11+ may ask you to approve this Wi-Fi network or pair this computer. Wi-Fi fallback uses an authorized wireless connection.</p></section>'
     + '<section class="guide-card"><h2>Group wall defaults</h2><div class="options">'
     + choices('Stream quality','wallQuality',[['compact','Compact · 480p / 10 fps'],['balanced','Balanced · 720p / 20 fps'],['detailed','Detailed · 1080p / 30 fps']])
     + choices('Columns','wallColumns',[['0','Auto'],...['2','3','4','6','8'].map(n=>[n,n])])
@@ -554,6 +555,11 @@ function renderDetail() {
   const total = state.sessions.filter((item) => item.key === phone.key);
   const connections = phone.connections.map((item) => '<option value="' + item.kind + '"' + (item.kind === transport ? ' selected' : '') + '>'
     + esc(routes[item.kind] || item.kind) + (item.state === 'device' ? '' : ' · ' + esc(item.state)) + '</option>').join('');
+  const usbRoute = phone.connections.find(link => link.kind === 'usb' && link.state === 'device');
+  const assisted = usbRoute && state.usbWireless?.find(item => item.key === phone.key && item.transport === usbRoute.transport);
+  const wirelessHint = usbRoute ? '<div class="usb-wifi-shortcut"><button type="button" class="link" data-action="usbWireless">Set up Wi-Fi over USB</button>'
+    + (assisted?.connected ? '<span>Wi-Fi connected</span>' : assisted?.address ? '<span>TLS connect · ' + esc(assisted.address) + '</span>' : '')
+    + '</div>' : '';
   const routeSelect = connections ? '<label>Connection <select id="route">' + connections + '</select></label>' : '<p>Reconnect this saved device to open a mirror.</p>';
   let live = total.map((item) => '<button type="button" class="chip active" data-route="' + esc(item.kind) + '">'
     + esc(routes[item.kind]) + ' · ' + (item.finalizing ? 'Finishing' : item.recording ? 'Recording' : 'Live') + '</button>').join('');
@@ -602,7 +608,7 @@ function renderDetail() {
     + '</div>' + launchOptions(lock) + '<div class="options recording-options">'
     + '<label class="checkbox"><input type="checkbox" data-config="retry"' + (config.retry ? ' checked' : '') + '> Retry unexpected drops</label>'
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
-    + '<p id="transfer">' + esc(rateText(active)) + '</p></section>'
+    + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p></section>'
     + '<section class="card"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">Customize controls</button></div>' + connectionHint + xiaomiInput
     + '<div class="pad">' + controlsFor(phone.key).map((control) => controlButton(control, disabled)).join('') + '</div>'
     + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>Virtual keyboard</button>'
@@ -679,7 +685,8 @@ function applyState(next) {
     Object.assign(config, state.settings);
     settingsForm();
   }
-  const shape = JSON.stringify([state.phones, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
+  const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
+  const shape = JSON.stringify([state.phones, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
     state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
   if (shape !== stateShape) {
     stateShape = shape;
@@ -783,17 +790,19 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.dataset.route) return setTransport(button.dataset.route);
+  if (button.dataset.action === 'usbWireless') {
+    openUsbWireless(current().phone?.key);
+    return;
+  }
   if (button.dataset.nearby !== undefined) {
     const service = state.nearbyWireless?.[Number(button.dataset.nearby)];
     if (!service) return;
-    $('wireless-dialog').showModal();
+    openUsbWireless(current().phone?.key);
     selectWirelessMethod(service.kind === 'adb-tls-pairing' ? 'pair' : 'connect', service.address);
-    $('wifi-scan').click();
     return;
   }
   if (button.id === 'wireless' || button.dataset.action === 'pair') {
-    $('wireless-dialog').showModal();
-    $('wifi-scan').click();
+    openUsbWireless(current().phone?.key);
     return;
   }
   if (button.id === 'gaming-settings') {
@@ -1071,3 +1080,24 @@ window.omni.onState(applyState);
 window.omni.onNotice(({ message, kind }) => showNotice(message, kind));
 renderDetail();
 invoke(window.omni.state()).then((result) => { if (result) applyState(result.result); });
+
+
+$('computer-open').onclick = () => {
+  $('computer-status').textContent = '';
+  $('remote-computer').showModal();
+  $('computer-host').focus();
+};
+$('computer-protocol').onchange = () => {
+  $('computer-port').value = $('computer-protocol').value === 'rdp' ? 3389 : 5900;
+  $('computer-status').textContent = '';
+};
+$('computer-form').onsubmit = async event => {
+  event.preventDefault();
+  const submit = event.currentTarget.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    const reply = await window.omni.remoteComputer($('computer-protocol').value, $('computer-host').value, $('computer-port').value);
+    $('computer-status').textContent = reply.ok ? reply.result : reply.error;
+  } catch (error) { $('computer-status').textContent = error.message; }
+  finally { submit.disabled = false; }
+};

@@ -51,7 +51,7 @@ internal fun wiredDisplays(output: String): List<WiredDisplay> = output.lineSequ
     WiredDisplay(id, info.groupValues[1].ifBlank { "External display $id" } + suffix)
 }.distinctBy { it.id }.toList()
 
-private suspend fun remoteDisplayCommand(adb: AdbConnection, command: String): String {
+internal suspend fun remoteShellCommand(adb: AdbConnection, command: String): String {
     try {
         return withTimeout(8000) {
             runInterruptible(Dispatchers.IO) {
@@ -63,7 +63,7 @@ private suspend fun remoteDisplayCommand(adb: AdbConnection, command: String): S
                     while (true) {
                         val size = reader.read(buffer)
                         if (size < 0) break
-                        if (result.length + size > 512 * 1024) throw IOException("Display information is too large.")
+                        if (result.length + size > 512 * 1024) throw IOException("The device response is too large.")
                         result.append(buffer, 0, size)
                     }
                     result.toString()
@@ -76,9 +76,9 @@ private suspend fun remoteDisplayCommand(adb: AdbConnection, command: String): S
 }
 
 private suspend fun discoverDisplays(adb: AdbConnection): List<WiredDisplay> {
-    val current = remoteDisplayCommand(adb, "cmd display get-displays")
+    val current = remoteShellCommand(adb, "cmd display get-displays")
     if (displayInfo.containsMatchIn(current)) return wiredDisplays(current)
-    val fallback = remoteDisplayCommand(adb, "dumpsys display | grep 'mBaseDisplayInfo=DisplayInfo'")
+    val fallback = remoteShellCommand(adb, "dumpsys display | grep 'mBaseDisplayInfo=DisplayInfo'")
     if (!displayInfo.containsMatchIn(fallback)) throw IOException("Android could not list its displays.")
     return wiredDisplays(fallback)
 }
@@ -86,16 +86,16 @@ private suspend fun discoverDisplays(adb: AdbConnection): List<WiredDisplay> {
 private suspend fun openOutputControls(adb: AdbConnection, selectedId: Int): String {
     val component = "com.omnicast.mobile/tech.devline.scropy_ui.ExternalDisplayActivity"
     val selection = if (selectedId > 0) " --ei display_id $selectedId" else ""
-    val output = remoteDisplayCommand(adb, "am start --display 0 -n $component$selection")
+    val output = remoteShellCommand(adb, "am start --display 0 -n $component$selection")
     val error = Regex("""Error|Exception|Permission Denial""", RegexOption.IGNORE_CASE)
     if (!error.containsMatchIn(output)) return "Output controls opened on the target phone."
-    val settings = remoteDisplayCommand(adb, "am start -a android.settings.DISPLAY_SETTINGS")
+    val settings = remoteShellCommand(adb, "am start -a android.settings.DISPLAY_SETTINGS")
     if (error.containsMatchIn(settings)) throw IOException("Open Display settings on the target phone.")
     return "Android Display settings opened. Install the OmniCast companion on the target for the output test."
 }
 
 @Composable
-internal fun RemoteDisplaysDialog(adb: AdbConnection, selected: CaptureSource?, onSelect: (CaptureSource) -> Unit, onClose: () -> Unit) {
+internal fun RemoteDisplaysDialog(adb: AdbConnection, selected: CaptureSource?, onSelect: (CaptureSource) -> Unit, onClose: () -> Unit, wireless: UsbWirelessState? = null, onWireless: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var devices by remember { mutableStateOf<List<WiredDisplay>?>(null) }
@@ -107,7 +107,7 @@ internal fun RemoteDisplaysDialog(adb: AdbConnection, selected: CaptureSource?, 
         devices = null
         message = ""
         try {
-            sdk = remoteDisplayCommand(adb, "getprop ro.build.version.sdk").trim().toIntOrNull() ?: 0
+            sdk = remoteShellCommand(adb, "getprop ro.build.version.sdk").trim().toIntOrNull() ?: 0
             devices = discoverDisplays(adb)
         } catch (e: IOException) { message = e.message ?: "Display scan failed." }
     }
@@ -116,6 +116,9 @@ internal fun RemoteDisplaysDialog(adb: AdbConnection, selected: CaptureSource?, 
         title = { Text("Choose a screen") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                wireless?.let {
+                    TextButton(onClick = onWireless) { Text("Wireless setup · " + it.summary) }
+                }
                 selected?.let { Text("Streaming ${it.label}", style = MaterialTheme.typography.labelLarge) }
                 Button(onClick = { onSelect(CaptureSource()) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Mirror phone screen")
@@ -167,7 +170,7 @@ internal fun DesktopAppsDialog(adb: AdbConnection, onLaunch: (String) -> Unit, o
     var error by remember { mutableStateOf("") }
     LaunchedEffect(adb) {
         try {
-            val components = remoteDisplayCommand(adb, "cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+            val components = remoteShellCommand(adb, "cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
             apps = components.lineSequence().map { it.trim().substringBefore('/') }
                 .filter { it.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")) && it.length <= 255 }
                 .distinct().sorted().toList()

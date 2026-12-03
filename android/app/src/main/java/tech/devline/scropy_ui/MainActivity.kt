@@ -81,10 +81,11 @@ data class SavedDevice(
 
 sealed class Screen {
     object DeviceList : Screen()
-    object ChooseTransport : Screen()
+    object Settings : Screen()
+    object Computers : Screen()
     object WifiConnect : Screen()
     object UsbConnect : Screen()
-    data class ShellTerminal(val conn: AdbConnection, val label: String) : Screen()
+    data class ShellTerminal(val conn: AdbConnection, val label: String, val usb: Boolean = false) : Screen()
 }
 
 // --- Saved-device persistence -------------------------------------------------
@@ -213,8 +214,6 @@ suspend fun scanAdbPorts(ip: String): List<Int> = withContext(Dispatchers.IO) {
 }
 
 // --- mDNS device discovery ---------------------------------------------------
-
-data class DiscoveredDevice(val name: String, val host: String, val port: Int)
 
 fun discoverAdbViaBonjour(
     context: android.content.Context,
@@ -376,7 +375,7 @@ class MainActivity : ComponentActivity() {
                         mgr.requestPermission(
                             device,
                             PendingIntent.getBroadcast(
-                                this, 0, Intent(ACTION_USB_PERMISSION),
+                                this, device.deviceId, Intent(ACTION_USB_PERMISSION).setPackage(packageName),
                                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                             )
                         )
@@ -415,15 +414,15 @@ fun AppNavHost(
     when (val s = current) {
         Screen.DeviceList -> DeviceListScreen(
             prefs = prefs,
-            onNewConnection = { push(Screen.ChooseTransport) },
+            onUsb = { push(Screen.UsbConnect) },
+            onWifi = { push(Screen.WifiConnect) },
+            onSettings = { push(Screen.Settings) },
+            onComputer = { push(Screen.Computers) },
             onLaunchStream = onLaunchStream,
             onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
         )
-        Screen.ChooseTransport -> ChooseTransportScreen(
-            onBack = ::pop,
-            onWifi = { push(Screen.WifiConnect) },
-            onUsb = { push(Screen.UsbConnect) },
-        )
+        Screen.Settings -> MobileSettings(ctx, ::pop)
+        Screen.Computers -> ComputerConnections(ctx, ::pop)
         Screen.WifiConnect -> WifiConnectScreen(
             prefs = prefs,
             onBack = ::pop,
@@ -433,11 +432,12 @@ fun AppNavHost(
         Screen.UsbConnect -> UsbConnectScreen(
             onBack = ::pop,
             onLaunchUsbStream = { device -> onLaunchUsbStream(device); popToRoot() },
-            onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
+            onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label, usb = true)) },
             onRequestUsbPermission = onRequestUsbPermission,
         )
         is Screen.ShellTerminal -> ShellTerminalScreen(
             conn = s.conn,
+            usb = s.usb,
             label = s.label,
             onDisconnect = { runCatching { s.conn.close() }; pop() },
         )
@@ -450,7 +450,10 @@ fun AppNavHost(
 @Composable
 fun DeviceListScreen(
     prefs: android.content.SharedPreferences,
-    onNewConnection: () -> Unit,
+    onUsb: () -> Unit,
+    onWifi: () -> Unit,
+    onSettings: () -> Unit,
+    onComputer: () -> Unit,
     onLaunchStream: (host: String, port: Int) -> Unit,
     onOpenShell: (conn: AdbConnection, label: String) -> Unit,
 ) {
@@ -477,54 +480,27 @@ fun DeviceListScreen(
                     Text("2. Tap Build number seven times and enter the target phone's PIN if asked.")
                     Text("3. Open Settings → System → Developer options.")
                     Text("USB: Turn on USB debugging, connect a data cable, approve USB access on this phone, then allow debugging on the target.")
-                    Text("Wi-Fi: On the same network, open Wireless debugging → Pair device with pairing code on the target. Enter that address and code in + New.")
+                    Text("Wi-Fi: On the same network, open Wireless debugging → Pair device with pairing code on the target. Enter that address and code under Wi-Fi.")
                 }
             },
             confirmButton = { TextButton(onClick = { showSetup = false }) { Text("Done") } },
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("OmniCast") },
-                actions = {
-                    TextButton(onClick = { showThisPhone = true }) { Text("This phone") }
-                    TextButton(onClick = { showSetup = true }) { Text("Setup") }
-                    if (devices.isNotEmpty()) TextButton(onClick = onNewConnection) { Text("+ New") }
-                },
-            )
-        }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-        if (devices.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Connect another phone", style = MaterialTheme.typography.headlineSmall)
-                        Text("Mirror its screen or open apps on a separate desktop over USB-C or Wi-Fi.")
-                        Button(onClick = onNewConnection) { Text("New connection") }
-                    }
-                }
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Use this phone with Studio", style = MaterialTheme.typography.titleMedium)
-                        Text("Check the USB connection or test a monitor attached to this phone.")
-                        TextButton(onClick = { showThisPhone = true }) { Text("Connection & output") }
-                    }
-                }
-                Spacer(Modifier.height(42.dp))
+    Scaffold(topBar = { DashboardHeader(onSettings) }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                ConnectionDashboard(
+                    onShare = { ctx.startActivity(Intent().setClassName(ctx, "tech.devline.scropy_ui.ShareScreenActivity")) },
+                    onLocal = { showThisPhone = true }, onUsb = onUsb, onWifi = onWifi, onComputer = onComputer)
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 60.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item { Text("Saved connections", style = MaterialTheme.typography.titleMedium) }
+            item {
+                Text("Saved connections", style = MaterialTheme.typography.titleMedium)
+                if (devices.isEmpty()) Text("Phones you save over Wi-Fi appear here for quick access.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
                 items(devices, key = { it.id }) { device ->
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -568,7 +544,7 @@ fun DeviceListScreen(
                             Column(modifier = Modifier.weight(1f).padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(device.model ?: device.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(device.name.ifBlank { device.model ?: device.host }, style = MaterialTheme.typography.titleMedium)
                                         if (device.androidVersion != null) {
                                             Text(
                                                 "Android ${device.androidVersion}",
@@ -591,7 +567,7 @@ fun DeviceListScreen(
                                     TextButton(
                                         onClick = { deleteDevice(prefs, device.id); devices = loadDevices(prefs) },
                                         enabled = connectingId == null,
-                                    ) { Text("X") }
+                                    ) { Text("Forget") }
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 if (connectingId == device.id) {
@@ -684,22 +660,14 @@ fun DeviceListScreen(
                         )
                     }
                 }
+            item {
+                HorizontalDivider()
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(onClick = { showSetup = true }) { Text("Connection guide") }
+                    TextButton(onClick = { showInfoDialog = true }) { Text("About") }
+                }
             }
         }
-
-        TextButton(
-            onClick = { showInfoDialog = true },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 4.dp),
-        ) {
-            Text(
-                "About",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        } // end outer Box
 
         editingDevice?.let { dev ->
             var nameField by remember(dev.id) { mutableStateOf(dev.name) }
@@ -789,53 +757,6 @@ fun DeviceListScreen(
                     TextButton(onClick = { showInfoDialog = false }) { Text("OK") }
                 },
             )
-        }
-    }
-}
-
-// --- Screen: Choose Transport -------------------------------------------------
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ChooseTransportScreen(onBack: () -> Unit, onWifi: () -> Unit, onUsb: () -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("New Connection") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("< Back") } },
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier.padding(padding).padding(24.dp).fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("How do you want to connect?", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(32.dp))
-            ElevatedCard(onClick = onWifi, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text("Wi-Fi", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Connect wirelessly via IP address.\nRequires Wireless Debugging enabled.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            ElevatedCard(onClick = onUsb, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text("USB-C data cable", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Use this phone as the USB host. Enable USB debugging on the phone you want to control.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
     }
 }
@@ -1254,13 +1175,13 @@ fun UsbConnectScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    var autoWireless by remember { mutableStateOf(MobilePreferences.read(ctx).autoWireless) }
     val usbManager = remember { ctx.getSystemService(Context.USB_SERVICE) as UsbManager }
 
     var action by remember { mutableStateOf(AppAction.STREAM) }
     var devices by remember { mutableStateOf(findAdbDevices(usbManager)) }
     var connectingDevice by remember { mutableStateOf<UsbDevice?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
-    var pendingConn by remember { mutableStateOf<AdbConnection?>(null) }
 
     LaunchedEffect(Unit) { devices = findAdbDevices(usbManager) }
 
@@ -1272,7 +1193,7 @@ fun UsbConnectScreen(
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(horizontal = 24.dp).fillMaxSize()) {
+        Column(modifier = Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             Spacer(Modifier.height(12.dp))
             Text("What do you want to do?", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(8.dp))
@@ -1286,7 +1207,16 @@ fun UsbConnectScreen(
                     label = { Text("Shell") },
                 )
             }
-            Spacer(Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Prepare wireless debugging", style = MaterialTheme.typography.titleSmall)
+                    Text("Request secure Wi-Fi debugging when this phone authorizes the USB connection.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = autoWireless, onCheckedChange = {
+                    autoWireless = it
+                    MobilePreferences.setAutoWireless(ctx, it)
+                })
+            }
             OutlinedButton(
                 onClick = { devices = findAdbDevices(usbManager); status = null },
                 modifier = Modifier.fillMaxWidth(),
@@ -1328,8 +1258,12 @@ fun UsbConnectScreen(
                                 else -> Button(
                                     onClick = {
                                         if (connectingDevice != null) return@Button
-                                        runCatching { pendingConn?.close() }; pendingConn = null
                                         connectingDevice = device; status = null
+                                        if (action == AppAction.STREAM) {
+                                            connectingDevice = null
+                                            onLaunchUsbStream(device)
+                                            return@Button
+                                        }
                                         scope.launch {
                                             runCatching {
                                                 withContext(Dispatchers.IO) {
@@ -1338,10 +1272,7 @@ fun UsbConnectScreen(
                                             }.fold(
                                                 onSuccess = { conn ->
                                                     connectingDevice = null
-                                                    when (action) {
-                                                        AppAction.STREAM -> { conn.close(); onLaunchUsbStream(device) }
-                                                        AppAction.SHELL  -> onOpenShell(conn, device.productName ?: "USB Device")
-                                                    }
+                                                    onOpenShell(conn, device.productName ?: "USB Device")
                                                 },
                                                 onFailure = { e -> connectingDevice = null; status = "X ${e.message}" },
                                             )
@@ -1374,9 +1305,17 @@ fun UsbConnectScreen(
 fun ShellTerminalScreen(
     conn: AdbConnection,
     label: String,
+    usb: Boolean,
     onDisconnect: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var wirelessOpen by remember { mutableStateOf(false) }
+    var wirelessRequest by remember { mutableIntStateOf(0) }
+    var wirelessRefresh by remember { mutableIntStateOf(0) }
+    val wireless = rememberUsbWireless(if (usb) conn else null, remember { MobilePreferences.read(context).autoWireless }, wirelessRequest, wirelessRefresh)
+    if (wirelessOpen && wireless != null) UsbWirelessDialog(conn, wireless,
+        request = { wirelessRequest++ }, refresh = { wirelessRefresh++ }, onClose = { wirelessOpen = false })
     val listState = rememberLazyListState()
     var command by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
@@ -1400,7 +1339,10 @@ fun ShellTerminalScreen(
             TopAppBar(
                 title = { Text(label) },
                 navigationIcon = { TextButton(onClick = onDisconnect) { Text("Disconnect") } },
-                actions = { TextButton(onClick = { outputLines.clear() }) { Text("Clear") } },
+                actions = {
+                    if (wireless != null) TextButton(onClick = { wirelessOpen = true }) { Text("Wi-Fi") }
+                    TextButton(onClick = { outputLines.clear() }) { Text("Clear") }
+                },
             )
         }
     ) { padding ->
@@ -1502,6 +1444,7 @@ private fun ThisPhoneDialog(onClose: () -> Unit) {
                 Text(status, style = MaterialTheme.typography.titleMedium)
                 Text("Open Devices in OmniCast Studio on your computer. If Android asks to allow USB debugging, check the computer and approve the prompt.")
                 if (Build.VERSION.SDK_INT >= 30) {
+                    LocalWirelessLookup()
                     Text("For a Wi-Fi connection, join the same network as your computer. In Developer options, open Wireless debugging → Pair device with pairing code. Enter the pairing address and code in Studio’s Wireless manager.")
                 }
                 OutlinedButton(onClick = {

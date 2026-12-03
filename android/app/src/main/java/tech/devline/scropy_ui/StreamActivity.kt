@@ -9,7 +9,6 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup.LayoutParams
-import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,7 +18,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,16 +50,10 @@ class StreamActivity : ComponentActivity() {
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"
         const val EXTRA_USB_DEVICE = "usb_device"
-
-        // Battery-friendly streaming defaults (tune freely).
-        // 30 fps and ~4 Mbps roughly halve the encode/decode/Wi-Fi load versus
-        // scrcpy's uncapped default without a visible hit for normal use.
-        private const val DEFAULT_MAX_FPS = 30
-        private const val DEFAULT_VIDEO_BIT_RATE = 4_000_000
     }
 
     // ─── Session state ────────────────────────────────────────────────────────
-    private var adbConn:     AdbConnection? = null
+    private var adbConn by mutableStateOf<AdbConnection?>(null)
     private var session:     ScrcpySession? = null
     private var videoDecoder: VideoDecoder? = null
     private var audioPlayer:  AudioPlayer?  = null
@@ -69,6 +61,7 @@ class StreamActivity : ComponentActivity() {
     private var decodeJob: Job? = null
     private var audioJob:  Job? = null
     private var connecting: Job? = null
+    private val snapshot = StreamSnapshot(this)
     private var source by mutableStateOf<CaptureSource?>(null)
     private var appsOpen by mutableStateOf(false)
     private var videoAspect by mutableFloatStateOf(0f)
@@ -89,6 +82,7 @@ class StreamActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        snapshot.restore(savedInstanceState?.getString("pendingSnapshot"))
 
         // Go fully immersive — hide status bar and navigation bar
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -121,6 +115,14 @@ class StreamActivity : ComponentActivity() {
 
         setContent {
             ScropyTheme {
+                val connection = adbConn
+                val autoWireless = remember { MobilePreferences.read(this@StreamActivity).autoWireless }
+                var wirelessOpen by remember { mutableStateOf(false) }
+                var wirelessRequest by remember(connection) { mutableIntStateOf(0) }
+                var wirelessRefresh by remember(connection) { mutableIntStateOf(0) }
+                val wireless = rememberUsbWireless(if (usbDevice != null) connection else null, autoWireless,
+                    wirelessRequest, wirelessRefresh)
+                val showWireless: (() -> Unit)? = if (wireless == null) null else ({ wirelessOpen = true })
                 StreamScreen(
                     statusText  = statusText.value,
                     errorText   = errorText.value,
@@ -128,6 +130,16 @@ class StreamActivity : ComponentActivity() {
                     screenOn    = screenOn.value,
                     videoAspect = videoAspect,
                     onDisplays = { pickerOpen = true },
+                    onWireless = showWireless,
+                    onNavigate = { key ->
+                        val sender = controlSender
+                        lifecycleScope.launch(Dispatchers.IO) { sender?.pressKey(key) }
+                    },
+                    onSnapshot = { snapshot.capture(surface, controlSender?.deviceWidth ?: 0, controlSender?.deviceHeight ?: 0) },
+                    onRotate = {
+                        val sender = controlSender
+                        lifecycleScope.launch(Dispatchers.IO) { sender?.sendRotateDevice() }
+                    },
                     hasDisplayConnection = adbConn != null,
                     choosing = source == null && adbConn != null,
                     sourceLabel = source?.label.orEmpty(),
@@ -154,8 +166,10 @@ class StreamActivity : ComponentActivity() {
                     onDisconnect        = { disconnectAll(); finish() },
                     onRetry             = { retryConnection() },
                 )
-                val connection = adbConn
-                if (pickerOpen && connection != null) {
+                if (wirelessOpen && connection != null && wireless != null) {
+                    UsbWirelessDialog(connection, wireless, request = { wirelessRequest++ },
+                        refresh = { wirelessRefresh++ }, onClose = { wirelessOpen = false })
+                } else if (pickerOpen && connection != null) {
                     RemoteDisplaysDialog(connection, source, onSelect = { next ->
                         pickerOpen = false
                         if (next != source || !isConnected.value) {
@@ -164,7 +178,7 @@ class StreamActivity : ComponentActivity() {
                             errorText.value = null
                             connectDisplay()
                         }
-                    }, onClose = { pickerOpen = false })
+                    }, onClose = { pickerOpen = false }, wireless = wireless, onWireless = { wirelessOpen = true })
                 }
                 if (appsOpen && connection != null && isConnected.value) {
                     DesktopAppsDialog(connection, onLaunch = { name ->
@@ -197,9 +211,10 @@ class StreamActivity : ComponentActivity() {
                     return@launch
                 }
                 statusText.value = "Opening ${target.label}…"
+                val preferences = MobilePreferences.read(this@StreamActivity)
                 val stream = ScrcpySession.start(
-                    this@StreamActivity, connection, enableAudio = true,
-                    maxFps = DEFAULT_MAX_FPS, videoBitRate = DEFAULT_VIDEO_BIT_RATE, source = target,
+                    this@StreamActivity, connection, enableAudio = preferences.audio,
+                    maxSize = preferences.maxSize, maxFps = preferences.maxFps, videoBitRate = preferences.bitRate, source = target,
                 )
                 session = stream
                 val info = stream.deviceInfo
@@ -276,6 +291,7 @@ class StreamActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pendingSnapshot", snapshot.pendingName)
         source?.let {
             outState.putInt("displayId", it.displayId)
             outState.putString("desktopSize", it.desktop?.name)
@@ -316,6 +332,10 @@ private fun StreamScreen(
     sourceLabel: String,
     onDesktopApps: (() -> Unit)?,
     onDisplays: () -> Unit,
+    onWireless: (() -> Unit)?,
+    onNavigate: (Int) -> Unit,
+    onRotate: () -> Unit,
+    onSnapshot: () -> Unit,
     onToggleScreen: () -> Unit,
     onSurfaceReady:     (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
@@ -344,6 +364,12 @@ private fun StreamScreen(
                             onSurfaceDestroyed()
                     })
 
+                    setOnGenericMotionListener { v, ev ->
+                        if (ev.action == MotionEvent.ACTION_SCROLL) {
+                            onScrollEvent(ev, v.width, v.height)
+                            true
+                        } else false
+                    }
                     setOnTouchListener { v, ev ->
                         when (ev.action) {
                             MotionEvent.ACTION_SCROLL -> onScrollEvent(ev, v.width, v.height)
@@ -401,6 +427,7 @@ private fun StreamScreen(
             FloatingControls(
                 screenOn       = screenOn,
                 onDisplays = onDisplays,
+                onWireless = onWireless, onNavigate = onNavigate, onRotate = onRotate, onSnapshot = onSnapshot,
                 sourceLabel = sourceLabel,
                 onDesktopApps = onDesktopApps,
                 onToggleScreen = onToggleScreen,
@@ -421,6 +448,10 @@ private fun BoxScope.FloatingControls(
     sourceLabel: String,
     onDesktopApps: (() -> Unit)?,
     onDisplays: () -> Unit,
+    onWireless: (() -> Unit)?,
+    onNavigate: (Int) -> Unit,
+    onRotate: () -> Unit,
+    onSnapshot: () -> Unit,
     onToggleScreen: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -471,11 +502,21 @@ private fun BoxScope.FloatingControls(
             Text(sourceLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.labelLarge)
             HorizontalDivider()
+            Row(Modifier.padding(horizontal = 4.dp)) {
+                listOf("Back" to android.view.KeyEvent.KEYCODE_BACK, "Home" to android.view.KeyEvent.KEYCODE_HOME,
+                    "Recents" to android.view.KeyEvent.KEYCODE_APP_SWITCH).forEach { (title, key) ->
+                    TextButton(onClick = { expanded = false; onNavigate(key) }) { Text(title) }
+                }
+            }
+            HorizontalDivider()
             DropdownMenuItem(text = { Text("Choose screen") }, onClick = { expanded = false; onDisplays() })
             if (onDesktopApps != null) DropdownMenuItem(text = { Text("Open app on desktop") },
                 onClick = { expanded = false; onDesktopApps() })
             if (onDesktopApps == null) DropdownMenuItem(text = { Text(if (screenOn) "Turn phone screen off" else "Turn phone screen on") },
                 onClick = { expanded = false; onToggleScreen() })
+            DropdownMenuItem(text = { Text("Save snapshot") }, onClick = { expanded = false; onSnapshot() })
+            DropdownMenuItem(text = { Text("Rotate display") }, onClick = { expanded = false; onRotate() })
+            if (onWireless != null) DropdownMenuItem(text = { Text("Wireless connection") }, onClick = { expanded = false; onWireless() })
             DropdownMenuItem(text = { Text("Disconnect") }, onClick = onDisconnect)
         }
     }

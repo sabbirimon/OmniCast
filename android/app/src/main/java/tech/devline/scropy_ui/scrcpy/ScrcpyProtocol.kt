@@ -79,7 +79,7 @@ object ScrcpyProtocol {
         x: Int, y: Int, screenW: Int, screenH: Int,
         hScroll: Float, vScroll: Float, buttons: Int = 0,
     ): ByteArray {
-        val buf = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN)
+        val buf = ByteBuffer.allocate(21).order(ByteOrder.BIG_ENDIAN)
         buf.put(TYPE_INJECT_SCROLL_EVENT.toByte())
         buf.putInt(x); buf.putInt(y)
         buf.putShort(screenW.toShort()); buf.putShort(screenH.toShort())

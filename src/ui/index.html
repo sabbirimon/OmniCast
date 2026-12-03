@@ -53,6 +53,7 @@
         <h2>Active sessions</h2>
         <div id="active-mirror-list"></div>
       </section>
+      <button type="button" class="button secondary" id="computer-open">Remote computer</button>
       <button type="button" class="button secondary" id="hdmi-open">HDMI capture card</button>
       <button type="button" class="link sidebar-guide" data-page="setup">How to connect a phone <span aria-hidden="true">↗</span></button>
     </section>
@@ -94,13 +95,13 @@
         <button type="button" class="button secondary" data-group-key="clearRecents" title="Clear visible recent apps on every selected Android phone" disabled>Close all apps on selected phones</button>
       </div>
       <p id="wall-recents-status" role="status" hidden></p>
-      <p id="wall-status" role="status">Select Android phones or pair an iPhone or iPad.</p><p id="group-native-handoff" role="status" hidden></p><div id="wall-grid"></div><div id="apple-grid"></div>
+      <p id="wall-status" role="status">Select Android phones or pair a mobile screen share.</p><p id="group-native-handoff" role="status" hidden></p><div id="wall-grid"></div><div id="apple-grid"></div>
       <section id="group-controls-panel" aria-label="Selected phone controls">
         <div class="card-head"><h3>Phone controls · selected phones</h3><button type="button" class="link" id="group-customize">Customize controls</button></div>
         <div class="pad" id="group-controls-pad"></div>
       </section>
-      <details class="batch-tools" id="apple-pair"><summary>Pair iPhone or iPad</summary>
-        <p>Connect both devices to the same network. The iPhone or iPad starts its own screen broadcast.</p>
+      <details class="batch-tools" id="apple-pair"><summary>Receive a phone screen over Wi-Fi</summary>
+        <p>Connect to the same network. On Android, paste the link into OmniCast Mobile’s screen sharing page. On iPhone or iPad, scan the link and start a screen broadcast.</p>
         <div class="group-inline"><select id="apple-interface" aria-label="Studio network interface"></select><button class="button secondary" id="apple-add">Create pairing link</button></div>
       </details>
     </section>
@@ -316,9 +317,39 @@
     </div>
   </dialog>
 
+  <dialog id="remote-computer" aria-labelledby="computer-title">
+    <div class="dialog-heading"><h2 id="computer-title">Remote computer</h2><button type="button" class="icon-button" data-close="remote-computer" aria-label="Close">×</button></div>
+    <p>Enter a computer with Remote Desktop or VNC enabled. OmniCast hands the connection to an installed client, where you sign in.</p>
+    <form id="computer-form">
+      <div class="options">
+        <label>Protocol<select id="computer-protocol"><option value="rdp">Remote Desktop (RDP)</option><option value="vnc">Screen Sharing (VNC)</option></select></label>
+        <label>Host<input id="computer-host" required maxlength="253" placeholder="computer.local" autocomplete="off" spellcheck="false"></label>
+        <label>Port<input id="computer-port" type="number" min="1" max="65535" step="1" required value="3389"></label>
+      </div>
+      <button class="button primary" type="submit">Open remote client</button>
+      <p id="computer-status" role="status"></p>
+    </form>
+  </dialog>
   <dialog id="wireless-dialog" class="wide-dialog" aria-labelledby="wireless-title">
     <div class="dialog-heading"><h2 id="wireless-title">Wireless debugging manager</h2><button type="button" class="icon-button" data-close="wireless-dialog" aria-label="Close">×</button></div>
-    <p>Use Android 11 or later on the same local network.</p>
+    <p>Wireless debugging requires Android 11 or later and a network that lets the computer reach the phone. A hotspot can isolate its clients. USB mirroring works without Wi-Fi.</p>
+    <section class="guide-card usb-wireless-card" aria-labelledby="usb-wireless-title">
+      <div class="card-head"><h3 id="usb-wireless-title">Set up Wi-Fi over USB</h3><button type="button" id="usb-wifi-refresh" class="link" disabled>Refresh phone</button></div>
+      <label>USB phone<select id="usb-wifi-device" disabled></select></label>
+      <p id="usb-wifi-state" role="status">Connect a phone and approve USB debugging.</p>
+      <dl id="usb-wifi-facts" class="facts" hidden></dl>
+      <div class="action-row">
+        <button type="button" id="usb-wifi-enable" class="button secondary" hidden>Enable wireless debugging</button>
+        <button type="button" id="usb-wifi-connect" class="button primary" hidden>Connect over Wi-Fi</button>
+        <button type="button" id="usb-wifi-settings" class="link" hidden>Open pairing settings on phone</button>
+      </div>
+      <div id="usb-wifi-manual" hidden>
+        <label>Address shown in Wireless debugging<input id="usb-wifi-manual-address" placeholder="192.168.1.20:37001" autocomplete="off" spellcheck="false"></label>
+        <button type="button" class="button secondary" id="usb-wifi-displayed">Use phone’s displayed address</button>
+        <p>Enter the IP address and port from the main Wireless debugging screen. Pair a new computer separately using the pairing-code dialog.</p>
+      </div>
+      <p id="usb-wifi-pair-help" hidden>On the phone, open Wireless debugging → Pair device with pairing code. Enter the temporary address, pairing port and six-digit code below while that screen is open.</p>
+    </section>
     <div class="wireless-grid">
       <section class="guide-card">
         <div class="card-head"><h3>Nearby ADB services</h3><button type="button" id="wifi-scan" class="link">Scan again</button></div>
@@ -328,7 +359,7 @@
         <form id="wireless-form">
           <label>Connection method <select id="wifi-method"><option value="pair">Pair with a code</option><option value="connect">Connect to an already paired phone</option></select></label>
           <p id="wifi-instructions">On the phone, open Developer options → Wireless debugging → Pair device with pairing code.</p>
-          <label>IP address and port <input id="wifi-address" placeholder="192.168.1.20:37001" autocomplete="off" required></label>
+          <label><span id="wifi-address-label">Pairing address and port</span><input id="wifi-address" placeholder="192.168.1.20:37001" autocomplete="off" required></label>
           <label id="code-label">Six-digit code <input id="wifi-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
           <div class="dialog-actions"><button type="submit" class="button primary" id="wifi-submit">Pair phone</button></div>
         </form>

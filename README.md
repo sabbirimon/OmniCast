@@ -101,6 +101,23 @@ To navigate from the Mac keyboard, select **Keyboard input → Physical keyboard
 
 **Using an AQUOS R7 with a broken panel.** Sharp lists the R7 as supporting DisplayPort Alt Mode. While USB mirroring still works, pair Studio over Wi-Fi and verify that connection. Then use a compatible USB-C-to-HDMI adapter from the phone directly to a TV or monitor. Test Home first. A protected app may also restrict external output. [Sharp’s wired display guide](https://k-tai.sharp.co.jp/appli/useful/photo/01tv.html)
 
+## Remote support and connection settings
+
+| Connection | What you can do |
+| --- | --- |
+| Android phone or tablet over USB or authorized Wi-Fi | Mirror and control it from Studio or another Android device. In OmniCast Mobile use the stream menu for Android navigation, screen rotation and a PNG snapshot. |
+| Android screen shared over the LAN | In Studio choose **Group control → Receive a phone screen over Wi-Fi** and create a pairing link. On Android choose **Share screen**, enter the link, and approve Android’s screen-sharing prompt. End sharing from the app or its foreground notification. |
+| Windows, Linux or Mac computer | Choose **Remote computer** and enter the host and RDP or VNC port. OmniCast opens a compatible installed remote desktop client. Enable the matching remote desktop service on the computer first. |
+| iPhone or iPad | The iOS companion shares video to Studio through ReplayKit. Studio displays the share as a view-only tile. |
+
+**Remote input plugin.** On Android 8–13, enable **OmniCast Remote Input** in Android Accessibility settings and choose **Allow remote input** for a full-screen share. It supports taps, long presses, swipes, Back, Home and Recents. Android 14 and later offer app-specific screen sharing. OmniCast uses the authorized ADB connection for remote control on those versions. Android conceals protected window content from ordinary screen captures.
+
+**Mobile settings.** The settings icon on the home screen opens resolution, frame rate, bitrate, device audio, screen-sharing size and frame rate, wireless setup, and the shortcut to manage the remote input plugin. ADB streaming and LAN screen sharing have separate quality controls.
+
+**USB-assisted Wi-Fi setup.** With the automatic option enabled, OmniCast requests secure wireless debugging on an authorized Android 11+ USB phone. Studio’s Wireless manager shows the Wi-Fi address, current TLS connection port, and wireless debugging ID when available. If Android hides the port from Studio, OmniCast Mobile can look up the phone’s own advertised endpoint over the existing USB connection. You can also enter the connection address shown in Android’s settings. Studio checks the endpoint against the USB phone before using it. Approve any network trust request on the phone. For first-time pairing, use **Pair device with pairing code** in Android Wireless debugging and enter its temporary code and pairing port in the client. Use the connection port for subsequent connections.
+
+**Mobile hotspots.** USB mirroring works while either device uses mobile data. For Wi-Fi handoff or LAN screen sharing, the devices must be able to reach each other. Connect both to the same hotspot with communication between clients enabled, or keep using USB. Separate hotspots and isolated clients can still time out even when Android displays a valid wireless debugging address.
+
 ## USB-C displays and HDMI capture
 
 For an AQUOS R7, connect a USB-C video adapter to the phone and an HDMI monitor or capture card to the adapter. Pair OmniCast over Wi-Fi first if the adapter will occupy the phone’s USB-C port. A direct USB data connection to a computer or another phone supports normal ADB mirroring. Physical video output requires a compatible video sink. [Sharp’s supported phones and adapters](https://k-tai.sharp.co.jp/appli/useful/photo/01tv.html)

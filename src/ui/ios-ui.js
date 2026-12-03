@@ -17,12 +17,13 @@
     const { id, url } = reply.result;
     const card = document.createElement('article'),
       title = document.createElement('h3');
-    title.textContent = 'iPhone / iPad ' + ++count;
+    title.textContent = 'Phone screen ' + ++count;
     const img = document.createElement('img'),
       qr = document.createElement('div'),
       status = document.createElement('p');
     img.hidden = true;
-    img.alt = 'Apple device screen';
+    img.alt = 'Shared phone screen';
+    img.draggable = false;
     status.textContent = 'Scan with Camera or paste this link in OmniCast Mobile within three minutes.';
     const code = qrcode(0, 'M');
     code.addData(url);
@@ -47,7 +48,46 @@
     const stop = document.createElement('button');
     stop.className = 'link';
     stop.textContent = 'Stop receiver';
-    const target = { card, qr, img, status, stop };
+    const nav = document.createElement('div');
+    nav.className = 'action-row';
+    nav.hidden = true;
+    const target = { card, qr, img, status, stop, nav, epoch: 0, control: false, gesture: null };
+    function input(command) {
+      if (target.control && !img.hidden) void invoke(window.omni.mobileShareInput(id, target.epoch, command));
+    }
+    for (const action of ['back', 'home', 'recents']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button secondary';
+      button.textContent = action[0].toUpperCase() + action.slice(1);
+      button.onclick = () => input({ action });
+      nav.append(button);
+    }
+    function point(event) {
+      const box = img.getBoundingClientRect();
+      const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+      return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+    }
+    img.onpointerdown = event => {
+      const start = point(event);
+      if (!target.control || !start || !event.isPrimary || event.button !== 0 || !target.frameWidth) return;
+      event.preventDefault();
+      img.setPointerCapture(event.pointerId);
+      target.gesture = { start, id: event.pointerId, time: performance.now(), width: target.frameWidth, height: target.frameHeight };
+    };
+    img.onpointerup = event => {
+      const gesture = target.gesture;
+      if (!gesture || gesture.id !== event.pointerId) return;
+      target.gesture = null;
+      const end = point(event);
+      if (!end || !target.control || target.frameWidth !== gesture.width || target.frameHeight !== gesture.height) return;
+      const { start, width, height } = gesture;
+      const distance = Math.hypot((end.x - start.x) * img.clientWidth, (end.y - start.y) * img.clientHeight);
+      const durationMs = Math.min(2000, Math.max(50, Math.round(performance.now() - gesture.time)));
+      const action = distance > 8 ? 'swipe' : durationMs >= 500 ? 'longPress' : 'tap';
+      input({ action, ...start, width, height, endX: end.x, endY: end.y, durationMs });
+    };
+    img.onlostpointercapture = img.onpointercancel = () => { target.gesture = null; };
     targets.set(id, target);
     stop.onclick = async () => {
       await invoke(window.omni.iosStop(id));
@@ -55,16 +95,30 @@
       targets.delete(id);
       card.remove();
     };
-    card.append(title, status, qr, img, stop);
+    card.append(title, status, qr, img, nav, stop);
     $('apple-grid').append(card);
   };
   window.omni.onIosEvent(async (event) => {
     const t = targets.get(event.id);
     if (!t) return;
+    if (event.type === 'input') {
+      t.control = event.granted === true;
+      t.epoch = event.epoch;
+      t.gesture = null;
+      t.nav.hidden = !t.control || t.img.hidden;
+      t.img.classList.toggle('mobile-input', t.control);
+      t.status.textContent = t.control ? 'Android granted control. Tap, hold, or drag on the shared screen.' : 'Android screen · view only';
+      return;
+    }
     if (event.type === 'status') {
       t.status.textContent = event.message;
       t.qr.replaceChildren();
       if (event.ended) {
+        t.control = false;
+        t.epoch = 0;
+        t.gesture = null;
+        t.nav.hidden = true;
+        t.ended = true;
         t.img.hidden = true;
         t.img.removeAttribute('src');
         if (t.url) URL.revokeObjectURL(t.url);
@@ -78,7 +132,12 @@
     t.img.src = url;
     try {
       await t.img.decode();
-      if (t.url === url) t.img.hidden = false;
+      if (!t.ended && t.url === url) {
+        t.frameWidth = t.img.naturalWidth;
+        t.frameHeight = t.img.naturalHeight;
+        t.img.hidden = false;
+        t.nav.hidden = !t.control;
+      }
     } catch {
       /* A broadcast can end during decode. */
     } finally {

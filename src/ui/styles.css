@@ -153,6 +153,7 @@ body{grid-template-rows:auto 1fr auto auto}
 #wall-grid small{color:var(--muted);overflow-wrap:anywhere}
 #apple-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 #apple-grid article{display:grid;gap:8px;align-content:start;padding:10px;border:1px solid var(--line);border-radius:9px;margin-top:10px;min-width:0}
+#apple-grid img.mobile-input{touch-action:none;cursor:crosshair;user-select:none}
 #apple-grid img{max-width:100%;max-height:55vh;justify-self:center}#apple-grid canvas{display:block;margin-bottom:6px}
 
 #group-controls-panel{margin:16px 0}
@@ -226,3 +227,5 @@ body{grid-template-rows:auto 1fr auto auto}
 #issue-form [role="status"] { overflow-wrap: anywhere; user-select: text; }
 
 #hdmi-dialog[open]{display:grid;gap:12px}#hdmi-video{width:100%;max-height:46vh;background:#10191e;object-fit:contain}
+
+.usb-wireless-card{display:grid;gap:9px;margin:12px 0}.usb-wireless-card .card-head,.usb-wireless-card .facts{margin:0}.usb-wireless-card dd{overflow-wrap:anywhere}.usb-wifi-shortcut{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.usb-wifi-shortcut span{color:var(--muted);font-size:12px}

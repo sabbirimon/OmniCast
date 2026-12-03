@@ -11,17 +11,20 @@ function wirelessStatus(message) {
 
 function selectWirelessMethod(method, address = '') {
   $('wifi-method').value = method;
-  if (address) $('wifi-address').value = address;
   $('wifi-method').dispatchEvent(new Event('change'));
+  $('wifi-address').value = address;
 }
 
 $('wifi-method').addEventListener('change', () => {
   const pairing = $('wifi-method').value === 'pair';
+  $('wifi-address').value = '';
+  $('wifi-code').value = '';
+  $('wifi-address-label').textContent = pairing ? 'Pairing address and port' : 'TLS connection address and port';
   $('code-label').hidden = !pairing;
   $('wifi-code').required = pairing;
   $('wifi-submit').textContent = pairing ? 'Pair phone' : 'Connect';
   $('wifi-instructions').textContent = pairing
-    ? 'On the phone, open Developer options → Wireless debugging → Pair device with pairing code.'
+    ? 'Use the temporary port and six-digit code from Pair device with pairing code on the phone.'
     : 'Enter the address on the main Wireless debugging screen. The phone must already trust this computer.';
 });
 
@@ -222,5 +225,134 @@ $('qr-stop').addEventListener('click', () => {
 $('wireless-dialog').addEventListener('close', () => {
   stopQR();
   $('wifi-code').value = '';
+  $('wifi-address').value = '';
+  usbDialogGeneration++;
   wirelessStatus('');
 });
+
+let usbDialogGeneration = 0;
+let usbPhonesStamp = '';
+let usbDetailsStamp = '';
+let usbTarget = '';
+const usbRequests = new Set();
+
+function usbTargets() {
+  return state.phones.flatMap(phone => phone.connections
+    .filter(route => route.kind === 'usb' && route.state === 'device')
+    .map(route => ({
+      id: JSON.stringify([phone.key, route.transport]),
+      key: phone.key, transport: route.transport, name: nameOf(phone),
+      details: (state.usbWireless || []).find(item => item.key === phone.key && item.transport === route.transport),
+    })));
+}
+
+function paintUsbWireless() {
+  if (!$('wireless-dialog').open) return;
+  const phones = usbTargets();
+  const select = $('usb-wifi-device');
+  const stamp = JSON.stringify(phones.map(phone => [phone.id, phone.name]));
+  if (stamp !== usbPhonesStamp) {
+    usbPhonesStamp = stamp;
+    select.replaceChildren(new Option(phones.length ? 'Choose USB phone' : 'No authorized USB phones', ''),
+      ...phones.map(phone => new Option(phone.name, phone.id)));
+  }
+  const phone = phones.find(item => item.id === usbTarget);
+  if (!phone && usbTarget) {
+    usbTarget = '';
+    $('wifi-address').value = '';
+    $('wifi-code').value = '';
+  }
+  select.value = usbTarget;
+  select.disabled = phones.length === 0;
+  const info = phone?.details;
+  const pending = Boolean(info?.busy || usbRequests.has(usbTarget));
+  const eligible = Boolean(phone && info?.eligible !== false && info?.status !== 'unsupported');
+  $('usb-wifi-refresh').disabled = !phone || pending;
+  const addresses = Array.isArray(info?.ips) ? info.ips.join(', ') : '';
+  const facts = [
+    ['Wireless debugging ID', info?.guid],
+    ['Phone network address', addresses],
+    ['TLS connection port', info?.port],
+    ['Connect address', info?.address],
+    ['Port source', ({ 'phone-settings': 'From phone settings', companion: 'OmniCast Mobile on this phone' })[info?.addressSource]],
+  ].filter(([, value]) => value);
+  const factsStamp = JSON.stringify(facts);
+  if (factsStamp !== usbDetailsStamp) {
+    usbDetailsStamp = factsStamp;
+    const list = $('usb-wifi-facts');
+    list.replaceChildren();
+    for (const [label, value] of facts) {
+      const term = document.createElement('dt'), definition = document.createElement('dd');
+      term.textContent = label;
+      definition.textContent = value;
+      list.append(term, definition);
+    }
+    list.hidden = !facts.length;
+  }
+  const line = pending ? 'Checking the USB phone…' : info?.message || (phone
+    ? 'Refresh to read the current wireless debugging status over USB.'
+    : phones.length ? 'Choose a phone to manage its Wi-Fi connection.' : 'Connect a phone by USB, unlock it, and approve USB debugging.');
+  if ($('usb-wifi-state').textContent !== line) $('usb-wifi-state').textContent = line;
+  $('usb-wifi-enable').hidden = !eligible || !info || info.enabled || info.status === 'checking';
+  $('usb-wifi-enable').disabled = pending;
+  $('usb-wifi-connect').hidden = !eligible || !info?.address || info.connected;
+  $('usb-wifi-connect').disabled = pending;
+  $('usb-wifi-settings').hidden = !eligible || !info;
+  $('usb-wifi-settings').disabled = pending;
+  const manualAddress = $('usb-wifi-manual-address');
+  if (manualAddress.dataset.phone !== (phone?.id || '')) {
+    manualAddress.value = '';
+    manualAddress.dataset.phone = phone?.id || '';
+  }
+  $('usb-wifi-manual').hidden = !eligible || !info?.enabled || Boolean(info.address && info.addressSource !== 'phone-settings');
+  $('usb-wifi-displayed').disabled = manualAddress.disabled = pending;
+  $('usb-wifi-pair-help').hidden = !eligible || !info?.enabled || info.connected;
+}
+
+async function usbWirelessAction(action) {
+  const phone = usbTargets().find(item => item.id === usbTarget);
+  if (!phone || usbRequests.has(phone.id)) return;
+  const generation = usbDialogGeneration;
+  usbRequests.add(phone.id);
+  paintUsbWireless();
+  try {
+    const result = await window.omni.usbWireless(phone.key, phone.transport, action,
+      action === 'displayed' ? $('usb-wifi-manual-address').value : undefined);
+    if (generation !== usbDialogGeneration || usbTarget !== phone.id || !$('wireless-dialog').open) return;
+    if (!result.ok) return wirelessStatus(result.error || 'Could not reach the selected USB phone.');
+    if (action === 'settings') {
+      selectWirelessMethod('pair');
+      wirelessStatus('On ' + phone.name + ', open Wireless debugging → Pair device with pairing code. Copy its pairing address and code into the form.');
+      void scanWireless();
+    } else if (action === 'connect' || action === 'displayed') {
+      wirelessStatus(result.result?.message || 'Connection requested. Check the USB phone status above.');
+    }
+  } catch (error) {
+    if (generation === usbDialogGeneration && phone.id === usbTarget) wirelessStatus(error.message);
+  } finally {
+    usbRequests.delete(phone.id);
+    paintUsbWireless();
+  }
+}
+
+function openUsbWireless(preferredKey) {
+  const phones = usbTargets();
+  usbTarget = (phones.find(phone => phone.key === preferredKey) || (phones.length === 1 ? phones[0] : null))?.id || '';
+  $('wireless-dialog').showModal();
+  paintUsbWireless();
+  if (usbTarget) void usbWirelessAction('refresh');
+  void scanWireless();
+}
+
+$('usb-wifi-device').onchange = () => {
+  usbTarget = $('usb-wifi-device').value;
+  $('wifi-address').value = '';
+  $('wifi-code').value = '';
+  wirelessStatus('');
+  paintUsbWireless();
+  if (usbTarget) void usbWirelessAction('refresh');
+};
+for (const action of ['refresh', 'enable', 'connect', 'displayed', 'settings']) {
+  $('usb-wifi-' + action).onclick = () => usbWirelessAction(action);
+}
+document.addEventListener('omni-selection', paintUsbWireless);

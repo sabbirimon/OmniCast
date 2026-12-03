@@ -13,10 +13,43 @@ function interfaces() {
 }
 
 // One short-lived TLS pairing secret per broadcast. Studio accepts one source per listener.
-async function createReceiver({ address, onFrame, onStatus, ttl = 180000 }) {
+function encodeInput(command) {
+  const action = command?.action;
+  let value;
+  if (['back', 'home', 'recents'].includes(action)) value = { action };
+  else {
+    if (!['tap', 'swipe', 'longPress'].includes(action)) throw new Error('Unsupported remote input.');
+    const coordinate = n => Number.isFinite(n) && n >= 0 && n <= 1;
+    const dimension = n => Number.isInteger(n) && n > 0 && n <= 16384;
+    const { x, y, width, height } = command;
+    if (![x, y].every(coordinate) || ![width, height].every(dimension)) throw new Error('The displayed frame or touch position is unavailable.');
+    value = { action, x, y, width, height };
+    if (action !== 'tap') {
+      const { durationMs, endX, endY } = command;
+      if (!Number.isInteger(durationMs) || durationMs < (action === 'swipe' ? 50 : 500) || durationMs > 2000) throw new Error('Gesture duration is outside the supported range.');
+      value.durationMs = durationMs;
+      if (action === 'swipe') {
+        if (![endX, endY].every(coordinate)) throw new Error('Swipe outside the frame.');
+        Object.assign(value, { endX, endY });
+      }
+    }
+  }
+  const bytes = Buffer.from(JSON.stringify(value));
+  const packet = Buffer.alloc(5 + bytes.length);
+  packet.writeUInt32BE(1 + bytes.length);
+  packet[4] = 0x11;
+  bytes.copy(packet, 5);
+  return packet;
+}
+
+const inputOn = Buffer.concat([Buffer.from([0x10]), Buffer.from('input-v1:on')]);
+const inputOff = Buffer.concat([Buffer.from([0x10]), Buffer.from('input-v1:off')]);
+
+async function createReceiver({ address, onFrame, onStatus, onInput = () => {}, ttl = 180000 }) {
   const secret = randomBytes(32),
     id = randomUUID();
   const pending = new Set();
+  let control = false, epoch = 0, receivedFrame = false, lastInput = -Infinity;
   let client,
     closed = false,
     timer;
@@ -117,10 +150,18 @@ async function createReceiver({ address, onFrame, onStatus, ttl = 180000 }) {
         offset += n;
         chunk = chunk.subarray(n);
         if (offset === frame.length) {
+          if (frame[0] === 0x10 && (frame.equals(inputOn) || frame.equals(inputOff))) {
+            control = frame.equals(inputOn);
+            epoch++;
+            onInput(id, control, epoch);
+            frame = undefined;
+            continue;
+          }
           if (frame[0] !== 255 || frame[1] !== 216) {
             close('Invalid screen frame.');
             return;
           }
+          receivedFrame = true;
           onFrame(id, frame);
           frame = undefined;
         }
@@ -144,6 +185,16 @@ async function createReceiver({ address, onFrame, onStatus, ttl = 180000 }) {
       resolve({
         id,
         close,
+        input(requestEpoch, command) {
+          if (closed || !control || requestEpoch !== epoch || !receivedFrame || !client?.writable || client.destroyed) {
+            throw new Error('The phone has not granted control for this share.');
+          }
+          const packet = encodeInput(command);
+          if (client.writableLength > 8192 || performance.now() - lastInput < 40) return false;
+          client.write(packet);
+          lastInput = performance.now();
+          return true;
+        },
         url:
           'omnicast://pair?host=' +
           address +
@@ -152,7 +203,7 @@ async function createReceiver({ address, onFrame, onStatus, ttl = 180000 }) {
           '&cert=' +
           fingerprint +
           '&key=' +
-          secret.toString('hex'),
+          secret.toString('hex') + '&input=1',
       });
     });
   });

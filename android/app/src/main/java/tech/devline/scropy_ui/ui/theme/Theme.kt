@@ -1,58 +1,28 @@
 package tech.devline.scropy_ui.ui.theme
 
-import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+private val night = darkColorScheme(
+    primary = Color(0xFF74DCC9), onPrimary = Color(0xFF00382F),
+    secondary = Color(0xFFB0D0D7), primaryContainer = Color(0xFF184542),
+    onPrimaryContainer = Color(0xFFBBF9EB), background = Color(0xFF10191D),
+    surface = Color(0xFF10191D), surfaceContainer = Color(0xFF19292D),
+    surfaceContainerHigh = Color(0xFF213338), surfaceVariant = Color(0xFF293E42),
+    outline = Color(0xFF81999D), outlineVariant = Color(0xFF3D5559),
 )
-
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+private val day = lightColorScheme(
+    primary = Color(0xFF00695D), onPrimary = Color.White,
+    secondary = Color(0xFF395F69), primaryContainer = Color(0xFFC5EFE7),
+    onPrimaryContainer = Color(0xFF003D35), background = Color(0xFFF4F8F7),
+    surface = Color(0xFFF4F8F7), surfaceContainer = Color(0xFFEAF1EF),
+    surfaceContainerHigh = Color(0xFFE0EAE7), surfaceVariant = Color(0xFFDCE9E6),
+    outline = Color(0xFF637E79), outlineVariant = Color(0xFFC1D0CC),
 )
 
 @Composable
-fun ScropyTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+fun ScropyTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (darkTheme) night else day, typography = Typography, content = content)
 }

@@ -12,4 +12,5 @@
     <string name="error_no_server">The Android mirror server is missing. Reinstall OmniCast Mobile.</string>
     <string name="error_connection">Connection failed: %1$s</string>
     <string name="trust_prompt">Tap "Allow" on the target device to trust this connection.</string>
+    <string name="remote_input_description">Allows taps, swipes and Android navigation from the computer you pair with during an approved full-screen support session. Stop sharing to end control.</string>
 </resources>

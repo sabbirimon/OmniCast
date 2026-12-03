@@ -1,5 +1,7 @@
 'use strict';
 
+const { openRemoteComputer } = require('./remote-computer.cjs');
+const { createUsbWireless } = require('./usb-wireless.cjs');
 const { listExternalDisplays, selectedExternalDisplay } = require('./external-displays.cjs');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
@@ -91,6 +93,14 @@ const transfers = new Set();
 const lastBackups = new Map();
 let nearbyWireless = [];
 let wirelessScan;
+const usbWireless = createUsbWireless({
+  shell: (target, args) => targetSetting(args, target, { timeout: 5000 }),
+  lookupCompanion: target => targetSetting(['am', 'broadcast', '--receiver-foreground',
+    '-n', 'com.omnicast.mobile/tech.devline.scropy_ui.WirelessEndpointReceiver',
+    '-a', 'com.omnicast.mobile.QUERY_TLS_ENDPOINT', '--es', 'serial', target.hardwareSerial], target, { timeout: 6500 }),
+  adb, getRoutes: () => connections, services: () => nearbyWireless,
+  auto: () => settings.autoWirelessOnUsb && !quitting, publish,
+});
 let groupMirror;
 let groupBusy = false;
 let taskQueue;
@@ -123,6 +133,9 @@ async function pairAppleTarget(address) {
   let waiting = false;
   const receiver = await createReceiver({
     address,
+    onInput(id, granted, epoch) {
+      if (!owner.isDestroyed()) owner.send('ios-event', { id, type: 'input', granted, epoch });
+    },
     onFrame(id, bytes) {
       if (waiting || owner.isDestroyed()) return;
       waiting = true;
@@ -351,6 +364,7 @@ function snapshot() {
     groupMirror: groupMirror ? { id: groupMirror.id, leader: groupMirror.leader, keys: groupMirror.keys,
       gestures: groupMirror.gestures, routes: Object.fromEntries(groupMirror.routes) } : null,
     transfers: [...transfers], lastBackups: [...lastBackups.keys()], backupFolders,
+    usbWireless: usbWireless.snapshot(),
     nearbyWireless: describeWireless(nearbyWireless).map(({ name, ...service }) => service),
     canMix: Boolean(localFFmpeg()), events, controlLibrary, settings, platform: process.platform, otg: Boolean(otg),
   };
@@ -431,6 +445,7 @@ async function discover() {
       for (const link of connections) {
         if (link.kind === 'wifi' && link.state === 'device') knownWireless.set(link.key, link.serial);
       }
+      if (!workerOnly && !quitting) usbWireless.sync();
       loadCatalogPhotos();
       latestError = '';
       const usb = new Set(connections.filter((device) => device.kind === 'usb' && device.state === 'device').map((d) => d.key));
@@ -1660,6 +1675,24 @@ if (!app.requestSingleInstanceLock()) {
     handle('ios-interfaces',iosInterfaces);
     handle('ios-pair',pairAppleTarget);
     handle('ios-stop',id=>iosReceivers.get(id)?.close());
+    handle('remote-computer', (protocol, hostname, port) => openRemoteComputer(protocol, hostname, port, {
+      tempDir: app.getPath('temp'),
+      async openVnc(uri) {
+        const name = app.getApplicationNameForProtocol(uri);
+        if (!name) throw new Error('Install a VNC viewer registered to open vnc:// addresses.');
+        await shell.openExternal(uri);
+        return name;
+      },
+      async openMacRdp(file) {
+        try { await run('/usr/bin/open', ['-b', 'com.microsoft.rdc.macos', file]); }
+        catch { throw new Error('Microsoft Windows App for macOS is required to open this RDP connection.'); }
+      },
+    }));
+    handle('mobile-share-input', (id, epoch, command) => {
+      const receiver = iosReceivers.get(id);
+      if (!receiver) throw new Error('This phone share has ended.');
+      return receiver.input(epoch, command);
+    });
     handle('ios-ack',id=>iosReceivers.get(id)?.ack());
     handle('wall-keyboard',liveWall.keyboard);
     handle('wall-secondary', liveWall.secondary);
@@ -1757,6 +1790,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     handle('connect', connectWireless);
     handle('disconnect', disconnectWireless);
+    handle('usb-wireless', usbWireless.action);
     handle('wireless-scan', wirelessServices);
     handle('wireless-qr-new', () => qrCredentials().payload);
     handle('wireless-qr-poll', pollPairingQR);
@@ -1765,7 +1799,9 @@ if (!app.requestSingleInstanceLock()) {
       fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
       fs.writeFileSync(settingsFile + '.tmp', JSON.stringify(updated, null, 2) + '\n', { mode: 0o600 });
       fs.renameSync(settingsFile + '.tmp', settingsFile);
+      const autoChanged = settings.autoWirelessOnUsb !== updated.autoWirelessOnUsb;
       settings = updated;
+      if (autoChanged && !workerOnly) usbWireless.preferenceChanged();
       publish();
       return settings;
     });
