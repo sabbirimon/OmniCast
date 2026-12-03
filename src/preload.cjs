@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('omni', {
   iosInterfaces: () => ipcRenderer.invoke('ios-interfaces'),
   iosPair: address => ipcRenderer.invoke('ios-pair',address),
   iosStop: id => ipcRenderer.invoke('ios-stop',id),
+  powerAction: (...args) => ipcRenderer.invoke('power-action', ...args),
+  rustDesk: (action, id) => ipcRenderer.invoke('rustdesk', action, id),
   remoteComputer: (protocol, host, port) => ipcRenderer.invoke('remote-computer', protocol, host, port),
   mobileShareInput: (id, epoch, command) => ipcRenderer.invoke('mobile-share-input', id, epoch, command),
   iosAck: id => ipcRenderer.invoke('ios-ack',id),

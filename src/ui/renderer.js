@@ -200,7 +200,7 @@ function deviceStatus(phone) {
   if (!phone.connections.length) return 'Saved · disconnected';
   if (phone.connections.some((item) => item.state === 'device')) return names + (phone.saved ? ' · saved' : '');
   if (phone.connections.some((item) => item.state === 'unauthorized')) return names + ' · approve debugging';
-  return names + ' · offline';
+  return names + ' · ' + (phone.connections[0]?.state || 'offline');
 }
 
 let notificationKey;
@@ -257,6 +257,11 @@ function updateNotificationView() {
   $('notification-read').disabled = !online || !feed?.unread;
 }
 
+function powerButtons(actions, serial) {
+  return (actions || []).map(action => '<button type="button" class="button secondary" data-power="' + esc(action) + '"'
+    + (serial ? ' data-loader="' + esc(serial) + '"' : '') + '>' + esc(state.powerLabels[action]) + '</button>').join('');
+}
+
 function renderList() {
   const connected = state.phones.filter((phone) => phone.connections.some((link) => link.state === 'device')).length;
   $('device-summary').textContent = connected + ' connected · ' + state.phones.filter((phone) => phone.saved).length + ' saved';
@@ -290,10 +295,14 @@ function renderList() {
       usbEmpty += '<button type="button" class="link" id="restart-usb">Restart local ADB</button>';
     }
   }
+  const boot = state.bootDevices;
+  const loaders = (boot?.fastboot || []).map(loader => '<div class="guide-card"><strong>' + esc(loader.mode + ' · ' + loader.serial)
+    + '</strong><div class="action-row">' + powerButtons(loader.actions,loader.serial) + '</div></div>').join('');
+  const passive = (boot?.usb || []).map(mode => '<p>' + esc(mode) + ' · USB detected. Use the manufacturer’s restore tool or physical buttons.</p>').join('');
   const wireless = rows('wifi');
   const emulators = rows('emulator');
   const saved = rows('');
-  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || usbEmpty)
+  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || (loaders || passive ? '' : usbEmpty)) + loaders + passive
     + '</section><section class="device-group"><div class="card-head"><h2>Wireless debugging</h2>'
     + '<button type="button" class="link" data-action="pair">Manage</button></div>'
     + (wireless || '') + available + (!wireless && !available ? '<p class="empty-side">No nearby devices advertising ADB</p>' : '')
@@ -411,6 +420,8 @@ function settingsForm() {
     + choices('Right-click in mirror', 'rightClick', [['auto', 'Mouse mode default'], ['forward', 'Send right-click to Android'], ['back', 'Back'], ['home', 'Home'], ['panels', 'Notifications · double-right-click for Quick Settings']])
     + '</div><p>Double-click or double-tap your trackpad to send two taps. Hold for a long press, or drag to swipe. Use a secondary click (usually two fingers on a trackpad) for the right-click action.</p>' + check('Forward connected gamepads', 'gamepad') + check('Sync clipboard with Android', 'clipboard')
     + '<p>Use physical keyboard and mouse for Android games with native input. Alt, Super, or Command releases a captured pointer.</p></section>'
+    + '<section class="guide-card"><h2>Remote support</h2>' + choices('Default connection method','remoteProtocol',[['rustdesk','Device ID (RustDesk)'],['rdp','Remote Desktop (RDP)'],['vnc','Screen Sharing (VNC)']])
+    + '<p>Manage your one-time password, approval prompts and session permissions in the RustDesk host.</p><button type="button" class="button secondary" data-support-host>Open host settings</button></section>'
     + '<section class="guide-card"><h2>Connection recovery</h2>' + check('Retry unexpected drops', 'retry')
     + check('Set up wireless debugging when an authorized phone connects by USB', 'autoWirelessOnUsb')
     + check('Fall back from USB to Wi‑Fi', 'fallback') + '<p>Android 11+ may ask you to approve this Wi-Fi network or pair this computer. Wi-Fi fallback uses an authorized wireless connection.</p></section>'
@@ -582,6 +593,12 @@ function renderDetail() {
     + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
+    + '<section class="card"><h2>Power &amp; boot modes</h2><div class="action-row">' + powerButtons(route?.powerActions) + '</div>'
+    + '<details><summary>Power on or force restart with buttons</summary><p>' + (phone.title === 'AQUOS R7'
+      ? 'Hold Power until SHARP appears. If the R7 is frozen, hold Power and Volume Up for at least 8 seconds to turn it off, then hold Power to start it.'
+      : 'Hold the device’s physical power button to start it. A forced hardware restart uses the manufacturer’s button combination.')
+    + '</p></details>' + (state.bootDevices?.hasFastboot === false ? '<p>Install Android SDK Platform-Tools on this computer for fastboot detection and control.</p>' : '')
+    + '</section>'
     + '<section class="card"><div class="card-head"><h2>Mirror &amp; record</h2><div id="live-badges" class="toolbar">' + live + '</div></div>'
     + handoff + accessHint + '<div class="options">' + routeSelect
     + selectElement('Picture', 'source', [['screen', 'Phone screen'], ['back', 'Rear camera'], ['front', 'Front camera']], lock)
@@ -686,7 +703,7 @@ function applyState(next) {
     settingsForm();
   }
   const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
-  const shape = JSON.stringify([state.phones, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
+  const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
     state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
   if (shape !== stateShape) {
     stateShape = shape;
@@ -851,6 +868,18 @@ document.addEventListener('click', async (event) => {
   }
   if (button.id === 'recording') return invoke(window.omni.reveal());
   const { phone, route } = current();
+  if (button.dataset.power) {
+    const loader = state.bootDevices?.fastboot.find(link => link.serial === button.dataset.loader);
+    if (button.hasAttribute('data-loader') && !loader) return;
+    if (!loader && !route) return;
+    const args = loader ? [loader.serial,'fastboot',loader.serial,loader.mode] : [phone.key,route.kind,route.transport,route.state];
+    button.disabled = true;
+    try {
+      const response = await invoke(window.omni.powerAction(...args,button.dataset.power));
+      if (response?.result) showNotice('Device command sent. Watch the device list for its next state.');
+    } finally { button.disabled = false; }
+    return;
+  }
   const action = button.dataset.action;
   if (action === 'externalDisplay' && phone && route) return showExternalDisplay(phone, route);
   if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
@@ -1082,22 +1111,44 @@ renderDetail();
 invoke(window.omni.state()).then((result) => { if (result) applyState(result.result); });
 
 
+let computerDialogEpoch = 0;
+function renderComputerMethod() {
+  const epoch = ++computerDialogEpoch;
+  const protocol = $('computer-protocol').value;
+  const byId = protocol === 'rustdesk';
+  $('computer-id-panel').hidden = !byId;
+  $('computer-host-label').hidden = byId;
+  $('computer-port-label').hidden = byId;
+  $('computer-host').disabled = $('computer-port').disabled = byId;
+  $('computer-partner').disabled = !byId;
+  $('computer-status').textContent = '';
+  $('computer-port').value = protocol === 'rdp' ? 3389 : 5900;
+  $('computer-submit').textContent = byId ? 'Connect by ID' : 'Open remote client';
+  if (byId) {
+    $('computer-local-id').textContent = 'Reading ID…';
+    window.omni.rustDesk('id').then(reply => {
+      if (epoch === computerDialogEpoch) $('computer-local-id').textContent = reply.ok ? reply.result : reply.error;
+    }).catch(() => { if (epoch === computerDialogEpoch) $('computer-local-id').textContent = 'Open RustDesk to see your ID.'; });
+  }
+}
 $('computer-open').onclick = () => {
-  $('computer-status').textContent = '';
+  $('computer-protocol').value = state.settings?.remoteProtocol || 'rustdesk';
+  renderComputerMethod();
   $('remote-computer').showModal();
-  $('computer-host').focus();
+  ($('computer-partner').disabled ? $('computer-host') : $('computer-partner')).focus();
 };
-$('computer-protocol').onchange = () => {
-  $('computer-port').value = $('computer-protocol').value === 'rdp' ? 3389 : 5900;
-  $('computer-status').textContent = '';
-};
+$('computer-protocol').onchange = renderComputerMethod;
+document.addEventListener('click', async event => {
+  if (event.target.closest('[data-support-host]')) await invoke(window.omni.rustDesk('host'));
+});
 $('computer-form').onsubmit = async event => {
   event.preventDefault();
-  const submit = event.currentTarget.querySelector('[type=submit]');
-  submit.disabled = true;
+  const protocol = $('computer-protocol').value;
+  $('computer-submit').disabled = true;
   try {
-    const reply = await window.omni.remoteComputer($('computer-protocol').value, $('computer-host').value, $('computer-port').value);
+    const reply = protocol === 'rustdesk' ? await window.omni.rustDesk('connect',$('computer-partner').value)
+      : await window.omni.remoteComputer(protocol,$('computer-host').value,$('computer-port').value);
     $('computer-status').textContent = reply.ok ? reply.result : reply.error;
   } catch (error) { $('computer-status').textContent = error.message; }
-  finally { submit.disabled = false; }
+  finally { $('computer-submit').disabled = false; }
 };

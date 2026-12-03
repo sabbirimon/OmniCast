@@ -5,6 +5,7 @@ const defaults = {
   mouse: 'default', rightClick: 'auto', wallZoomGesture: false, gamepad: false, clipboard: true, fullscreen: false,
   decoder: 'auto', keepActive: false, screenOff: false, showTouches: false,
   retry: true, fallback: true, autoWirelessOnUsb: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
+  remoteProtocol: 'rustdesk',
   callMode: 'video', callCopyToPhone: false,
 };
 
@@ -24,6 +25,7 @@ function normalizePreferences(options = {}) {
       .map((key) => [key, toggle(key)])),
     wallQuality: value('wallQuality', ['compact','balanced','detailed']),
     wallColumns: value('wallColumns', ['0','2','3','4','6','8']),
+    remoteProtocol: value('remoteProtocol', ['rustdesk','rdp','vnc']),
     callMode: value('callMode', ['audio','video']),
     screenOff: !toggle('keepActive') && toggle('screenOff'),
   };

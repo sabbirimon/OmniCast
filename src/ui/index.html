@@ -319,14 +319,20 @@
 
   <dialog id="remote-computer" aria-labelledby="computer-title">
     <div class="dialog-heading"><h2 id="computer-title">Remote computer</h2><button type="button" class="icon-button" data-close="remote-computer" aria-label="Close">×</button></div>
-    <p>Enter a computer with Remote Desktop or VNC enabled. OmniCast hands the connection to an installed client, where you sign in.</p>
+    <p>Connect using the method enabled on the other device.</p>
     <form id="computer-form">
       <div class="options">
-        <label>Protocol<select id="computer-protocol"><option value="rdp">Remote Desktop (RDP)</option><option value="vnc">Screen Sharing (VNC)</option></select></label>
-        <label>Host<input id="computer-host" required maxlength="253" placeholder="computer.local" autocomplete="off" spellcheck="false"></label>
-        <label>Port<input id="computer-port" type="number" min="1" max="65535" step="1" required value="3389"></label>
+        <label>Connection method<select id="computer-protocol"><option value="rustdesk">Device ID (RustDesk)</option><option value="rdp">Remote Desktop (RDP)</option><option value="vnc">Screen Sharing (VNC)</option></select></label>
+        <label id="computer-host-label">Host<input id="computer-host" required maxlength="253" placeholder="computer.local" autocomplete="off" spellcheck="false"></label>
+        <label id="computer-port-label">Port<input id="computer-port" type="number" min="1" max="65535" step="1" required value="3389"></label>
       </div>
-      <button class="button primary" type="submit">Open remote client</button>
+      <section id="computer-id-panel">
+        <h3>This computer’s RustDesk ID</h3><p id="computer-local-id"></p>
+        <button type="button" class="button secondary" data-support-host>View password &amp; permissions in RustDesk</button>
+        <label>Partner’s RustDesk ID<input id="computer-partner" required maxlength="24" inputmode="numeric" autocomplete="off"></label>
+        <p>Enter the password in RustDesk when prompted, or have the other person approve the session.</p>
+      </section>
+      <button id="computer-submit" class="button primary" type="submit">Open remote client</button>
       <p id="computer-status" role="status"></p>
     </form>
   </dialog>

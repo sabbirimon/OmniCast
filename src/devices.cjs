@@ -118,7 +118,7 @@ function findTools(resources) {
   const env = { ...process.env, ADB: adb, SDL_APP_NAME: 'OmniCast Mirror', SDL_APP_ID: 'com.omnicast.mirror' };
   if (scrcpy === bundledMirror) env.SCRCPY_ICON_DIR = bundled;
   try { accessSync(server, constants.R_OK); env.SCRCPY_SERVER_PATH = server; } catch { /* System scrcpy knows its server path. */ }
-  return { adb, scrcpy, env };
+  return { adb, scrcpy, env, fastboot: firstExecutable('fastboot', [path.dirname(adb), ...base, bundled], process.env.FASTBOOT) };
 }
 
 function run(file, args, { env, input, timeout = 6_000 } = {}) {

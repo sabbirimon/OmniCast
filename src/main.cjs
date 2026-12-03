@@ -1,5 +1,7 @@
 'use strict';
 
+const power = require('./power.cjs');
+const { rustDesk } = require('./rustdesk.cjs');
 const { openRemoteComputer } = require('./remote-computer.cjs');
 const { createUsbWireless } = require('./usb-wireless.cjs');
 const { listExternalDisplays, selectedExternalDisplay } = require('./external-displays.cjs');
@@ -72,6 +74,27 @@ let connections = [];
 let discovery;
 let usbModels = [];
 let lastUsbProbe = 0;
+let bootDevices = { fastboot: [], usb: [] };
+let modeScan;
+let nextModeScan = 0;
+async function scanBootModes() {
+  if (modeScan || quitting || workerOnly || Date.now() < nextModeScan) return;
+  modeScan = true;
+  try {
+    const { fastboot } = getTools();
+    const [loaders, usb] = await Promise.all([
+      fastboot ? run(fastboot, ['devices','-l']).then(power.fastbootSerials).then(serials =>
+        Promise.all(serials.map(async serial => {
+          const output = await run(fastboot, ['-s', serial, 'getvar','is-userspace'], {timeout:2500}).catch(() => '');
+          const mode = /is-userspace:\s*yes/i.test(output) ? 'fastbootd' : 'fastboot';
+          return { serial, mode, actions: power.actionsFor(mode) };
+        }))).catch(() => []) : [],
+      power.usbModes(run).catch(() => []),
+    ]);
+    bootDevices = { fastboot: loaders, usb, hasFastboot: Boolean(fastboot) };
+    publish();
+  } finally { modeScan = false; nextModeScan = Date.now() + 5000; }
+}
 let usbRestart;
 let latestError = '';
 let lastRecording;
@@ -337,9 +360,10 @@ function snapshot() {
         ...phone, title: model.title, style: model.style, brand: model.brand, retailBrand: model.retailBrand,
         brandLogo: logo(model.brand), catalogPhoto: model.catalogPhoto, attribution,
         photo: image ? '/photos/' + image : '',
-        connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => connection),
+        connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => ({ ...connection, powerActions: power.actionsFor(connection.state) })),
       };
     }),
+    bootDevices, powerLabels: power.labels,
     usbModels,
     notificationFeeds: Object.fromEntries([...notificationFeeds].map(([key, feed]) => [
       key, { ...feed, active: feed.items.length, items: feed.items.slice(0, 80), unread: feed.items.filter((item) => item.unread).length },
@@ -397,6 +421,7 @@ function adb(args, options) {
 }
 
 async function discover() {
+  void scanBootModes().catch(() => {});
   if (discovery) return discovery;
   discovery = (async () => {
     try {
@@ -1675,6 +1700,33 @@ if (!app.requestSingleInstanceLock()) {
     handle('ios-interfaces',iosInterfaces);
     handle('ios-pair',pairAppleTarget);
     handle('ios-stop',id=>iosReceivers.get(id)?.close());
+    handle('rustdesk', (action, id) => rustDesk(action, id));
+    handle('power-action', async (key, kind, transport, mode, action) => {
+      const args = power.powerArgs(mode, action);
+      const target = connections.find(link => link.key === key && link.kind === kind && link.transport === transport && link.state === mode);
+      const loader = kind === 'fastboot' && bootDevices.fastboot.find(link => link.serial === key && link.mode === mode);
+      if (!target && !loader) throw new Error('The selected device changed. Refresh and try again.');
+      const name = loader ? loader.serial : target.title + ' (' + target.serial + ')';
+      if (action !== 'wake') {
+        const result = await dialog.showMessageBox(window, {type:'question', buttons:['Cancel', power.labels[action]],
+          defaultId:0, cancelId:0, message:power.labels[action] + ' on ' + name + '?',
+          detail:'Active mirroring, recording and transfers may stop. Some modes require the physical buttons to exit.'});
+        if (result.response !== 1) return false;
+      }
+      if (loader) {
+        const { fastboot } = getTools();
+        if (!power.fastbootSerials(await run(fastboot,['devices','-l'])).includes(key)) throw new Error('The fastboot device disconnected.');
+        await run(fastboot,['-s',key,...args], {timeout:8000});
+      } else {
+        const route = adbTarget(target);
+        if ((await adb([...route,'get-state'])).trim() !== mode) throw new Error('Android changed mode. Refresh and try again.');
+        await adb([...route,...args], {timeout:8000});
+      }
+      log('Power', power.labels[action] + ' requested on ' + name);
+      nextModeScan = 0;
+      void discover();
+      return true;
+    });
     handle('remote-computer', (protocol, hostname, port) => openRemoteComputer(protocol, hostname, port, {
       tempDir: app.getPath('temp'),
       async openVnc(uri) {
