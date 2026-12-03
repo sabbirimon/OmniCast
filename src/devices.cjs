@@ -196,4 +196,13 @@ function mirrorArgs(serial, title, options) {
   return args;
 }
 
-module.exports = { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress };
+async function resolveLauncher(adb, route, pkg, userArgs = []) {
+  const result = await adb([...route, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', ...userArgs,
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', pkg]);
+  const component = result.trim().split(/\r?\n/).at(-1);
+  if (!/^[a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$]+$/.test(component) || !component.startsWith(pkg + '/'))
+    throw new Error('This app has no available launcher activity on the phone.');
+  return component;
+}
+
+module.exports = { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress };

@@ -11,7 +11,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, run, validateAddress } = require('./devices.cjs');
+const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress } = require('./devices.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
 const { createCallManager, callDetails } = require('./call-manager.cjs');
@@ -1468,8 +1468,7 @@ async function batchDevices(keys, operation, pkg) {
         await fs.promises.writeFile(path.join(directory,name), await screenBytes(target), {flag:'wx'});
         return path.join(directory,name);
       } else if (operation === 'launch') {
-        const component = (await adb([...route,'shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',pkg])).split(/\r?\n/).at(-1);
-        if (!/^[a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$]+$/.test(component) || !component.startsWith(pkg+'/')) throw new Error('No launcher activity on this phone.');
+        const component = await resolveLauncher(adb, route, pkg);
         await targetSetting(['am','start','-n', "'" + component + "'"],target);
       } else await targetSetting(['am','force-stop',pkg],target);
     });
@@ -1655,9 +1654,13 @@ if (!app.requestSingleInstanceLock()) {
       if (!target || !item) throw new Error('This notification is no longer available.');
       if (!/^\d+$/.test(item.user) || !/^[a-zA-Z0-9_.]+$/.test(item.packageName))
         throw new Error('Android did not provide a launchable app for this notification.');
-      const out = await adb([...adbTarget(target), 'shell', 'am', 'start', '--user', item.user, '-a',
-        'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', item.packageName]);
-      if (/error|exception|unable to resolve/i.test(out)) throw new Error('Android could not open this app on the phone.');
+      const route = adbTarget(target);
+      const userArgs = ['--user', item.user];
+      const component = await resolveLauncher(adb, route, item.packageName, userArgs);
+      const out = await adb([...route, 'shell', 'am', 'start', '-W', ...userArgs, '-a', 'android.intent.action.MAIN',
+        '-c', 'android.intent.category.LAUNCHER', '-n', "'" + component + "'"], {timeout:15000});
+      if (!/^Status:\s*ok\s*$/im.test(out) || /^(?:Error|Exception)/im.test(out))
+        throw new Error('Android did not confirm that the app opened. Unlock the phone and try again.');
     });
     handle('notification-read', (key, itemKey, updated) => {
       const feed = notificationFeeds.get(key);

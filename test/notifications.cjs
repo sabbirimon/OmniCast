@@ -72,3 +72,19 @@ test('expanded notification text preserves extra lines and ends at the next noti
   assert.equal(item.subText,'Account');
   assert(!notificationCommand().includes('continued>'));
 });
+
+test('notification launches resolve an explicit component in the posting Android profile', async () => {
+  const {resolveLauncher} = require('../src/devices.cjs');
+  const pkg = 'com.glasswire.android';
+  const entry = pkg + '/.presentation.activities.start.StartActivity';
+  const route = ['-t','3'];
+  const adb = async args => {
+    assert.deepEqual(args,[...route,'shell','cmd','package','resolve-activity','--brief','--user','10',
+      '-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',pkg]);
+    return 'priority=0 preferredOrder=0\n' + entry + '\n';
+  };
+  assert.equal(await resolveLauncher(adb,route,pkg,['--user','10']),entry);
+  for (const result of ['No activity found','another.package/.Launcher']) {
+    await assert.rejects(resolveLauncher(async () => result,route,pkg),/no available launcher/);
+  }
+});
