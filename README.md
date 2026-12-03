@@ -10,18 +10,18 @@ Watch Android phones side by side on your desktop. Click a screen to control one
 
 ## Get Studio
 
-**For the group-control features in this guide**, use a desktop package built from the current source tree. It supports Intel and Apple Silicon Macs, Windows x64, and Linux x64. Extract the entire archive and launch OmniCast. If you have the repository and need a package, follow the [source build instructions](#build-from-source).
+The remote support preview includes Studio, the Android companion, and the iOS ReplayKit sender project. Extract the full desktop archive and launch OmniCast. [Preview release](https://github.com/sabbirimon/OmniCast/releases/tag/v2.1.4-r3)
 
-**Published v2.1.1 preview.** These downloads contain the earlier device manager, single-phone mirroring, and Android controller. Group control and the Apple Silicon package arrived after this preview. [Release notes](docs/RELEASE.md)
-
-| Platform | Package |
+| Platform | Download |
 | --- | --- |
-| Windows x64 | [OmniCast for Windows](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/OmniCast-Windows-x64.zip) |
-| Intel macOS | [OmniCast for macOS](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/OmniCast-macOS-Intel.zip) |
-| Linux x64 | [OmniCast for Linux](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/OmniCast-Linux-x64.tar.gz) |
-| Android 8+ ARM | [OmniCast Mobile preview APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/OmniCast-Mobile-debug.apk) |
+| Windows x64 | [OmniCast for Windows](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Windows-x64.zip) |
+| Apple Silicon macOS | [OmniCast for Apple Silicon](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-macOS-Apple-Silicon.zip) |
+| Intel macOS | [OmniCast for Intel](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-macOS-Intel.zip) |
+| Linux x64 | [OmniCast for Linux](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Linux-x64.tar.gz) |
+| Android 8+ ARM | [OmniCast Mobile APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-Mobile-debug.apk) |
+| iPhone and iPad | [Xcode project for the screen-sharing companion](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/OmniCast-iOS-source.zip) |
 
-Extract the whole desktop archive. The macOS build is locally signed and the APK is debug signed. [Checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.1/SHA256SUMS.txt)
+The macOS apps are locally signed and the Android APK is debug signed. [Download checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r3/SHA256SUMS.txt) · [Build from source](#build-from-source)
 
 ## Connect your first phone
 
