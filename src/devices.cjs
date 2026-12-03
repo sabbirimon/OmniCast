@@ -157,6 +157,7 @@ function mirrorArgs(serial, title, options) {
     if (settings.decoder === 'software' || options.webcam) args.push('--hwdec=disabled');
     else if (settings.decoder === 'hardware' && backends[process.platform]) args.push('--hwdec=' + backends[process.platform]);
     if (settings.fullscreen) args.push('--fullscreen');
+    if (options.externalDisplay) args.push('--display-id=' + options.externalDisplay.id);
     if (options.virtualDisplay) {
       args.push('--new-display=' + options.virtualDisplay);
       if (options.flex) args.push('--flex-display');

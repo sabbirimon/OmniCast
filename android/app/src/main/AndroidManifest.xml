@@ -32,6 +32,12 @@
             />
         </activity>
         <activity
+            android:name=".ExternalDisplayActivity"
+            android:label="External display"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:launchMode="singleTop" />
+        <activity
             android:name=".StreamActivity"
             android:exported="false"
             android:launchMode="singleTop"

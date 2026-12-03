@@ -44,6 +44,7 @@ object ScrcpyProtocol {
     const val TYPE_SET_CLIPBOARD            = 9
     const val TYPE_SET_DISPLAY_POWER        = 10
     const val TYPE_ROTATE_DEVICE            = 11
+    const val TYPE_START_APP                = 16
     const val TYPE_RESET_VIDEO              = 17
 
     // ── Pointer IDs ───────────────────────────────────────────────────────────
@@ -97,6 +98,12 @@ object ScrcpyProtocol {
         buf.putInt(repeat)
         buf.putInt(metaState)
         return buf.array()
+    }
+
+    fun buildStartApp(packageName: String): ByteArray {
+        val name = packageName.toByteArray(Charsets.UTF_8)
+        require(name.size in 1..255)
+        return byteArrayOf(TYPE_START_APP.toByte(), name.size.toByte()) + name
     }
 
     /** Inject a text string. */

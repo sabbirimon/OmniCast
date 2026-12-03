@@ -3,6 +3,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('omni', {
   issueReport: (action, title, body) => ipcRenderer.invoke('issue-report', action, title, body),
+  hdmiVideoAccess: () => ipcRenderer.invoke('hdmi-video-access'),
+  hdmiRecordStart: () => ipcRenderer.invoke('hdmi-record-start'),
+  hdmiRecordChunk: (id, bytes) => ipcRenderer.invoke('hdmi-record-chunk', id, bytes),
+  hdmiRecordFinish: (id, save) => ipcRenderer.invoke('hdmi-record-finish', id, save),
   iosInterfaces: () => ipcRenderer.invoke('ios-interfaces'),
   iosPair: address => ipcRenderer.invoke('ios-pair',address),
   iosStop: id => ipcRenderer.invoke('ios-stop',id),
@@ -24,6 +28,7 @@ contextBridge.exposeInMainWorld('omni', {
   groupAction: (keys, action) => ipcRenderer.invoke('group-action', keys, action),
   groupPreview: key => ipcRenderer.invoke('group-preview', key),
   talkBack: (key, kind, transport, action) => ipcRenderer.invoke('talkback', key, kind, transport, action),
+  externalDisplayTools: (key, kind, transport, action, selection) => ipcRenderer.invoke('external-display-tools', key, kind, transport, action, selection),
   checkDisplay: (key, kind) => ipcRenderer.invoke('check-display', key, kind),
   nativeScreenSample: (key, kind, transport, id) => ipcRenderer.invoke('native-screen-sample', key, kind, transport, id),
   groupStart: (keys, leader, columns) => ipcRenderer.invoke('group-start', keys, leader, columns),

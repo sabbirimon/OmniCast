@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import tech.devline.scropy_ui.CaptureSource
 import tech.devline.scropy_ui.adb.AdbConnection
 import tech.devline.scropy_ui.adb.AdbStream
 import tech.devline.scropy_ui.adb.AdbSync
@@ -52,13 +53,14 @@ class ScrcpySession private constructor(
          * @param maxFps        0 = server default; otherwise cap frame rate (battery saver).
          * @param videoBitRate  0 = server default (~8 Mbps); otherwise bits/sec.
          */
-        suspend fun start(
+        internal suspend fun start(
             context: Context,
             adb: AdbConnection,
             enableAudio: Boolean = true,
             maxSize: Int = 0,
             maxFps: Int = 0,
             videoBitRate: Int = 0,
+            source: CaptureSource = CaptureSource(),
         ): ScrcpySession = withContext(Dispatchers.IO) {
 
             // ── 1. Push server JAR (skip if already up-to-date) ────────────
@@ -92,6 +94,7 @@ class ScrcpySession private constructor(
                 "control=true",
                 "tunnel_forward=true",
             )
+            cmdParts += source.serverOptions()
             if (!enableAudio) cmdParts += "audio=false"
             if (maxSize > 0) cmdParts += "max_size=$maxSize"
             if (maxFps > 0) cmdParts += "max_fps=$maxFps"

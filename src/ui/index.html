@@ -14,6 +14,7 @@
   <script src="qrcode.js" defer></script>
   <script src="wall-handoff.js" defer></script>
   <script src="renderer.js" defer></script>
+  <script src="external-display-ui.js" defer></script>
   <script src="talkback-ui.js" defer></script>
   <script src="storage-ui.js" defer></script>
   <script src="call-ui.js" defer></script>
@@ -21,6 +22,7 @@
   <script src="group-ui.js" defer></script>
   <script src="adb-help.js" defer></script>
   <script src="adb-tools.js" defer></script>
+  <script src="hdmi-input.js" defer></script>
   <script src="wireless-ui.js" defer></script>
 <script src="issue-report.js" defer></script>
 </head>
@@ -51,6 +53,7 @@
         <h2>Active sessions</h2>
         <div id="active-mirror-list"></div>
       </section>
+      <button type="button" class="button secondary" id="hdmi-open">HDMI capture card</button>
       <button type="button" class="link sidebar-guide" data-page="setup">How to connect a phone <span aria-hidden="true">↗</span></button>
     </section>
     <section class="device-detail" id="device-detail" aria-label="Selected device"></section>
@@ -271,6 +274,34 @@
     </div>
   </dialog>
 
+  <dialog id="external-display" aria-labelledby="external-title">
+    <div class="dialog-heading"><h2 id="external-title">External display</h2><button type="button" class="icon-button" data-close="external-display" aria-label="Close">×</button></div>
+    <p id="external-target"></p>
+    <label>Display source<select id="external-source">
+      <option value="phone">Phone screen over USB or Wi-Fi</option>
+      <option value="virtual">Create USB/Wi-Fi display</option>
+      <option value="wired">Connected HDMI or DisplayPort display</option>
+    </select></label>
+    <div id="external-virtual-options" class="options" hidden>
+      <label>Display size<select id="external-size"><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option></select></label>
+      <label>Start with<select id="external-app"><option value="com.android.settings">Android Settings</option><option value="">Android secondary launcher (if available)</option></select></label>
+    </div>
+    <p id="external-wired-help" hidden>Connect a USB-C video adapter or dock to the phone and an HDMI or DisplayPort input. Android negotiates wired output on compatible hardware. Pair over Wi-Fi first if the adapter needs the phone’s USB port.</p>
+    <p id="external-status" role="status"></p>
+    <p id="external-session-note" hidden>Stop the current mirror on this connection before starting another capture.</p>
+    <label id="external-choice" hidden>Wired display<select id="external-list"></select></label>
+    <label id="external-sound-label" class="checkbox" hidden><input id="external-sound" type="checkbox"> Include phone media audio</label>
+    <div class="action-row">
+      <button type="button" class="button primary" id="external-view" disabled>View display</button>
+      <button type="button" class="button secondary" id="external-record" disabled>Record display</button>
+      <button type="button" class="link" id="external-refresh" hidden>Refresh</button>
+    </div>
+    <div class="action-row" id="external-wired-actions" hidden>
+      <button type="button" class="button secondary" id="external-present">Show test screen</button>
+      <button type="button" class="button secondary" id="external-settings">Open phone display settings</button>
+    </div>
+  </dialog>
+
   <dialog id="display-check" aria-labelledby="display-check-title">
     <div class="dialog-heading"><h2 id="display-check-title">Check phone screen</h2><button class="icon-button" type="button" data-close="display-check" aria-label="Close">×</button></div>
     <p id="display-check-target"></p>
@@ -317,6 +348,16 @@
       </section>
     </div>
     <p id="wifi-status" role="status"></p>
+  </dialog>
+
+  <dialog id="hdmi-dialog" class="wide-dialog" aria-labelledby="hdmi-title">
+    <div class="dialog-heading"><h2 id="hdmi-title">HDMI capture card</h2><button type="button" id="hdmi-close" class="icon-button" aria-label="Close HDMI capture">×</button></div>
+    <p>Connect the phone’s USB-C video adapter to the HDMI input of a USB capture card plugged into this computer. Select that card below. Captures video only.</p>
+    <label>Computer video input<select id="hdmi-device"><option value="">Choose capture card</option></select></label>
+    <div class="action-row"><button type="button" class="link" id="hdmi-refresh">Refresh inputs</button><button type="button" class="link" id="hdmi-access" hidden>Allow video input access</button><button type="button" class="button primary" id="hdmi-preview" disabled>Start preview</button><button type="button" class="button secondary" id="hdmi-stop" disabled>Stop preview</button></div>
+    <video id="hdmi-video" muted playsinline hidden></video>
+    <div class="action-row"><button type="button" class="button secondary" id="hdmi-record" disabled>Record video</button></div>
+    <p id="hdmi-status" role="status"></p>
   </dialog>
 
   <dialog id="controls-dialog" class="wide-dialog" aria-labelledby="controls-title">

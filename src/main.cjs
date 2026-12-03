@@ -1,5 +1,6 @@
 'use strict';
 
+const { listExternalDisplays, selectedExternalDisplay } = require('./external-displays.cjs');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
@@ -43,9 +44,16 @@ const vendors = new Map([
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
-const assets = new Set(['/index.html', '/styles.css', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/storage-ui.js', '/issue-report.js']);
+const assets = new Set(['/index.html', '/styles.css', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/storage-ui.js', '/external-display-ui.js', '/hdmi-input.js', '/issue-report.js']);
 let window;
 let tools;
+const hdmiRecorder = require('./hdmi-recorder.cjs').createHdmiRecorder(async () => {
+  const answer = await dialog.showSaveDialog(window, {
+    title: 'Record HDMI video', defaultPath: 'OmniCast-HDMI.webm',
+    filters: [{ name: 'WebM video', extensions: ['webm'] }],
+  });
+  return answer.canceled ? null : answer.filePath;
+});
 let stateFile;
 let settingsFile;
 let settings = { ...defaults };
@@ -327,7 +335,8 @@ function snapshot() {
       const tracks = meters.map((meter) => meter.stats());
       return {
         key, kind, clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), recordingReady: Boolean(recordingStartedAt), captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
-        protectedScreen: !options.camera && !options.audioOnly && !options.virtualDisplay && nativeDisplayReports.has(key),
+        externalDisplay: options.externalDisplay?.name || (options.virtualDisplay ? 'Virtual display · ' + options.virtualDisplay : undefined),
+        protectedScreen: !options.externalDisplay && !options.camera && !options.audioOnly && !options.virtualDisplay && nativeDisplayReports.has(key),
         screenSampleId, screenTransport: screenSampleId ? target.transport : undefined,
         panelOffAtStart: !options.viewOnly && !options.virtualDisplay && options.screenOff,
         state: finalizing ? 'finishing' : !mirror ? 'opening' : 'running',
@@ -856,6 +865,34 @@ async function recoverSession(session) {
   publish();
 }
 
+function externalDisplaysFor(target) {
+  return listExternalDisplays(args => adb([...adbTarget(target), 'shell', ...args]));
+}
+
+async function externalDisplayTools(key, kind, transport, action, selection) {
+  const target = requireDevice(key, kind);
+  if (target.transport !== transport) throw new Error('The connection changed. Reopen External display.');
+  if (action === 'list') return externalDisplaysFor(target);
+  if (action === 'settings') return targetSetting(['am', 'start', '-a', 'android.settings.DISPLAY_SETTINGS'], target);
+  if (action !== 'presentation') throw new Error('Unknown external display action.');
+  const component = 'com.omnicast.mobile/tech.devline.scropy_ui.ExternalDisplayActivity';
+  const args = ['am', 'start', '--display', '0', '-n', component];
+  if (selection) {
+    const display = selectedExternalDisplay(await externalDisplaysFor(target), selection);
+    args.push('--ei', 'display_id', String(display.id));
+  }
+  const response = await adb([...adbTarget(target), 'shell', ...args]).catch(error => {
+    if (/Error type 3|Activity class .* does not exist/i.test(error.message)) {
+      throw new Error('Install the updated OmniCast Mobile companion on the phone to show the test screen.');
+    }
+    throw error;
+  });
+  if (/Error type 3|Activity class .* does not exist/i.test(response)) {
+    throw new Error('Install the updated OmniCast Mobile companion on the phone to show the test screen.');
+  }
+  if (/(?:^|\n)\s*(?:Error|Exception|Security exception)/i.test(response)) throw new Error('Android could not open the test screen.');
+}
+
 async function startSession(key, kind, request) {
   const target = requireDevice(key, kind);
   const id = sessionID(key, kind);
@@ -886,15 +923,22 @@ async function startSession(key, kind, request) {
   if (audio === 'voip' && target.sdk < 34) throw new Error('App-call voice loopback requires Android 14 or later. Choose another available source on this phone.');
   const ffmpeg = ['both','voip'].includes(audio) ? localFFmpeg() : null;
   if (audio === 'both' && !ffmpeg) throw new Error('Install FFmpeg and reopen OmniCast to mix phone audio with its microphone.');
+  const external = request.externalDisplay;
+  if (external != null && (audioOnly || camera || request.virtualDisplay || request.callCapture || request.webcam)) {
+    throw new Error('Choose an external display for a screen mirror or video recording.');
+  }
+  if (request.externalTransport != null && request.externalTransport !== target.transport) {
+    throw new Error('The connection changed. Reopen the display source.');
+  }
   const details = request.callCapture ? callDetails({ ...request.callCapture, audio, mode: audioOnly ? 'audio' : 'video' }) : null;
   if (details && (!recording || camera || virtualDisplay)) throw new Error('Call capture uses the phone screen or audio.');
   const session = {
     key, id, kind, target, name, clock: Date.now(), stopping: false, finalizing: false, meters: [],
-    screenSampleId: !audioOnly && !camera && !virtualDisplay ? randomUUID() : undefined,
+    screenSampleId: external == null && !audioOnly && !camera && !virtualDisplay ? randomUUID() : undefined,
     options: {
       ...normalizePreferences({ ...settings, ...request }),
       audio, audioOnly, camera, virtualDisplay, flex, startApp, webcam, callCapture: Boolean(details),
-      viewOnly: request.viewOnly === true || audioOnly || Boolean(camera),
+      viewOnly: external != null || request.viewOnly === true || audioOnly || Boolean(camera),
       retryCount: Number.isInteger(request.retryCount) ? Math.max(0, Math.min(request.retryCount, 3)) : 0,
     },
   };
@@ -911,6 +955,9 @@ async function startSession(key, kind, request) {
         publish();
         return;
       }
+    }
+    if (external != null) {
+      session.options.externalDisplay = selectedExternalDisplay(await externalDisplaysFor(target), external);
     }
     const primary = { ...session.options };
     if (target.brand === 'Xiaomi' && !primary.viewOnly && !primary.virtualDisplay
@@ -979,9 +1026,9 @@ async function startSession(key, kind, request) {
     const [primaryMeter, micMeter] = session.meters;
     session.primaryStartedAt = Date.now();
     session.mirror = childMirror([
-      ...mirrorArgs(target.serial, name + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
+      ...mirrorArgs(target.serial, name + (primary.externalDisplay ? ' · ' + primary.externalDisplay.name : '') + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
     ], { disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'error'), deviceKey: audioOnly ? undefined : key,
-      displayTarget: !audioOnly && !camera && !virtualDisplay ? target : undefined,
+      displayTarget: external == null && !audioOnly && !camera && !virtualDisplay ? target : undefined,
       onRecordStart: recording ? () => {
         clearTimeout(session.recordingStartupTimer);
         session.recordingStartedAt = Date.now();
@@ -1392,6 +1439,31 @@ function handle(name, handler) {
   });
 }
 
+let hdmiShutdown;
+let hdmiQuit = false;
+let allowHdmiClose = false;
+function finishHdmiBeforeClosing(event, quit) {
+  if (allowHdmiClose || !hdmiRecorder.busy() || !window || window.isDestroyed()) return false;
+  event.preventDefault();
+  hdmiQuit ||= quit;
+  if (hdmiShutdown) return true;
+  const target = window;
+  let timer;
+  // A crashed renderer cannot acknowledge the flush. Always release the window.
+  const deadline = new Promise(resolve => { timer = setTimeout(resolve, 12000); });
+  const flush = target.webContents.executeJavaScript('window.finishHdmiRecording()').catch(() => {});
+  hdmiShutdown = Promise.race([flush, deadline]).finally(() => {
+    clearTimeout(timer);
+    allowHdmiClose = true;
+    const shouldQuit = hdmiQuit;
+    hdmiShutdown = undefined;
+    hdmiQuit = false;
+    if (shouldQuit) app.quit();
+    else if (!target.isDestroyed()) target.close();
+  });
+  return true;
+}
+
 let reporter;
 function openWindow() {
   window = new BrowserWindow({
@@ -1402,13 +1474,15 @@ function openWindow() {
   });
   window.removeMenu();
   window.webContents.on('render-process-gone', (_event, details) => {
+    hdmiRecorder.discard();
     if (['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure'].includes(details.reason)) reporter.record('Renderer crash');
     stopGroupMirror(); liveWall.stop(); stopAppleReceivers();
   });
   window.webContents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) { stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); }
+    if (event.isMainFrame && !event.isSameDocument) { hdmiRecorder.discard(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); }
   });
-  window.on('closed', () => { terminal.close(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); });
+  window.on('close', event => finishHdmiBeforeClosing(event, false));
+  window.on('closed', () => { hdmiRecorder.discard(); terminal.close(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.once('ready-to-show', () => window.show());
@@ -1477,6 +1551,15 @@ if (!app.requestSingleInstanceLock()) {
       }
       return new Response(null, { status: 404 });
     });
+    handle('hdmi-video-access', () => process.platform === 'darwin'
+      ? require('electron').systemPreferences.askForMediaAccess('camera') : true);
+    handle('hdmi-record-start', () => {
+      if (hdmiShutdown || quitting) throw new Error('Studio is closing.');
+      allowHdmiClose = false;
+      return hdmiRecorder.start();
+    });
+    handle('hdmi-record-chunk', hdmiRecorder.append);
+    handle('hdmi-record-finish', (id, save) => hdmiRecorder.finish(id, save === true));
     handle('state', discover);
     handle('restart-usb', () => {
       if (usbRestart) return usbRestart;
@@ -1541,6 +1624,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!entry.files.some(f => f.name === name)) throw new Error('Choose a recorded media file.');
       return shell.openPath(path.join(entry.directory, name));
     });
+    handle('external-display-tools', externalDisplayTools);
     handle('start', (key, kind, options) => startSession(key, kind, options || {}));
     handle('stop', (key, kind) => {
       const id = sessionID(key, kind);
@@ -1733,6 +1817,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => { if (!workerOnly && !BrowserWindow.getAllWindows().length) openWindow(); });
     app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
     app.on('before-quit', (event) => {
+      if (finishHdmiBeforeClosing(event, true)) return;
       nativeDisplayWatch.close();
       storageBrowser?.close();
       terminal.close();

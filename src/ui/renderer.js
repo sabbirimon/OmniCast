@@ -557,6 +557,7 @@ function renderDetail() {
   const routeSelect = connections ? '<label>Connection <select id="route">' + connections + '</select></label>' : '<p>Reconnect this saved device to open a mirror.</p>';
   let live = total.map((item) => '<button type="button" class="chip active" data-route="' + esc(item.kind) + '">'
     + esc(routes[item.kind]) + ' · ' + (item.finalizing ? 'Finishing' : item.recording ? 'Recording' : 'Live') + '</button>').join('');
+  if (active?.externalDisplay) live += '<span class="chip active">' + esc(active.externalDisplay) + '</span>';
   if (active?.recording) live += '<span class="chip record">● Recording</span>';
   if (active?.micActive) live += '<span class="chip capture">● Mic active</span>';
   if (active?.cameraActive) live += '<span class="chip capture">● Camera active</span>';
@@ -595,6 +596,7 @@ function renderDetail() {
         + '<button type="button" class="button secondary" data-action="recordAudio"' + canStart + '>Record audio</button>')
     + '<button type="button" class="button secondary" data-page="calls">Call capture &amp; library</button>'
     + '<button type="button" class="button secondary" data-key="clearRecents" title="Clear visible recent apps on this phone"' + disabled + '>Close all apps</button>'
+    + '<button type="button" class="button secondary" data-action="externalDisplay"' + disabled + '>External display</button>'
     + '<button type="button" class="link" data-action="checkDisplay"' + disabled + '>Check screen</button>'
     + '<button type="button" class="button secondary" data-action="talkBack"' + disabled + '>Start TalkBack</button>'
     + '</div>' + launchOptions(lock) + '<div class="options recording-options">'
@@ -841,6 +843,7 @@ document.addEventListener('click', async (event) => {
   if (button.id === 'recording') return invoke(window.omni.reveal());
   const { phone, route } = current();
   const action = button.dataset.action;
+  if (action === 'externalDisplay' && phone && route) return showExternalDisplay(phone, route);
   if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
   if (action === 'talkBack' && phone && route?.state === 'device') return showTalkBack(phone.key, route.kind);
   if (action === 'otg') return invoke(window.omni.otg(phone?.key));

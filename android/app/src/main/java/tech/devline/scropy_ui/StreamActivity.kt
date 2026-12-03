@@ -25,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -66,6 +68,11 @@ class StreamActivity : ComponentActivity() {
     private var controlSender: ControlSender? = null
     private var decodeJob: Job? = null
     private var audioJob:  Job? = null
+    private var connecting: Job? = null
+    private var source by mutableStateOf<CaptureSource?>(null)
+    private var appsOpen by mutableStateOf(false)
+    private var videoAspect by mutableFloatStateOf(0f)
+    private var pickerOpen by mutableStateOf(false)
     // Remembered connection params so we can offer Retry on failure
     private var pendingHost: String? = null
     private var pendingPort: Int = 5555
@@ -103,6 +110,11 @@ class StreamActivity : ComponentActivity() {
 
         if (usbDevice == null && host == null) { finish(); return }
 
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        if (savedInstanceState?.containsKey("displayId") == true) {
+            val size = DesktopSize.entries.find { it.name == savedInstanceState.getString("desktopSize") }
+            source = CaptureSource(savedInstanceState.getInt("displayId"), size)
+        }
         pendingHost = host
         pendingPort = port
         pendingUsbDevice = usbDevice
@@ -114,6 +126,12 @@ class StreamActivity : ComponentActivity() {
                     errorText   = errorText.value,
                     isConnected = isConnected.value,
                     screenOn    = screenOn.value,
+                    videoAspect = videoAspect,
+                    onDisplays = { pickerOpen = true },
+                    hasDisplayConnection = adbConn != null,
+                    choosing = source == null && adbConn != null,
+                    sourceLabel = source?.label.orEmpty(),
+                    onDesktopApps = if (source?.desktop != null) ({ appsOpen = true }) else null,
                     onToggleScreen = {
                         val newOn = !screenOn.value
                         screenOn.value = newOn
@@ -122,16 +140,12 @@ class StreamActivity : ComponentActivity() {
                     onSurfaceReady      = { s ->
                         surface = s
                         if (isConnected.value) {
-                            // Returning from background — restart codec with new surface
-                            videoDecoder?.restartCodec(s)
-                            // Request a new keyframe so the decoder can render immediately
-                            controlSender?.sendResetVideo()
+                            if (decodeJob?.isActive == true) {
+                                videoDecoder?.restartCodec(s)
+                                controlSender?.sendResetVideo()
+                            } else startDecoder(s)
                         } else {
-                            if (usbDevice != null) {
-                                connectUsbIfReady(usbDevice)
-                            } else {
-                                connectIfReady(host!!, port)
-                            }
+                            if (errorText.value == null) connectDisplay()
                         }
                     },
                     onSurfaceDestroyed  = { surface = null },
@@ -140,155 +154,133 @@ class StreamActivity : ComponentActivity() {
                     onDisconnect        = { disconnectAll(); finish() },
                     onRetry             = { retryConnection() },
                 )
+                val connection = adbConn
+                if (pickerOpen && connection != null) {
+                    RemoteDisplaysDialog(connection, source, onSelect = { next ->
+                        pickerOpen = false
+                        if (next != source || !isConnected.value) {
+                            stopPlayback()
+                            source = next
+                            errorText.value = null
+                            connectDisplay()
+                        }
+                    }, onClose = { pickerOpen = false })
+                }
+                if (appsOpen && connection != null && isConnected.value) {
+                    DesktopAppsDialog(connection, onLaunch = { name ->
+                        appsOpen = false
+                        val sender = controlSender
+                        lifecycleScope.launch(Dispatchers.IO) { sender?.launchApp(name) }
+                    }, onClose = { appsOpen = false })
+                }
             }
         }
     }
 
     // ─── Connection lifecycle ─────────────────────────────────────────────────
 
-    private fun connectIfReady(host: String, port: Int) {
-        if (surface == null) return
-        lifecycleScope.launch {
+    private fun connectDisplay() {
+        if (surface == null || connecting?.isActive == true) return
+        connecting = lifecycleScope.launch {
             try {
-                statusText.value  = "Connecting to $host:$port …"
-                adbConn = AdbConnection.connectTcp(this@StreamActivity, host, port)
+                val connection = adbConn ?: run {
+                    val usb = pendingUsbDevice
+                    statusText.value = if (usb == null) "Connecting to $pendingHost:$pendingPort…" else "Connecting via USB…"
+                    if (usb != null) AdbConnection.connectUsb(this@StreamActivity, usb, getSystemService(USB_SERVICE) as UsbManager)
+                    else AdbConnection.connectTcp(this@StreamActivity, requireNotNull(pendingHost), pendingPort)
+                }.also { adbConn = it }
 
-                statusText.value  = "Starting server…"
-                session = ScrcpySession.start(
-                    context    = this@StreamActivity,
-                    adb        = adbConn!!,
-                    enableAudio = true,
-                    maxFps       = DEFAULT_MAX_FPS,
-                    videoBitRate = DEFAULT_VIDEO_BIT_RATE,
-                )
-
-                val sess = session!!
-                val info = sess.deviceInfo
-
-                controlSender = ControlSender(sess.controlStream).also {
-                    it.deviceWidth  = info.width
-                    it.deviceHeight = info.height
+                val target = source
+                if (target == null) {
+                    statusText.value = "Choose a screen to stream"
+                    pickerOpen = true
+                    return@launch
                 }
-
-                videoDecoder = VideoDecoder(
-                    stream  = sess.videoStream,
-                    codecId = info.videoCodec,
-                    width   = info.width,
-                    height  = info.height,
-                    onResize = { w, h ->
-                        // Keep touch coordinate scaling correct across rotation/resize
-                        controlSender?.let { it.deviceWidth = w; it.deviceHeight = h }
-                    },
+                statusText.value = "Opening ${target.label}…"
+                val stream = ScrcpySession.start(
+                    this@StreamActivity, connection, enableAudio = true,
+                    maxFps = DEFAULT_MAX_FPS, videoBitRate = DEFAULT_VIDEO_BIT_RATE, source = target,
                 )
-
-                statusText.value  = "Streaming ${info.name}"
+                session = stream
+                val info = stream.deviceInfo
+                val sender = ControlSender(stream.controlStream)
+                controlSender = sender
+                sender.deviceWidth = info.width
+                sender.deviceHeight = info.height
+                videoAspect = info.width.toFloat() / info.height.coerceAtLeast(1)
+                val decoder = VideoDecoder(stream.videoStream, info.videoCodec, info.width, info.height) { w, h ->
+                    sender.deviceWidth = w
+                    sender.deviceHeight = h
+                    runOnUiThread { if (session === stream) videoAspect = w.toFloat() / h }
+                }
+                videoDecoder = decoder
+                statusText.value = "Streaming ${info.name}"
                 isConnected.value = true
-
-                decodeJob = launch(Dispatchers.IO) {
-                    val s = surface ?: return@launch
-                    videoDecoder!!.start(s)
+                surface?.let(::startDecoder)
+                if (target.desktop != null) appsOpen = true
+                if (stream.audioStream != null && info.audioCodec > 1) {
+                    val player = AudioPlayer(stream.audioStream, info.audioCodec)
+                    audioPlayer = player
+                    audioJob = lifecycleScope.launch(Dispatchers.IO) { player.start() }
                 }
-
-                if (sess.audioStream != null && info.audioCodec != 0) {
-                    android.util.Log.i("StreamActivity", "Starting audio: codec=0x${info.audioCodec.toString(16)}")
-                    audioPlayer = AudioPlayer(sess.audioStream, info.audioCodec)
-                    audioJob = launch(Dispatchers.IO) { audioPlayer!!.start() }
-                } else {
-                    android.util.Log.w("StreamActivity", "Audio skipped: stream=${sess.audioStream != null} codec=0x${info.audioCodec.toString(16)}")
-                }
-
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("StreamActivity", "TCP connection failed", e)
-                errorText.value   = e.message ?: "Unknown error"
-                statusText.value  = "Failed"
-                isConnected.value = false
+                android.util.Log.e("StreamActivity", "Display connection failed", e)
+                stopPlayback()
+                errorText.value = e.message ?: "Display connection failed"
+                statusText.value = "Failed"
             }
         }
     }
 
-    private fun connectUsbIfReady(device: UsbDevice) {
-        if (surface == null) return
-        lifecycleScope.launch {
-            try {
-                statusText.value = "Connecting via USB…"
-                val usbManager = getSystemService(USB_SERVICE) as UsbManager
-                adbConn = AdbConnection.connectUsb(this@StreamActivity, device, usbManager)
-
-                statusText.value = "Starting server…"
-                session = ScrcpySession.start(
-                    context     = this@StreamActivity,
-                    adb         = adbConn!!,
-                    enableAudio = true,
-                    maxFps       = DEFAULT_MAX_FPS,
-                    videoBitRate = DEFAULT_VIDEO_BIT_RATE,
-                )
-
-                val sess = session!!
-                val info = sess.deviceInfo
-
-                controlSender = ControlSender(sess.controlStream).also {
-                    it.deviceWidth  = info.width
-                    it.deviceHeight = info.height
-                }
-
-                videoDecoder = VideoDecoder(
-                    stream  = sess.videoStream,
-                    codecId = info.videoCodec,
-                    width   = info.width,
-                    height  = info.height,
-                    onResize = { w, h ->
-                        // Keep touch coordinate scaling correct across rotation/resize
-                        controlSender?.let { it.deviceWidth = w; it.deviceHeight = h }
-                    },
-                )
-
-                statusText.value  = "Streaming ${info.name} (USB)"
-                isConnected.value = true
-
-                decodeJob = launch(Dispatchers.IO) {
-                    val s = surface ?: return@launch
-                    videoDecoder!!.start(s)
-                }
-
-                if (sess.audioStream != null && info.audioCodec != 0) {
-                    android.util.Log.i("StreamActivity", "Starting audio (USB): codec=0x${info.audioCodec.toString(16)}")
-                    audioPlayer = AudioPlayer(sess.audioStream, info.audioCodec)
-                    audioJob = launch(Dispatchers.IO) { audioPlayer!!.start() }
-                } else {
-                    android.util.Log.w("StreamActivity", "Audio skipped: stream=${sess.audioStream != null} codec=0x${info.audioCodec.toString(16)}")
-                }
-
-            } catch (e: Exception) {
-                android.util.Log.e("StreamActivity", "USB connection failed", e)
-                errorText.value   = e.message ?: "USB connection error"
-                statusText.value  = "Failed"
-                isConnected.value = false
+    private fun startDecoder(readySurface: Surface) {
+        val stream = session ?: return
+        val decoder = videoDecoder ?: return
+        decodeJob = lifecycleScope.launch {
+            try { decoder.start(readySurface) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { android.util.Log.e("StreamActivity", "Display decoding failed", e) }
+            if (session === stream) {
+                stopPlayback()
+                errorText.value = "${source?.label ?: "Display"} stopped streaming. Reconnect or choose another display."
             }
         }
     }
 
-    private fun disconnectAll() {
+    private fun stopPlayback() {
+        appsOpen = false
+        isConnected.value = false
+        session?.close()
+        session = null
         decodeJob?.cancel()
         audioJob?.cancel()
         videoDecoder?.stop()
         audioPlayer?.stop()
-        session?.close()
-        adbConn?.close()
-        adbConn    = null
-        session    = null
-        videoDecoder  = null
-        audioPlayer   = null
+        videoDecoder = null
+        audioPlayer = null
         controlSender = null
     }
 
-    /** Re-attempt the connection after a failure, reusing the original params. */
+    private fun disconnectAll() {
+        connecting?.cancel()
+        stopPlayback()
+        adbConn?.close()
+        adbConn = null
+    }
+
     private fun retryConnection() {
-        if (surface == null) return
+        disconnectAll()
         errorText.value = null
-        statusText.value = "Reconnecting…"
-        isConnected.value = false
-        val u = pendingUsbDevice
-        if (u != null) connectUsbIfReady(u) else pendingHost?.let { connectIfReady(it, pendingPort) }
+        connectDisplay()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        source?.let {
+            outState.putInt("displayId", it.displayId)
+            outState.putString("desktopSize", it.desktop?.name)
+        }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onPause() {
@@ -318,6 +310,12 @@ private fun StreamScreen(
     errorText: String?,
     isConnected: Boolean,
     screenOn: Boolean,
+    videoAspect: Float,
+    hasDisplayConnection: Boolean,
+    choosing: Boolean,
+    sourceLabel: String,
+    onDesktopApps: (() -> Unit)?,
+    onDisplays: () -> Unit,
     onToggleScreen: () -> Unit,
     onSurfaceReady:     (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
@@ -330,7 +328,9 @@ private fun StreamScreen(
 
         // ── SurfaceView for video output ────────────────────────────────────
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.align(Alignment.Center).then(
+                if (videoAspect > 0f) Modifier.aspectRatio(videoAspect) else Modifier.fillMaxSize()
+            ),
             factory  = { ctx ->
                 SurfaceView(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
@@ -379,10 +379,14 @@ private fun StreamScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(24.dp))
+                        if (hasDisplayConnection) TextButton(onClick = onDisplays) { Text("Choose display") }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(onClick = onRetry) { Text("Retry") }
                             OutlinedButton(onClick = onDisconnect) { Text("Go Back") }
                         }
+                    } else if (choosing) {
+                        Button(onClick = onDisplays) { Text("Choose screen") }
+                        TextButton(onClick = onDisconnect) { Text("Disconnect") }
                     } else {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
@@ -396,6 +400,9 @@ private fun StreamScreen(
         if (isConnected) {
             FloatingControls(
                 screenOn       = screenOn,
+                onDisplays = onDisplays,
+                sourceLabel = sourceLabel,
+                onDesktopApps = onDesktopApps,
                 onToggleScreen = onToggleScreen,
                 onDisconnect   = onDisconnect,
             )
@@ -411,6 +418,9 @@ private fun StreamScreen(
 @Composable
 private fun BoxScope.FloatingControls(
     screenOn: Boolean,
+    sourceLabel: String,
+    onDesktopApps: (() -> Unit)?,
+    onDisplays: () -> Unit,
     onToggleScreen: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -420,7 +430,7 @@ private fun BoxScope.FloatingControls(
     val screenH = with(density) { config.screenHeightDp.dp.toPx() }
     val puckPx = with(density) { 46.dp.toPx() }
     val marginPx = with(density) { 8.dp.toPx() }
-    val gapPx = with(density) { 6.dp.toPx() }
+
 
     // Offset from the top-right corner, starting just inside it.
     var offset by remember { mutableStateOf(Offset(-marginPx, marginPx)) }
@@ -431,9 +441,7 @@ private fun BoxScope.FloatingControls(
         o.y.coerceIn(0f, screenH - puckPx),
     )
 
-    // Which half is the puck in? The menu unfolds toward the screen centre.
-    val puckCentreX = screenW - puckPx / 2f + offset.x
-    val onLeft = puckCentreX < screenW / 2f
+    LaunchedEffect(screenW, screenH) { offset = clampOffset(offset) }
 
     // ── The puck. Its container holds nothing but the puck, so its position
     //    depends only on `offset` — opening the menu can never shift it.
@@ -441,7 +449,7 @@ private fun BoxScope.FloatingControls(
         modifier = Modifier
             .align(Alignment.TopEnd)
             .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
-            .pointerInput(Unit) {
+            .pointerInput(screenW, screenH) {
                 detectDragGestures { change, drag ->
                     change.consume()
                     offset = clampOffset(offset + drag)
@@ -453,55 +461,22 @@ private fun BoxScope.FloatingControls(
             shape = CircleShape,
             color = Color.Black.copy(alpha = 0.55f),
             contentColor = Color.White,
-            modifier = Modifier.size(46.dp),
+            modifier = Modifier.size(46.dp).semantics { contentDescription = "Stream controls" },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(if (expanded) "✕" else "☰", style = MaterialTheme.typography.titleMedium)
             }
         }
-    }
-
-    // ── The menu: one compact panel just below the puck, anchored separately so
-    //    only it moves — the puck stays exactly where you left it.
-    if (expanded) {
-        val menuY = offset.y + puckPx + gapPx
-        val menuModifier = if (onLeft) {
-            // Menu's left edge lines up with the puck's left edge, opening right
-            Modifier
-                .align(Alignment.TopStart)
-                .offset { IntOffset((screenW - puckPx + offset.x).roundToInt(), menuY.roundToInt()) }
-        } else {
-            // Menu's right edge lines up with the puck's right edge, opening left
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset { IntOffset(offset.x.roundToInt(), menuY.roundToInt()) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Text(sourceLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge)
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Choose screen") }, onClick = { expanded = false; onDisplays() })
+            if (onDesktopApps != null) DropdownMenuItem(text = { Text("Open app on desktop") },
+                onClick = { expanded = false; onDesktopApps() })
+            if (onDesktopApps == null) DropdownMenuItem(text = { Text(if (screenOn) "Turn phone screen off" else "Turn phone screen on") },
+                onClick = { expanded = false; onToggleScreen() })
+            DropdownMenuItem(text = { Text("Disconnect") }, onClick = onDisconnect)
         }
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color.Black.copy(alpha = 0.72f),
-            contentColor = Color.White,
-            modifier = menuModifier,
-        ) {
-            Column {
-                MenuItem("Disconnect", onDisconnect)
-                MenuItem(if (screenOn) "Screen off" else "Screen on", onToggleScreen)
-            }
-        }
-    }
-}
-
-/** One row inside the floating menu panel. */
-@Composable
-private fun MenuItem(label: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = Color.Transparent,
-        contentColor = Color.White,
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            style = MaterialTheme.typography.bodyMedium,
-        )
     }
 }

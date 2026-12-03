@@ -137,7 +137,7 @@ async function packagePlatform(target) {
       electronZipDir: cache, extraResource: tools, out: dist, overwrite: true,
       asar: true, prune: false,
       icon: platform === 'linux' ? undefined : path.join(root, 'assets', 'omnicast.' + (platform === 'darwin' ? 'icns' : 'ico')),
-      extendInfo: { NSCameraUsageDescription: 'OmniCast uses the computer camera to scan Android debugging QR codes.' },
+      extendInfo: { NSCameraUsageDescription: 'OmniCast uses your selected video input for HDMI capture or scanning Android debugging QR codes.' },
       appBundleId: 'com.omnicast.desktop', tmpdir: unpack,
     });
     const archive = path.join(dist, 'OmniCast-' + config.title + '.' + config.extension);

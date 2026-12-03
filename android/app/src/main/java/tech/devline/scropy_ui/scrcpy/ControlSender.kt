@@ -69,6 +69,9 @@ class ControlSender(private val stream: AdbStream) {
     fun sendCollapseNotifications()   = send(ScrcpyProtocol.buildEmpty(ScrcpyProtocol.TYPE_COLLAPSE_PANELS))
     fun sendExpandNotifications()     = send(ScrcpyProtocol.buildEmpty(ScrcpyProtocol.TYPE_EXPAND_NOTIFICATION))
     fun sendRotateDevice()            = send(ScrcpyProtocol.buildEmpty(ScrcpyProtocol.TYPE_ROTATE_DEVICE))
+    fun launchApp(name: String) {
+        send(ScrcpyProtocol.buildStartApp(name))
+    }
     fun sendResetVideo()              = send(ScrcpyProtocol.buildEmpty(ScrcpyProtocol.TYPE_RESET_VIDEO))
 
     /** Turn the remote device's screen on/off while keeping the session live. */

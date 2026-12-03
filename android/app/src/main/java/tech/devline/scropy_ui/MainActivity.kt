@@ -487,30 +487,36 @@ fun DeviceListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Devices") },
+                title = { Text("OmniCast") },
                 actions = {
                     TextButton(onClick = { showThisPhone = true }) { Text("This phone") }
                     TextButton(onClick = { showSetup = true }) { Text("Setup") }
-                    TextButton(onClick = onNewConnection) { Text("+ New") }
+                    if (devices.isNotEmpty()) TextButton(onClick = onNewConnection) { Text("+ New") }
                 },
             )
         }
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
         if (devices.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "No saved devices yet.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onNewConnection) { Text("+ New Connection") }
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Connect another phone", style = MaterialTheme.typography.headlineSmall)
+                        Text("Mirror its screen or open apps on a separate desktop over USB-C or Wi-Fi.")
+                        Button(onClick = onNewConnection) { Text("New connection") }
+                    }
                 }
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Use this phone with Studio", style = MaterialTheme.typography.titleMedium)
+                        Text("Check the USB connection or test a monitor attached to this phone.")
+                        TextButton(onClick = { showThisPhone = true }) { Text("Connection & output") }
+                    }
+                }
+                Spacer(Modifier.height(42.dp))
             }
         } else {
             LazyColumn(
@@ -518,6 +524,7 @@ fun DeviceListScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 60.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                item { Text("Saved connections", style = MaterialTheme.typography.titleMedium) }
                 items(devices, key = { it.id }) { device ->
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -808,7 +815,7 @@ fun ChooseTransportScreen(onBack: () -> Unit, onWifi: () -> Unit, onUsb: () -> U
             Spacer(Modifier.height(32.dp))
             ElevatedCard(onClick = onWifi, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(24.dp)) {
-                    Text("ADB over WiFi", style = MaterialTheme.typography.titleMedium)
+                    Text("Wi-Fi", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Connect wirelessly via IP address.\nRequires Wireless Debugging enabled.",
@@ -820,10 +827,10 @@ fun ChooseTransportScreen(onBack: () -> Unit, onWifi: () -> Unit, onUsb: () -> U
             Spacer(Modifier.height(16.dp))
             ElevatedCard(onClick = onUsb, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(24.dp)) {
-                    Text("ADB over USB", style = MaterialTheme.typography.titleMedium)
+                    Text("USB-C data cable", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Connect via USB OTG cable.\nRequires USB Debugging enabled.",
+                        "Use this phone as the USB host. Enable USB debugging on the phone you want to control.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1497,6 +1504,9 @@ private fun ThisPhoneDialog(onClose: () -> Unit) {
                 if (Build.VERSION.SDK_INT >= 30) {
                     Text("For a Wi-Fi connection, join the same network as your computer. In Developer options, open Wireless debugging → Pair device with pairing code. Enter the pairing address and code in Studio’s Wireless manager.")
                 }
+                OutlinedButton(onClick = {
+                    context.startActivity(Intent().setClassName(context, "tech.devline.scropy_ui.ExternalDisplayActivity"))
+                }) { Text("Wired display output") }
                 if (settingsError) Text("Open Developer options from Android Settings.")
             }
         },
