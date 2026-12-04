@@ -774,7 +774,11 @@ function applyState(next) {
   document.dispatchEvent(new Event('omni-selection'));
 }
 
-document.getElementById('donate-shortcut').addEventListener('click', () => {
+for (const button of document.querySelectorAll('[data-donate-open]')) {
+  button.addEventListener('click', () => document.getElementById('donation-dialog').showModal());
+}
+document.getElementById('donation-about').addEventListener('click', () => {
+  document.getElementById('donation-dialog').close();
   setPage('settings');
   const title = document.getElementById('about-app-title');
   title.scrollIntoView({block:'start'});

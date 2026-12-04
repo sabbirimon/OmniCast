@@ -300,3 +300,16 @@ body{grid-template-rows:auto 1fr auto auto}
 .donate-shortcut:hover {background:#94edca1a}
 #about-app-title {scroll-margin-top:12px}
 .footer-actions {display:flex;align-items:center;gap:12px}
+
+.donate-toolbar,.donate-top {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#f5a6de,#ffdc83,#8aece1);background-size:220% 100%;animation:donate-gradient 5s linear infinite}
+@keyframes donate-gradient {to {background-position:200% 0}}
+@media (prefers-reduced-motion:reduce) {.donate-highlight {animation:none}}
+.donate-mini {display:inline-flex;padding:0;border:1px solid #aebfca;border-radius:5px;background:white}
+.donate-mini img,#donation-dialog img {display:block;image-rendering:pixelated;background:#fff;border-radius:4px}
+#donation-dialog {max-width:calc(100vw - 24px)}
+#donation-dialog img {max-width:100%;height:auto;margin:12px auto}
+#donation-dialog p {margin:8px 0}
+.donation-dialog-actions {display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.donate-footer {z-index:3;border-top:1px solid #89a5bf55;background:#17252d;color:#e7f5fa}
+.donate-footer {position:sticky;bottom:0;min-height:34px}
