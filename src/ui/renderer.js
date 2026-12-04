@@ -774,6 +774,13 @@ function applyState(next) {
   document.dispatchEvent(new Event('omni-selection'));
 }
 
+document.getElementById('donate-shortcut').addEventListener('click', () => {
+  setPage('settings');
+  const title = document.getElementById('about-app-title');
+  title.scrollIntoView({block:'start'});
+  title.focus({preventScroll:true});
+});
+
 function setPage(page) {
   currentPage = page;
   updateControlHighlights();

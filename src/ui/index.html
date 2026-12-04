@@ -200,7 +200,7 @@
     <div class="page-intro"><h1>Settings</h1><p>Defaults apply the next time a mirror opens.</p></div>
     <form id="settings-form" class="settings-grid"></form>
         <section class="card about-app" aria-labelledby="about-app-title">
-          <h2 id="about-app-title">About OmniCast Studio</h2>
+          <h2 id="about-app-title" tabindex="-1">About OmniCast Studio</h2>
           <h3>What donations support</h3>
           <p>Contributions fund development of the native mirror engine and mobile apps, cross-platform release signing and packaging, physical device testing, and user guides.</p>
           <div class="about-donation">
@@ -280,7 +280,7 @@
     <button type="button" data-key="home" title="Android Home" aria-label="Android Home"><span class="nav-home" aria-hidden="true"></span></button>
     <button type="button" data-key="recents" title="Android Recents" aria-label="Android Recents"><span class="nav-recents" aria-hidden="true"></span></button>
   </nav>
-  <footer><span id="footer-status">Detecting Android devices…</span><button type="button" class="link" id="recording" hidden>Show latest recording</button></footer>
+  <footer><span id="footer-status">Detecting Android devices…</span><div class="footer-actions"><button type="button" class="link" id="recording" hidden>Show latest recording</button><button type="button" class="donate-shortcut" id="donate-shortcut">Donate</button></div></footer>
   <div id="notice" class="notice" role="status" hidden></div>
 
   <dialog id="talkback-dialog" aria-labelledby="talkback-title" aria-describedby="talkback-target">
