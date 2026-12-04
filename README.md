@@ -200,6 +200,24 @@ The **Media + mic** recording option needs FFmpeg on the desktop's PATH. You can
 
 The microphone source is the **target phone's microphone**. OmniCast shows its own active mic or camera capture. Android's privacy indicators continue to show access by other apps.
 
+## Support OmniCast
+
+Contributions help maintain OmniCast Studio, its native mirror engine, and its Android and iOS companions.
+
+- **Development.** Keep OmniCast’s scrcpy patches compatible with upstream releases, including group gestures, capability detection, and native lead-window broadcasting. Improve mobile screen sharing, gaming controls, and multi-device automation.
+- **Signing and distribution.** Help fund macOS and Windows release signing and maintain build and checksum verification for Windows x64, Linux x64, and both Mac architectures.
+- **Hardware testing.** Test physical Android and iOS devices, USB-C video adapters, and capture hardware. Reproduce device-specific issues with debugging, screen sharing, and audio capture.
+- **Documentation.** Improve setup and troubleshooting guides for wireless debugging, Linux video loopback, accessibility, and source builds.
+
+You can also offer test devices, adapters, GPU time, or AI and cloud credits. Keep voucher codes, account details, and shipping addresses out of the public issue. [Draft a sponsorship offer](https://github.com/sabbirimon/OmniCast/issues/new?title=Sponsorship%20offer)
+
+### Donate BNB
+
+Send **BNB on BNB Smart Chain (BEP-20)** to `0x62d9Ef786555B59c218498B4ea94419951419A71`.
+
+![QR code for the BNB Smart Chain receive address](src/ui/donation-qr.gif)
+
+
 ## Build from source
 
 From the repository root, install the dependencies and start Studio.

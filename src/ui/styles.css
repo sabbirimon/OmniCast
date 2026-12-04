@@ -288,3 +288,10 @@ body{grid-template-rows:auto 1fr auto auto}
 .phone-controls [data-action=customize] {min-height:32px;font-size:13px;font-weight:500}
 .phone-controls .device-info summary {font-weight:500;font-size:13px}
 #controls-dialog .checkbox {gap:8px;min-height:30px;font-size:13px;font-weight:500;color:var(--text)}
+
+.about-donation {display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:12px}
+.about-donation img {width:144px;height:144px;image-rendering:pixelated;background:white;border-radius:6px}
+.about-donation p {margin-top:8px}
+#donate-status:empty {display:none}
+.about-sponsorship {display:grid;justify-items:start;gap:8px;margin-top:14px}
+.donation-address {overflow-wrap:anywhere;user-select:all}
