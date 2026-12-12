@@ -17,10 +17,12 @@ const {
   normalizeAppLock,
   pinProblem,
   patternProblem,
+  patternDots,
   isRun,
   hashSecret,
   matchesSecret,
   secretText,
+  masterFromSecret,
   AppLock,
 } = require('../src/app-lock.cjs');
 
@@ -143,6 +145,22 @@ test('a stored hash that is broken matches nothing', () => {
 test('a pattern is written as the dots it touches', () => {
   assert.equal(secretText([0, 1, 2, 5], 'pattern'), '0-1-2-5');
   assert.equal(secretText('1234', 'pin'), '1234');
+});
+
+test('a pattern is the same whether it is a list or a string', () => {
+  // The list is what the person drew and the string is what travels over
+  // the wire, so both have to be the same secret.
+  assert.deepEqual(patternDots([0, 1, 2, 5]), [0, 1, 2, 5]);
+  assert.deepEqual(patternDots('0-1-2-5'), [0, 1, 2, 5]);
+  assert.equal(secretText('0-1-2-5', 'pattern'), secretText([0, 1, 2, 5], 'pattern'));
+  assert.equal(patternProblem('0-1-2-5'), '');
+  assert.equal(patternProblem([0, 1, 2, 5]), '');
+});
+
+test('a pattern that is not one is refused', () => {
+  assert.match(patternProblem('not-a-pattern'), /Draw a pattern first/);
+  assert.match(patternProblem('0-1-2-99'), /does not exist/);
+  assert.match(patternProblem(''), /Draw a pattern first/);
 });
 
 test('the settings of the lock are read one part at a time', () => {
@@ -457,4 +475,227 @@ test('the PIN is not shown on the screen', () => {
 test('the lock screen covers the app', () => {
   const css = fs.readFileSync(path.join(root, 'src', 'ui', 'styles.css'), 'utf8');
   assert.ok(css.includes('.lock-screen{position:fixed;inset:0'));
+});
+
+// The biometric.
+//
+// The biometric is a second key to the same door. The PIN or the pattern and
+// the fingerprint or the face both have to produce the same master secret,
+// and the master secret is what is checked against the hash on the disk.
+
+test('the same secret always gives the same master', () => {
+  // The master has to be the same every time, because the file on the disk
+  // holds the hash of it.
+  assert.equal(masterFromSecret('1234'), masterFromSecret('1234'));
+  assert.notEqual(masterFromSecret('1234'), masterFromSecret('1235'));
+});
+
+test('the master does not hold the secret', () => {
+  const master = masterFromSecret('1234');
+  assert.ok(master);
+  assert.ok(!master.includes('1234'));
+  assert.equal(master.length, 64);
+});
+
+test('the file on the disk does not hold the PIN', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    const text = fs.readFileSync(path.join(folder, 'app-lock.json'), 'utf8');
+    assert.ok(!text.includes('1234'), 'The PIN is written down.');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the PIN opens the lock after the app is closed', () => {
+  // The master is a stretch of the PIN and not a random number, so the PIN
+  // still works when the app is opened again.
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    const other = new AppLock({ file: path.join(folder, 'app-lock.json') });
+    other.load();
+    assert.equal(other.matches('1234').ok, true);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric is turned on with the master secret', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    assert.equal(lock.enableBiometric('sealed-bytes'), '');
+    assert.equal(lock.settings.biometric, true);
+    assert.ok(lock.master);
+    assert.ok(lock.master.sealed);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric cannot be turned on before there is a secret', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    assert.match(lock.enableBiometric('sealed-bytes'), /Give a secret first/);
+    assert.equal(lock.settings.biometric, false);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric opens the same lock as the PIN', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    lock.lockNow();
+    assert.equal(lock.isLocked(), true);
+    // The biometric hands the master secret back, and the master secret is
+    // the thing that is checked.
+    assert.equal(lock.unlockWithMaster(masterFromSecret('1234')).ok, true);
+    assert.equal(lock.isLocked(), false);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('a wrong master secret does not open the lock', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    lock.lockNow();
+    assert.equal(lock.unlockWithMaster(masterFromSecret('9999')).ok, false);
+    assert.equal(lock.isLocked(), true);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('too many wrong tries at the biometric make the lock wait', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    lock.lockNow();
+    for (let count = 0; count < 5; count += 1) {
+      assert.equal(lock.unlockWithMaster('nope').ok, false);
+    }
+    assert.ok(lock.waitRemaining() > 0);
+    // Even the right master is refused while the lock waits.
+    assert.equal(lock.unlockWithMaster(masterFromSecret('1234')).ok, false);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric is forgotten when it is turned off', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    lock.disableBiometric();
+    assert.equal(lock.settings.biometric, false);
+    assert.equal(lock.master, null);
+    // The PIN still opens it: only the biometric was taken away.
+    lock.lockNow();
+    assert.equal(lock.matches('1234').ok, true);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric is off when the lock is turned off', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    lock.clearSecret('1234');
+    assert.equal(lock.settings.biometric, false);
+    assert.equal(lock.master, null);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the biometric is off when the computer has no store for it', () => {
+  // A lock file that claims a biometric but holds no sealed secret is a
+  // lock that cannot be opened with the biometric, so the option is not
+  // offered.
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    lock.enableBiometric('sealed-bytes');
+    fs.writeFileSync(path.join(folder, 'app-lock.json'), JSON.stringify({
+      settings: { enabled: true, kind: 'pin', mode: 'launch', idleMinutes: 5, biometric: true },
+      secret: lock.stored,
+      master: { hash: 'x' },
+    }));
+    const other = new AppLock({ file: path.join(folder, 'app-lock.json') });
+    other.load();
+    assert.equal(other.settings.biometric, false);
+    assert.equal(other.describe().biometric, false);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the shape of the lock says whether the biometric is on', () => {
+  const { lock, folder } = lockInAFolder();
+  try {
+    lock.setSecret('1234', 'pin');
+    assert.equal(lock.describe().biometric, false);
+    lock.enableBiometric('sealed-bytes');
+    assert.equal(lock.describe().biometric, true);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// The settings panel.
+//
+// The pattern is drawn in the settings, not only on the unlock screen. The
+// lock can be turned off with an explicit button, and the biometric is
+// offered only where the computer can do one.
+
+test('the pattern is drawn in the settings', () => {
+  // Before this, a pattern could only be drawn on the unlock screen, so a
+  // person could not choose one in the first place.
+  assert.ok(renderer.includes('id="app-lock-pattern"'));
+  assert.ok(renderer.includes('id="app-lock-pattern-dots"'));
+  assert.ok(renderer.includes('id="app-lock-pattern-lines"'));
+  assert.ok(renderer.includes('applyLockKind'));
+  assert.ok(renderer.includes('lockSkippedDot'));
+});
+
+test('the drawn pattern is sent as the dots it touches', () => {
+  assert.ok(renderer.includes("lockPattern.dots.join('-')"));
+});
+
+test('the kind of the secret decides what is shown', () => {
+  // The field of digits is for a PIN and the grid of dots is for a pattern,
+  // so only one of them is shown at a time.
+  assert.ok(renderer.includes("panel.hidden = !isPattern"));
+  assert.ok(renderer.includes('label.hidden = isPattern'));
+});
+
+test('the lock can be turned off from the settings', () => {
+  // An explicit button, so the lock is not only gone when the file is
+  // deleted.
+  assert.ok(renderer.includes('id="app-lock-clear"'));
+  assert.ok(renderer.includes('Turn the lock off'));
+});
+
+test('the lock is turned off with the secret, not without it', () => {
+  // A locked app must not be unlocked by asking for the settings, so the
+  // secret is still needed.
+  assert.ok(renderer.includes('appLockClear(secret)'));
+  assert.ok(renderer.includes('Type your secret first, then turn the lock off.'));
+});
+
+test('the settings panel asks the main process about the biometric', () => {
+  assert.ok(renderer.includes('state.appLockBiometric'));
+  assert.ok(renderer.includes('id="app-lock-biometric-toggle"'));
 });

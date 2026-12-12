@@ -569,3 +569,11 @@ body{grid-template-rows:auto 1fr auto auto}
 .lock-pattern-dot.on i{background:var(--mint);border-color:var(--mint)}
 .lock-pattern-dot:hover i{border-color:var(--mint)}
 .lock-screen .lock-note{margin-top:2px}
+/* The biometric button on the lock screen. It is only shown when the
+   computer can do one. */
+.lock-biometric{display:grid;place-items:center;margin-top:4px}
+/* The pattern pad of the settings. The dots are the same nine dots of the
+   unlock screen, and the shape is drawn the same way. */
+.app-lock-pattern{position:relative;width:min(240px,100%);aspect-ratio:1;display:grid;place-items:center;margin:12px auto 0}
+.app-lock-pattern .lock-pattern-dots{gap:6px;padding:6px}
+.app-lock-pattern .lock-note{text-align:center;margin-top:6px}

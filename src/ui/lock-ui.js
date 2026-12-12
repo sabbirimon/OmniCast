@@ -31,6 +31,8 @@
   const patternDots = document.getElementById('lock-pattern-dots');
   const patternLines = document.getElementById('lock-pattern-lines');
   const patternTail = document.getElementById('lock-pattern-tail');
+  const biometricBox = document.getElementById('lock-biometric');
+  const biometricButton = document.getElementById('lock-biometric-button');
 
   // The number of dots of the pattern, and the place of each one. The grid
   // is three by three, and the places are given as a share of the size of
@@ -167,11 +169,37 @@
     }
     screen.hidden = false;
     applyKind(state.kind);
+    // The biometric is only offered where the computer can do one and the
+    // lock has a master secret for it to open.
+    const canUseBiometric = Boolean(state.biometric);
+    if (biometricBox) biometricBox.hidden = !canUseBiometric;
     // The digits are not kept while the screen goes away and comes back, so
     // a person who comes back to a locked app starts from a clean pad.
     if (!screen.dataset.kept) reset();
     screen.dataset.kept = '1';
     showWait(state.wait);
+  }
+
+  // The biometric opens the lock the way the secret does: the main process
+  // asks the computer, and the computer asks the person.
+  async function unlockWithBiometric() {
+    if (!biometricButton) return false;
+    biometricButton.disabled = true;
+    try {
+      const response = await window.omni?.appLockBiometricUnlock?.();
+      const answer = response?.result || {};
+      if (answer.ok) {
+        screen.hidden = true;
+        screen.dataset.kept = '';
+        reset();
+        return true;
+      }
+      showNote(answer.message || 'The biometric did not open the lock.');
+      showWait(answer.state?.wait || 0);
+      return false;
+    } finally {
+      biometricButton.disabled = false;
+    }
   }
 
   async function unlock(secret) {
@@ -296,6 +324,12 @@
     }
     if (event.key === 'Backspace') { typed = typed.slice(0, -1); drawDots(); event.preventDefault(); }
     if (event.key === 'Escape') { typed = ''; drawDots(); showNote(''); }
+  });
+
+  // The biometric button opens the lock without the secret.
+  biometricButton?.addEventListener('click', (event) => {
+    event.preventDefault();
+    void unlockWithBiometric();
   });
 
   buildPatternDots();

@@ -117,6 +117,7 @@ const { connectionHelp, isConnectionProblem } = require('./connection-help.cjs')
 const { findIcon } = require('./app-icon.cjs');
 const { dockBundle } = require('./dock-icon.cjs');
 const { AppLock, LOCK_KINDS, LOCK_MODES, IDLE_MINUTES } = require('./app-lock.cjs');
+const biometric = require('./biometric.cjs');
 
 app.setName('OmniCast');
 // The mark in the dock.
@@ -384,6 +385,70 @@ function saveSettings(changes) {
 
 function sendNotice(message, kind = 'info') {
   if (window && !window.isDestroyed()) window.webContents.send('notice', { message, kind });
+}
+
+// The biometric that opens the app.
+//
+// The computer is asked what it can do, so that the option is only offered
+// where it can work. A Mac with Touch ID says Touch ID; a computer with a
+// sealed store but no fingerprint reader says "Your computer", because the
+// store is what asks the person.
+function biometricCapability() {
+  const { systemPreferences, safeStorage } = require('electron');
+  const ability = biometric.capability(systemPreferences, safeStorage);
+  return {
+    ...ability,
+    // Whether the lock has a master secret that the biometric can open.
+    ready: Boolean(appLock?.stored && appLock?.masterSecret),
+    enabled: Boolean(appLock?.settings?.biometric && appLock?.master),
+  };
+}
+
+// Turn the biometric on.
+//
+// The master secret is put in the store of the operating system, sealed by
+// it. The store only gives it back when the computer is satisfied the person
+// is the one who is logged in.
+async function enableBiometric() {
+  if (!appLock?.stored) return { ok: false, message: 'Give a secret first, then turn the biometric on.' };
+  const { safeStorage } = require('electron');
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { ok: false, message: 'This computer cannot keep a secret safely, so the biometric is not offered.' };
+  }
+  try {
+    const sealed = safeStorage.encryptString(String(appLock.masterSecret));
+    const problem = appLock.enableBiometric(sealed.toString('base64'));
+    if (problem) return { ok: false, message: problem };
+    saveSettings({ appLock: { ...settings.appLock, biometric: true } });
+    publish();
+    return { ok: true, message: 'The biometric is on.', state: appLock.describe() };
+  } catch (error) {
+    log('Error', 'The biometric could not be turned on. ' + error.message);
+    return { ok: false, message: 'The biometric could not be turned on.' };
+  }
+}
+
+// Open the lock with the biometric.
+//
+// The store hands the master secret back, and the master secret is checked
+// against the same hash the PIN is checked against.
+async function unlockWithBiometric() {
+  const { systemPreferences, safeStorage } = require('electron');
+  if (!appLock?.master) return { ok: false, message: 'The biometric is not on.', state: appLock?.describe() };
+  try {
+    if (biometric.capability(systemPreferences, safeStorage).method === 'touchid') {
+      const given = await systemPreferences.promptTouchID(biometric.REASON);
+      if (!given) return { ok: false, message: 'The biometric was not given.', state: appLock.describe() };
+    }
+    const sealed = Buffer.from(String(appLock.master.sealed), 'base64');
+    const master = safeStorage.decryptString(sealed);
+    const answer = appLock.unlockWithMaster(master);
+    publish();
+    return { ok: answer.ok, message: answer.message, state: appLock.describe() };
+  } catch (error) {
+    log('Error', 'The biometric could not open the lock. ' + error.message);
+    return { ok: false, message: 'The biometric could not open the lock.', state: appLock.describe() };
+  }
 }
 
 function log(type, message) {
@@ -833,6 +898,9 @@ function snapshot() {
     appLockKinds: LOCK_KINDS,
     appLockModes: LOCK_MODES,
     appLockIdleMinutes: IDLE_MINUTES,
+    // What the computer can do about the biometric. A computer that cannot
+    // do one says so, and the option is not offered.
+    appLockBiometric: biometricCapability(),
   };
 }
 
@@ -2774,6 +2842,10 @@ const LOCK_FREE_MESSAGES = new Set([
   'app-lock-set',
   'app-lock-clear',
   'app-lock-now',
+  'app-lock-biometric',
+  'app-lock-biometric-enable',
+  'app-lock-biometric-disable',
+  'app-lock-biometric-unlock',
   'state',
   'settings',
   'renderer-fault',
@@ -3650,6 +3722,20 @@ if (isTheOnlyInstance) {
       publish();
       return { ok: answer.ok, message: answer.message, state: appLock.describe() };
     });
+    // The biometric.
+    //
+    // The computer is asked what it can do before the option is offered, so
+    // a machine with no fingerprint reader is never shown a button that
+    // cannot work.
+    handle('app-lock-biometric', () => biometricCapability());
+    handle('app-lock-biometric-enable', () => enableBiometric());
+    handle('app-lock-biometric-disable', () => {
+      appLock.disableBiometric();
+      saveSettings({ appLock: { ...settings.appLock, biometric: false } });
+      publish();
+      return { ok: true, message: 'The biometric is off.', state: appLock.describe() };
+    });
+    handle('app-lock-biometric-unlock', () => unlockWithBiometric());
     handle('capture-cameras', async (key, kind) => cameraList(requireDevice(key, kind)));
     handle('game-profiles', () => gameProfiles.list());
     handle('game-profile', (packageName) => gameProfiles.ensure(packageName));

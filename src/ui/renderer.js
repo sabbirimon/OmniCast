@@ -747,6 +747,9 @@ function settingsForm() {
     + '<div class="settings-save action-row"><span id="settings-status" role="status">Saved defaults</span><button class="button primary" type="submit">Save settings</button>'
     + '<button class="button secondary" id="restore-settings" type="button">Restore defaults</button></div>';
   themeSwatches();
+  // The kind of the secret decides whether the grid of dots is shown or the
+  // field of digits is, so the card is put right after it is built.
+  applyLockKind();
 }
 
 // The swatches of the accent colours.
@@ -837,6 +840,10 @@ function themeSection() {
 // The secret is never in the form. It is typed into the field, sent to the
 // main process, and forgotten: the main process holds the hash of it, and
 // the page never sees the hash.
+//
+// A pattern is drawn, not typed, so there is a grid of nine dots here too.
+// The drawn pattern is held in the page until the button is pressed, and it
+// is sent as the dots it touches.
 function appLockSection() {
   const saved = state.settings?.appLock || {};
   const lock = state.appLock || {};
@@ -854,6 +861,11 @@ function appLockSection() {
     + (minute < 60 ? minute + ' minute' + (minute === 1 ? '' : 's') : minute / 60 + ' hour' + (minute === 60 ? '' : 's'))
     + '</option>').join('');
   const on = lock.enabled || saved.enabled;
+  // The biometric is only offered where the computer can do one. A machine
+  // with no fingerprint reader is not shown a button that cannot work.
+  const bio = state.appLockBiometric || { available: false, label: '' };
+  const bioOn = Boolean(bio.available && lock.biometric);
+  const canSetBiometric = Boolean(bio.available) && !bioOn;
   return '<section class="guide-card" id="app-lock-settings"><h2>App lock</h2>'
     + '<p>' + (on
       ? 'OmniCast is locked. The lock asks for your secret before it shows the phones, and nothing else works until it does.'
@@ -863,18 +875,186 @@ function appLockSection() {
     + '<label>Ask for it<select name="appLockMode">' + modeChoices + '</select></label>'
     + '<label>After being left alone for<select name="appLockIdleMinutes">' + minuteChoices + '</select></label>'
     + '</div>'
-    + '<label>New secret<input name="appLockSecret" type="password" inputmode="numeric" autocomplete="new-password" spellcheck="false" placeholder="'
+    + '<label id="app-lock-secret-label">New secret<input name="appLockSecret" type="password" inputmode="numeric" autocomplete="new-password" spellcheck="false" placeholder="'
     + (on ? 'Give the secret again to change it' : 'Four to eight digits') + '"></label>'
+    // The pattern is drawn on a grid of nine dots, the way an Android phone
+    // is unlocked. It is shown only when the pattern is chosen.
+    + '<div id="app-lock-pattern" class="app-lock-pattern" hidden>'
+    + '<svg id="app-lock-pattern-lines" class="lock-pattern-lines" viewBox="0 0 300 300" aria-hidden="true">'
+    + '<line id="app-lock-pattern-tail" x1="0" y1="0" x2="0" y2="0" stroke="currentColor" stroke-width="4" stroke-linecap="round" opacity="0"></line>'
+    + '</svg>'
+    + '<div id="app-lock-pattern-dots" class="lock-pattern-dots" role="group" aria-label="The dots of the pattern"></div>'
+    + '<p class="lock-note" id="app-lock-pattern-note">Draw the pattern to set it.</p>'
+    + '</div>'
     + '<div class="action-row">'
     + '<button type="button" class="button primary" id="app-lock-set">' + (on ? 'Change the secret' : 'Turn the lock on') + '</button>'
     + (on ? '<button type="button" class="button secondary" id="app-lock-now">Lock it now</button>' : '')
     + (on ? '<button type="button" class="button danger" id="app-lock-clear">Turn the lock off</button>' : '')
     + '</div>'
+    + (bio.available
+      ? '<div class="action-row" id="app-lock-biometric-row">'
+        + '<button type="button" class="button secondary" id="app-lock-biometric-toggle">'
+        + (bioOn ? 'Turn ' + bio.label + ' off' : 'Use ' + bio.label + ' as well') + '</button>'
+        + '<p class="lock-note">' + (bioOn
+          ? bio.label + ' opens the lock as well as the secret.'
+          : 'This computer can use ' + bio.label + '. It will open the lock as well as the secret.') + '</p>'
+        + '</div>'
+      : '')
     + '<p id="app-lock-status" role="status" aria-live="polite"></p>'
     + '<p>A PIN is four to eight digits. A pattern is drawn on a grid of nine dots and has to touch at least four of them. The secret is not written down: what is kept is a hash of it, stretched so that a list of every four-digit PIN would take too long to try.</p>'
     + '<p>If you forget the secret, you are not locked out of your own computer. Delete the file <code>app-lock.json</code> from the OmniCast folder in your user data and the lock is gone.</p>'
     + '</section>';
 }
+
+// The pattern that is drawn in the settings.
+//
+// The dots are the same nine dots of the unlock screen, and the shape is
+// held in the page until the button is pressed. It is sent as the dots it
+// touches, the way the unlock screen sends it.
+const lockPattern = {
+  dots: [],
+  drawing: false,
+};
+
+// The places of the nine dots, as a share of the size of the pad.
+const LOCK_PATTERN_PLACES = [
+  [1 / 6, 1 / 6], [1 / 2, 1 / 6], [5 / 6, 1 / 6],
+  [1 / 6, 1 / 2], [1 / 2, 1 / 2], [5 / 6, 1 / 2],
+  [1 / 6, 5 / 6], [1 / 2, 5 / 6], [5 / 6, 5 / 6],
+];
+
+// The dot in the middle of a straight line between two dots.
+function lockSkippedDot(from, to) {
+  const a = LOCK_PATTERN_PLACES[from];
+  const b = LOCK_PATTERN_PLACES[to];
+  for (let index = 0; index < 9; index += 1) {
+    if (index === from || index === to) continue;
+    const c = LOCK_PATTERN_PLACES[index];
+    const onLine = Math.abs((a[0] + b[0]) / 2 - c[0]) < 1e-6 && Math.abs((a[1] + b[1]) / 2 - c[1]) < 1e-6;
+    if (onLine) return index;
+  }
+  return null;
+}
+
+// Draw the pattern of the settings.
+function drawLockPattern() {
+  const holder = $('app-lock-pattern-dots');
+  const lines = $('app-lock-pattern-lines');
+  const tail = $('app-lock-pattern-tail');
+  if (!holder || !lines) return;
+  if (!holder.children.length) {
+    holder.replaceChildren(...Array.from({ length: 9 }, (_, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'lock-pattern-dot';
+      button.dataset.dot = String(index);
+      button.setAttribute('aria-label', 'Dot ' + (index + 1));
+      const mark = document.createElement('i');
+      button.append(mark);
+      return button;
+    }));
+  }
+  for (const line of [...lines.querySelectorAll('line[data-leg]')]) line.remove();
+  for (let index = 1; index < lockPattern.dots.length; index += 1) {
+    const from = LOCK_PATTERN_PLACES[lockPattern.dots[index - 1]];
+    const to = LOCK_PATTERN_PLACES[lockPattern.dots[index]];
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('data-leg', '1');
+    line.setAttribute('x1', String(from[0] * 300));
+    line.setAttribute('y1', String(from[1] * 300));
+    line.setAttribute('x2', String(to[0] * 300));
+    line.setAttribute('y2', String(to[1] * 300));
+    line.setAttribute('stroke', 'currentColor');
+    line.setAttribute('stroke-width', '4');
+    line.setAttribute('stroke-linecap', 'round');
+    lines.append(line);
+  }
+  if (tail) {
+    if (lockPattern.drawing && lockPattern.dots.length) {
+      const last = LOCK_PATTERN_PLACES[lockPattern.dots[lockPattern.dots.length - 1]];
+      tail.setAttribute('x1', String(last[0] * 300));
+      tail.setAttribute('y1', String(last[1] * 300));
+      tail.setAttribute('opacity', '1');
+    } else {
+      tail.setAttribute('opacity', '0');
+    }
+  }
+  for (const dot of holder.children) {
+    dot.classList.toggle('on', lockPattern.dots.includes(Number(dot.dataset.dot)));
+  }
+}
+
+// Show the pattern pad when the pattern is chosen, and hide it otherwise.
+function applyLockKind() {
+  const form = $('settings-form');
+  const kind = form?.elements.appLockKind?.value || 'pin';
+  const panel = $('app-lock-pattern');
+  const field = form?.elements.appLockSecret;
+  const label = $('app-lock-secret-label');
+  const isPattern = kind === 'pattern';
+  if (panel) panel.hidden = !isPattern;
+  if (label) label.hidden = isPattern;
+  if (field) field.hidden = isPattern;
+  if (!isPattern) {
+    lockPattern.dots = [];
+    lockPattern.drawing = false;
+  }
+  drawLockPattern();
+}
+
+// The dot the pointer is over, or nothing.
+//
+// The unlock screen has nine dots as well, and they carry the same mark, so
+// the grid of the settings is named here. A dot of the lock screen is never
+// taken for a dot of the settings.
+function lockDotAt(event) {
+  const dot = event.target.closest('#app-lock-pattern-dots [data-dot]');
+  if (!dot) return null;
+  const index = Number(dot.dataset.dot);
+  if (!Number.isInteger(index) || index < 0 || index > 8) return null;
+  return index;
+}
+
+// The pattern of the settings is drawn the way the one of the unlock screen
+// is drawn: the pointer goes down on a dot, and the dots it passes over are
+// put in the shape.
+document.addEventListener('pointerdown', (event) => {
+  const holder = $('app-lock-pattern-dots');
+  if (!holder || holder.hidden) return;
+  if (!holder.contains(event.target)) return;
+  const index = lockDotAt(event);
+  if (index === null) return;
+  event.preventDefault();
+  lockPattern.drawing = true;
+  lockPattern.dots = [index];
+  drawLockPattern();
+  holder.setPointerCapture?.(event.pointerId);
+});
+
+document.addEventListener('pointermove', (event) => {
+  if (!lockPattern.drawing) return;
+  const index = lockDotAt(event);
+  if (index === null || lockPattern.dots.includes(index)) return;
+  const last = lockPattern.dots[lockPattern.dots.length - 1];
+  const skipped = lockSkippedDot(last, index);
+  if (skipped !== null && !lockPattern.dots.includes(skipped)) lockPattern.dots.push(skipped);
+  lockPattern.dots.push(index);
+  drawLockPattern();
+});
+
+document.addEventListener('pointerup', (event) => {
+  if (!lockPattern.drawing) return;
+  lockPattern.drawing = false;
+  const index = lockDotAt(event);
+  if (index !== null && !lockPattern.dots.includes(index)) lockPattern.dots.push(index);
+  drawLockPattern();
+  const note = $('app-lock-pattern-note');
+  if (note) {
+    note.textContent = lockPattern.dots.length < 4
+      ? 'Draw a pattern of at least four dots.'
+      : 'The pattern touches ' + lockPattern.dots.length + ' dots.';
+  }
+});
 
 // Do the thing the person asked for with the lock.
 //
@@ -888,7 +1068,6 @@ async function appLockAction(which) {
   const status = $('app-lock-status');
   const field = form?.elements.appLockSecret;
   const kind = form?.elements.appLockKind?.value || 'pin';
-  const secret = field ? field.value : '';
   const say = (text) => { if (status) status.textContent = text; };
 
   if (which === 'app-lock-now') {
@@ -897,21 +1076,53 @@ async function appLockAction(which) {
     return;
   }
 
+  if (which === 'app-lock-biometric') {
+    const lock = state.appLock || {};
+    const answer = lock.biometric
+      ? await invoke(window.omni.appLockBiometricDisable())
+      : await invoke(window.omni.appLockBiometricEnable());
+    say(answer?.result?.message || '');
+    if (answer) settingsForm();
+    return;
+  }
+
   if (which === 'app-lock-clear') {
-    if (!secret) { say('Type your secret first, then turn the lock off.'); return; }
+    // The secret has to be given before the lock is turned off, so that a
+    // locked app cannot be unlocked by asking for the settings. The pattern
+    // is drawn on the grid, so it is read from there.
+    const secret = kind === 'pattern'
+      ? lockPattern.dots.join('-')
+      : (field ? field.value : '');
+    if (!secret || (kind === 'pattern' && lockPattern.dots.length < 4)) {
+      say(kind === 'pattern'
+        ? 'Draw your pattern first, then turn the lock off.'
+        : 'Type your secret first, then turn the lock off.');
+      return;
+    }
     const answer = await invoke(window.omni.appLockClear(secret));
     if (!answer) { say('That is not the right secret.'); return; }
     if (field) field.value = '';
+    lockPattern.dots = [];
+    drawLockPattern();
     say(answer.result?.message || 'The lock is off.');
     await saveAppLockChoices();
     return;
   }
 
   // The secret is set.
-  if (!secret) { say('Type a secret first.'); return; }
+  const secret = kind === 'pattern'
+    ? lockPattern.dots.join('-')
+    : (field ? field.value : '');
+  if (kind === 'pattern' && lockPattern.dots.length < 4) {
+    say('Draw a pattern of at least four dots first.');
+    return;
+  }
+  if (kind !== 'pattern' && !secret) { say('Type a secret first.'); return; }
   const answer = await invoke(window.omni.appLockSet(secret, kind));
   if (!answer) { say('That secret cannot be used.'); return; }
   if (field) field.value = '';
+  lockPattern.dots = [];
+  drawLockPattern();
   say(answer.result?.message || 'The lock is on.');
   await saveAppLockChoices();
 }
@@ -2529,11 +2740,14 @@ $('settings-form').addEventListener('input', event => {
   // The platform carries its own servers and its own note, so the card is
   // rebuilt when the platform changes.
   if (event.target.name === 'streamPlatform') refreshStreamPlatform();
+  // The kind of the secret decides whether the grid of dots is shown or the
+  // field of digits is.
+  if (event.target.name === 'appLockKind') applyLockKind();
 });
 $('settings-form').addEventListener('click', event => {
   // The lock of the app. The secret is typed into the field and sent to the
   // main process, which holds the hash of it. The page never keeps it.
-  const lockButton = event.target.closest('#app-lock-set, #app-lock-clear, #app-lock-now');
+  const lockButton = event.target.closest('#app-lock-set, #app-lock-clear, #app-lock-now, #app-lock-biometric-toggle');
   if (lockButton) {
     void appLockAction(lockButton.id);
     return;

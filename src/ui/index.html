@@ -861,6 +861,12 @@
       <p class="lock-note">Draw the pattern to unlock.</p>
     </div>
 
+    <!-- The biometric. It is only shown when the computer can do one and the
+         lock has a master secret for it to open. -->
+    <div id="lock-biometric" class="lock-biometric" hidden>
+      <button type="button" class="button secondary" id="lock-biometric-button">Use the biometric</button>
+    </div>
+
     <p id="lock-message" class="lock-message" role="status" aria-live="polite"></p>
     <p id="lock-wait" class="lock-message" role="status" aria-live="polite" hidden></p>
   </div>

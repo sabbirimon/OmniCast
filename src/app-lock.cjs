@@ -33,6 +33,15 @@ const path = require('node:path');
 // The kinds of lock the app offers.
 const LOCK_KINDS = ['pin', 'pattern'];
 
+// The kinds of secret, and what the page shows for each.
+const KIND_LABELS = { pin: 'PIN', pattern: 'Pattern' };
+
+// The kinds of secret, and what the page shows for each.
+const MODE_LABELS = {
+  launch: 'Every time the app is opened',
+  idle: 'After the app has been left alone',
+};
+
 // The ways the lock can be used.
 //
 //   launch   the app asks for the secret every time it is opened
@@ -86,6 +95,8 @@ function defaults() {
     // How long the app may be left alone, in minutes. Zero means it never
     // asks on its own.
     idleMinutes: 5,
+    // Whether the biometric opens the lock as well.
+    biometric: false,
   };
 }
 
@@ -105,6 +116,7 @@ function normalizeAppLock(options = {}) {
     kind,
     mode,
     idleMinutes: IDLE_MINUTES.includes(idleMinutes) ? idleMinutes : base.idleMinutes,
+    biometric: typeof options.biometric === 'boolean' ? options.biometric : base.biometric,
   };
 }
 
@@ -156,18 +168,37 @@ function isRun(text) {
 }
 
 /**
+ * The dots of a pattern, whatever shape it arrives in.
+ *
+ * A pattern may arrive as the list of the dots that were touched, or as the
+ * string of those dots with dashes between them. The list is what the person
+ * drew, and the string is what travels over the wire, so both are the same
+ * pattern and both are accepted.
+ *
+ * @param {number[]|string} pattern the pattern
+ * @return {number[]} the dots it touches, or an empty list when it is not one
+ */
+function patternDots(pattern) {
+  if (Array.isArray(pattern)) return pattern.map(Number);
+  const text = String(pattern ?? '').trim();
+  if (!text) return [];
+  if (!/^\d+(-\d+)*$/.test(text)) return [];
+  return text.split('-').map(Number);
+}
+
+/**
  * Check that a pattern is one that may be used.
  *
  * A pattern is a list of dot numbers, from zero to eight. The dots may not
  * be the same dot twice, because a line that goes back to the same dot says
  * nothing about the shape.
  *
- * @param {number[]} pattern the dots that were touched
+ * @param {number[]|string} pattern the dots that were touched
  * @return {string} the reason it cannot be used, or an empty string when it
  *   can
  */
 function patternProblem(pattern) {
-  const list = Array.isArray(pattern) ? pattern.map(Number) : [];
+  const list = patternDots(pattern);
   if (!list.length) return 'Draw a pattern first.';
   if (list.some((dot) => !Number.isInteger(dot) || dot < 0 || dot >= PATTERN_DOTS)) {
     return 'The pattern touches a dot that does not exist.';
@@ -189,6 +220,70 @@ function hashSecret(secret, kind = 'pin') {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.pbkdf2Sync(String(secret), salt, ROUNDS, 32, 'sha256');
   return { salt, hash: derived.toString('hex'), rounds: ROUNDS, kind };
+}
+
+/**
+ * A master secret.
+ *
+ * The master secret is what the lock really keeps. The PIN or the pattern
+ * the person chose is checked against it, and so is the biometric, so the
+ * two are two keys to the same door rather than two doors.
+ *
+ * @return {string} the secret, as text
+ */
+function newMasterSecret() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+/**
+ * The hash of the master secret.
+ *
+ * @param {string} master the master secret
+ * @return {object} the hash, the salt and the number of rounds
+ */
+function hashMaster(master) {
+  return hashSecret(master, 'master');
+}
+
+/**
+ * The secret that a typed PIN or a drawn pattern turns into.
+ *
+ * The typed secret is not kept as it is. It is put through a stretch of its
+ * own, so that the file on the disk does not hold the PIN in any form, and so
+ * that the PIN and the biometric can be two keys to the same door: the typed
+ * secret and the master secret both have to produce the same master.
+ *
+ * The stretch is one way only, so there is no way back from a master to the
+ * PIN that opened it.
+ *
+ * @param {string} secret the number or the shape that was typed
+ * @return {string} the master secret that goes with it
+ */
+function masterFromSecret(secret) {
+  return crypto.pbkdf2Sync(String(secret ?? ''), MASTER_STRETCH_SALT, MASTER_STRETCH_ROUNDS, 32, 'sha256')
+    .toString('hex');
+}
+
+// The salt and the number of rounds of the stretch that turns a typed secret
+// into a master secret.
+//
+// The salt is the same for everybody, on purpose: the master has to be the
+// same every time the person types their PIN, so it cannot depend on
+// anything that is kept per lock. The stretch is what the file on the disk
+// does not show: what is written is a hash of the master, and the master is
+// a stretch of the PIN that no file holds.
+const MASTER_STRETCH_SALT = 'omnicast-app-lock-master-v1';
+const MASTER_STRETCH_ROUNDS = 120_000;
+
+/**
+ * Whether a master secret matches a stored hash.
+ *
+ * @param {string} master the master secret
+ * @param {object} stored what was written to the disk
+ * @return {boolean} true when the secret is the right one
+ */
+function matchesMaster(master, stored) {
+  return matchesSecret(String(master ?? ''), stored);
 }
 
 /**
@@ -234,7 +329,8 @@ function matchesSecret(secret, stored) {
  */
 function secretText(secret, kind) {
   if (kind === 'pattern') {
-    if (Array.isArray(secret)) return secret.map(Number).join('-');
+    const dots = patternDots(secret);
+    if (dots.length) return dots.join('-');
     return String(secret ?? '');
   }
   return String(secret ?? '');
@@ -260,6 +356,12 @@ class AppLock {
     this.settings = defaults();
     // The stored secret, or nothing when there is none.
     this.stored = null;
+    // The master secret, when the lock has one. It is the thing the PIN and
+    // the biometric both open.
+    this.master = null;
+    // The master secret itself, in the memory of the app, when it is known.
+    // It is never written to the disk: only its hash is.
+    this.masterSecret = null;
     // Whether the app is unlocked right now.
     this.unlocked = true;
     // The wrong tries, and the time the lock started waiting.
@@ -277,6 +379,7 @@ class AppLock {
    */
   load() {
     this.stored = null;
+    this.master = null;
     this.settings = defaults();
     if (!this.file || !fs.existsSync(this.file)) return this.settings;
     let data;
@@ -294,6 +397,14 @@ class AppLock {
     } else if (!data.secret || typeof data.secret.hash !== 'string') {
       this.settings.enabled = false;
     }
+    // The master secret is kept only when the file holds its hash. The
+    // secret itself lives in the operating system's store, not here.
+    if (data.master && typeof data.master.hash === 'string' && data.master.sealed) {
+      this.master = data.master;
+    } else {
+      this.master = null;
+      this.settings.biometric = false;
+    }
     this.lastUsed = Number(data.lastUsed) || 0;
     return this.settings;
   }
@@ -309,6 +420,7 @@ class AppLock {
     const data = {
       settings: this.settings,
       secret: this.stored,
+      master: this.master,
       lastUsed: this.lastUsed,
     };
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -357,7 +469,12 @@ class AppLock {
   setSecret(secret, kind = this.settings.kind) {
     const problem = kind === 'pattern' ? patternProblem(secret) : pinProblem(secret);
     if (problem) return problem;
-    this.stored = hashSecret(secretText(secret, kind), kind);
+    // What is kept is the hash of the master secret, and the master secret is
+    // a stretch of what was typed. The typed secret and the biometric are two
+    // keys to the same door: both of them have to produce the same master.
+    const master = masterFromSecret(secretText(secret, kind));
+    this.stored = hashSecret(master, 'master');
+    this.masterSecret = master;
     this.settings.kind = kind;
     this.settings.enabled = true;
     this.unlocked = true;
@@ -376,6 +493,9 @@ class AppLock {
   clearSecret(secret) {
     if (!this.stored) {
       this.settings.enabled = false;
+      this.settings.biometric = false;
+      this.master = null;
+      this.masterSecret = null;
       this.save();
       return '';
     }
@@ -384,11 +504,83 @@ class AppLock {
     if (!this.matches(secret).ok) return 'That is not the right secret.';
     this.stored = null;
     this.settings.enabled = false;
+    this.settings.biometric = false;
+    this.master = null;
+    this.masterSecret = null;
     this.unlocked = true;
     this.tries = 0;
     this.waitingUntil = 0;
     this.save();
     return '';
+  }
+
+  /**
+   * Turn the biometric on.
+   *
+   * The master secret is put in the store of the operating system, sealed by
+   * it, and only its hash is written in the lock's own file. The store only
+   * gives it back when the computer is satisfied the person is the one who
+   * is logged in.
+   *
+   * @param {string} sealed the master secret, encrypted by the operating
+   *   system
+   * @return {string} the reason it cannot be turned on, or an empty string
+   *   when it was
+   */
+  enableBiometric(sealed) {
+    if (!this.stored) return 'Give a secret first, then turn the biometric on.';
+    if (!sealed) return 'The computer did not keep the secret.';
+    this.master = { sealed: String(sealed), hash: hashMaster(this.masterSecret || '').hash };
+    this.settings.biometric = true;
+    this.save();
+    return '';
+  }
+
+  /**
+   * Turn the biometric off, and forget the sealed master secret.
+   *
+   * The secret that was typed is still the way in: the lock keeps working,
+   * and only the biometric is taken away.
+   */
+  disableBiometric() {
+    this.settings.biometric = false;
+    this.master = null;
+    this.save();
+    return '';
+  }
+
+  /**
+   * Open the lock with the master secret the biometric gave back.
+   *
+   * The master secret is checked against the same hash the typed secret is
+   * checked against, so it is the same door with a second key.
+   *
+   * @param {string} master the master secret, from the store of the operating
+   *   system
+   * @return {object} whether it was right, and what to tell the person
+   */
+  unlockWithMaster(master) {
+    if (!this.stored) return { ok: false, message: 'No secret has been set.', tries: this.tries };
+    const wait = this.waitRemaining();
+    if (wait > 0) {
+      return { ok: false, message: 'Too many wrong tries. Try again in ' + Math.ceil(wait / 1000) + ' seconds.',
+        tries: this.tries, wait };
+    }
+    if (master && matchesSecret(String(master), this.stored)) {
+      this.tries = 0;
+      this.waitingUntil = 0;
+      this.unlocked = true;
+      this.lastUsed = this.now();
+      this.save();
+      return { ok: true, message: 'Unlocked.', tries: 0 };
+    }
+    this.tries += 1;
+    if (this.tries >= ATTEMPTS_BEFORE_WAIT) {
+      this.waitingUntil = this.now() + WAIT_AFTER_TRIES;
+      this.tries = 0;
+    }
+    const left = Math.max(0, ATTEMPTS_BEFORE_WAIT - this.tries);
+    return { ok: false, message: 'That is not the right secret.', tries: this.tries, left, wait: this.waitRemaining() };
   }
 
   /**
@@ -407,8 +599,12 @@ class AppLock {
       return { ok: false, message: 'Too many wrong tries. Try again in ' + Math.ceil(wait / 1000) + ' seconds.',
         tries: this.tries, wait };
     }
+    // The typed secret is turned into a master secret, and the master secret
+    // is checked against the hash that is kept. The biometric hands back the
+    // master secret itself, so the two are two keys to the same door.
     const text = secretText(secret, this.settings.kind);
-    if (matchesSecret(text, this.stored)) {
+    const master = text === this.masterSecret ? text : masterFromSecret(text);
+    if (master && matchesSecret(master, this.stored)) {
       this.tries = 0;
       this.waitingUntil = 0;
       this.unlocked = true;
@@ -460,6 +656,8 @@ class AppLock {
       idleMinutes: this.settings.idleMinutes,
       locked: this.isLocked(),
       hasSecret: Boolean(this.stored),
+      hasMaster: Boolean(this.master),
+      biometric: this.settings.biometric && Boolean(this.master),
       tries: this.tries,
       wait: this.waitRemaining(),
     };
@@ -469,6 +667,8 @@ class AppLock {
 module.exports = {
   LOCK_KINDS,
   LOCK_MODES,
+  KIND_LABELS,
+  MODE_LABELS,
   IDLE_MINUTES,
   PATTERN_DOTS,
   PATTERN_MINIMUM,
@@ -480,9 +680,14 @@ module.exports = {
   normalizeAppLock,
   pinProblem,
   patternProblem,
+  patternDots,
   isRun,
   hashSecret,
   matchesSecret,
   secretText,
+  newMasterSecret,
+  hashMaster,
+  matchesMaster,
+  masterFromSecret,
   AppLock,
 };
