@@ -310,7 +310,7 @@ async function packagePlatform(target) {
       asar: true, prune: false,
       icon: platform === 'linux' ? undefined : path.join(root, 'assets', 'omnicast.' + (platform === 'darwin' ? 'icns' : 'ico')),
       extendInfo: {
-        NSCameraUsageDescription: 'OmniCast uses your selected video input for HDMI capture or scanning Android debugging QR codes.',
+        NSCameraUsageDescription: 'OmniCast uses your selected video input for video capture or scanning Android debugging QR codes.',
         // The words the operating system shows for the app, and the words a
         // search engine reads from the bundle. They are the same as the ones
         // on the page, so the app and the site say one thing.

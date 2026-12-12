@@ -80,6 +80,7 @@ dialog{padding:21px;width:min(440px,calc(100vw - 40px));border:1px solid #405b63
    only the controls that belong to it. The chosen card is the accent
    coloured one, so the choice is visible and not only in the radio button. */
 .wide-dialog{width:min(560px,calc(100vw - 40px))}
+.capture-routes{margin:9px 0;padding-left:18px;font-size:12px;line-height:1.55;color:var(--muted)}.capture-routes li{margin-bottom:5px}.capture-routes b{color:var(--text)}
 .source-cards{display:grid;gap:10px;margin:14px 0}
 .source-card{border:1px solid var(--line);border-radius:12px;background:#152229;padding:13px;display:grid;gap:11px}
 .source-card[hidden]{display:none}

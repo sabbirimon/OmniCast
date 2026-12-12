@@ -154,7 +154,7 @@ let window;
 let tools;
 const hdmiRecorder = require('./hdmi-recorder.cjs').createHdmiRecorder(async () => {
   const answer = await dialog.showSaveDialog(window, {
-    title: 'Record HDMI video', defaultPath: 'OmniCast-HDMI.webm',
+    title: 'Record video', defaultPath: 'OmniCast-capture.webm',
     filters: [{ name: 'WebM video', extensions: ['webm'] }],
   });
   return answer.canceled ? null : answer.filePath;

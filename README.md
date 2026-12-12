@@ -209,15 +209,15 @@ On the AQUOS R7, **Safe mode…** can open the phone’s power menu. Touch and h
 
 **Mobile hotspots.** USB mirroring works while either device uses mobile data. For Wi-Fi handoff or LAN screen sharing, the devices must be able to reach each other. Connect both to the same hotspot with communication between clients enabled, or keep using USB. Separate hotspots and isolated clients can still time out even when Android displays a valid wireless debugging address.
 
-## USB-C displays and HDMI capture
+## USB-C displays and video capture
 
 For an AQUOS R7, connect a USB-C video adapter to the phone and an HDMI monitor or capture card to the adapter. Pair OmniCast over Wi-Fi first if the adapter will occupy the phone’s USB-C port. A direct USB data connection to a computer or another phone supports normal ADB mirroring. Physical video output requires a compatible video sink. [Sharp’s supported phones and adapters](https://k-tai.sharp.co.jp/appli/useful/photo/01tv.html)
 
 - **Use a USB data cable without an adapter.** In Studio, open **Devices → External display** and select **Phone screen** to capture what you see on the phone. Choose **Create USB/Wi-Fi display** for an independent app display. Select its resolution and start it with Android Settings or the secondary launcher, then view or record it. Android removes the created display when the session ends. These options also work over an authorized Wi-Fi connection.
-- **View or record a wired display in Studio.** In the same picker, refresh the list and select the wired display Android reports. If Android duplicates its main screen without exposing a separate display, use **Phone screen** or capture the HDMI signal with a card.
+- **View or record a wired display in Studio.** In the same picker, refresh the list and select the wired display Android reports. If Android duplicates its main screen without exposing a separate display, use **Phone screen** or capture the signal with a card.
 - **Check the output from the phone.** Install OmniCast Mobile on the source phone and open **This phone → Wired display output**. Select a presentation display to show color bars. Studio can also request the test over an authorized ADB connection. Stop the test to resume normal display content.
 - **View it from another Android phone.** After connecting via USB or Wi-Fi, choose **Mirror phone screen**, **Create desktop** at 720p or 1080p, or a connected **Wired output**. A new desktop opens an app picker. During a stream, **Choose screen** switches sources and **Open app on desktop** launches another app on the separate display.
-- **Capture what reaches the HDMI cable.** Connect the adapter’s HDMI output to a USB video capture card on the computer. In Studio, open **HDMI capture card**, select the card, and start preview. Choose **Record video** to save a video-only WebM. This path works independently of ADB.
+- **Capture a phone without ADB.** Open **Video capture** in Studio and choose any video input the computer reports. Two routes reach a phone: plug a USB capture device into the computer and the phone’s USB-C into it for a direct USB-C path, or connect the adapter’s HDMI output to a USB video capture card on the computer. Select the input and start preview, then choose **Record video** to save a video-only WebM. This path works independently of ADB, and it is video only — there is no way to send touches or keys back to the phone on it.
 
 ## Record a call or meeting
 
