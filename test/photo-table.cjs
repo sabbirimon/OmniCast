@@ -124,6 +124,14 @@ test('a part of the phone is not the phone', () => {
   assert.equal(showableName('Galaxy A26 5G (Back)'), false);
   assert.equal(showableName('Samsung Galaxy A30s (front)'), false);
   assert.equal(showableName('Back of the Samsung Galaxy A54 5G'), false);
+  assert.equal(showableName('Samsung Galaxy A5 (2017) (Black Sky) - Right'), false);
+});
+
+test('a picture of what the phone does is not the phone', () => {
+  // The voice assistant, and a picture of the screen of the phone.
+  assert.equal(showableName('S Voice of Samsung Galaxy Core.'), false);
+  assert.equal(showableName('Bixby on Galaxy S22'), false);
+  assert.equal(showableName('Samsung Galaxy S22 screenshot'), false);
 });
 
 test('a person with the phone is not the phone', () => {

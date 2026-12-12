@@ -200,6 +200,11 @@ function showableName(name) {
   if (/\b(?:front|back|side|rear|top|bottom|face|display|screen)\b/.test(written)) return false;
   // A file of a phone that is not the phone itself.
   if (/(?:sim|simulator|emulator|concept|render|mockup|placeholder|wallpaper|battery|charger|headphone|earbud)/.test(flat)) return false;
+  // A picture of something the phone does rather than of the phone: "S
+  // Voice of Samsung Galaxy Core" is a picture of the voice assistant, and
+  // a picture of a game or of a program that runs on the phone is a picture
+  // of the program.
+  if (/\b(?:s[\s-]?voice|bixby|assistant|screenshot|screen\s?shot|gameplay|gaming)\b/.test(written)) return false;
   // A drawing rather than a photograph of the phone.
   if (/(?:vector|illustration|drawing|sketch|clipart|svg|graphical)/.test(flat)) return false;
   // A thing in the world that is not a phone: a bridge, a locomotive, a
@@ -232,8 +237,9 @@ function showableName(name) {
   // A part of the phone rather than the phone: "Samsung Galaxy A40 –
   // Innenleben" is the phone taken apart, and "Samsung Galaxy A5 (2017)
   // (Black Sky) - Bottom" is its lower half. A person wants to see the whole
-  // phone, so a part of it is not the picture of it.
-  if (/\b(?:innenleben|interior|inside|bottom|top|detail|closeup|close|zoom|macro|interior)\b/.test(written)) return false;
+  // phone, so a part of it is not the picture of it. Every side is a part:
+  // the top, the bottom, the left, the right, the back and the front.
+  if (/\b(?:innenleben|interior|inside|bottom|top|left|right|detail|closeup|close|zoom|macro)\b/.test(written)) return false;
   // A crop of the phone: "Bagian atas Samsung galaxy A04e" is the upper part
   // of the phone. The words are in every language the photographs are made
   // in, so the English ones are given and the common ones are added.
