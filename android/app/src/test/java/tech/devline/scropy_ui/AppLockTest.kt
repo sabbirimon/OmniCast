@@ -3,6 +3,7 @@ package tech.devline.scropy_ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -247,5 +248,46 @@ class AppLockTest {
         assertEquals(AppLock.Mode.LAUNCH, AppLock.Mode.of("launch"))
         assertEquals(AppLock.Mode.IDLE, AppLock.Mode.of("idle"))
         assertEquals(AppLock.Mode.LAUNCH, AppLock.Mode.of(null))
+    }
+
+    @Test fun theKindIsTheShapeOfTheSecret() {
+        val lock = AppLockState()
+        assertEquals("", lock.setSecret("1357"))
+        assertEquals(AppLock.Kind.PIN, lock.kind)
+        assertTrue(lock.matches("1357").ok)
+
+        // A pattern is a different shape of secret, so setting one changes
+        // the kind and the old secret stops working.
+        val pattern = AppLockState()
+        assertEquals("", pattern.setSecret(listOf(0, 1, 2, 5), AppLock.Kind.PATTERN))
+        assertEquals(AppLock.Kind.PATTERN, pattern.kind)
+        assertTrue(pattern.matches(listOf(0, 1, 2, 5)).ok)
+        assertFalse(pattern.matches("0125").ok)
+    }
+
+    @Test fun theLockSurvivesTheRoundTripThroughTheStore() {
+        val lock = AppLockState()
+        assertEquals("", lock.setSecret("2468"))
+        lock.setMode(AppLock.Mode.IDLE, 15)
+        val store = lock.toStore()
+        assertTrue(store.enabled)
+        assertEquals("pin", store.kind)
+        assertEquals("idle", store.mode)
+        assertEquals(15, store.idleMinutes)
+        assertNotNull(store.stored())
+        // The secret is not in the store, only its hash.
+        assertFalse(store.hash.contains("2468"))
+        assertFalse(store.salt.contains("2468"))
+    }
+
+    @Test fun aLockReadBackFromTheStoreComesBackLocked() {
+        val lock = AppLockState()
+        lock.setSecret("2468")
+        val store = lock.toStore()
+        // The lock that comes back from the disk has not been opened yet.
+        val read = AppLockState()
+        read.restore(store.stored()!!, store.lastUsed)
+        assertTrue(read.isLocked())
+        assertTrue(read.matches("2468").ok)
     }
 }

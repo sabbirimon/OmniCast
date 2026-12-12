@@ -41,6 +41,7 @@ import tech.devline.scropy_ui.adb.AdbConnection
 import tech.devline.scropy_ui.keymap.KeyboardModel
 import tech.devline.scropy_ui.keymap.KeyboardModel.Described
 import tech.devline.scropy_ui.keymap.VirtualKeyboard
+import tech.devline.scropy_ui.lock.AppLockGate
 import tech.devline.scropy_ui.scrcpy.AudioPlayer
 import tech.devline.scropy_ui.scrcpy.ControlSender
 import tech.devline.scropy_ui.scrcpy.ScrcpySession
@@ -121,6 +122,9 @@ class StreamActivity : ComponentActivity() {
 
         setContent {
             ScropyTheme {
+                // The lock is around the whole app, so the mirror is covered
+                // by it as well.
+                AppLockGate {
                 val connection = adbConn
                 val autoWireless = remember { MobilePreferences.read(this@StreamActivity).autoWireless }
                 var wirelessOpen by remember { mutableStateOf(false) }
@@ -209,6 +213,7 @@ class StreamActivity : ComponentActivity() {
                         val sender = controlSender
                         lifecycleScope.launch(Dispatchers.IO) { sender?.launchApp(name) }
                     }, onClose = { appsOpen = false })
+                }
                 }
             }
         }

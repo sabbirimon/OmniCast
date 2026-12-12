@@ -9,6 +9,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import tech.devline.scropy_ui.lock.AppLock
+import tech.devline.scropy_ui.lock.AppLockStore
+import tech.devline.scropy_ui.lock.LockScreen
+import tech.devline.scropy_ui.lock.saveTo
+import tech.devline.scropy_ui.lock.toLock
 
 internal data class MobilePreferences(
     val autoWireless: Boolean = true,
@@ -61,12 +66,147 @@ internal fun MobileSettings(context: Context, onClose: () -> Unit) {
             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }, modifier = Modifier.fillMaxWidth()) { Text("Manage remote input plugin") }
         Text("Enable OmniCast Remote Input in Android Accessibility settings. A supported full-screen share also needs your permission for control each time.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        AppLockSettings(context)
+    }
+}
 
+/**
+ * The app lock's own settings.
+ *
+ * The lock is off until a secret is chosen, so the switch is really "is
+ * there a secret yet". Turning it on asks for the secret, and turning it
+ * off asks for the secret again — a lock that could be opened by asking
+ * for the settings would be no lock at all.
+ */
+@Composable
+private fun AppLockSettings(context: Context) {
+    var lock by remember { mutableStateOf(AppLockStore.read(context).toLock()) }
+    var pendingKind by remember { mutableStateOf(AppLock.Kind.PIN) }
+    var askKind by remember { mutableStateOf(false) }
+    var askSecret by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
+
+    Text("App lock", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+    Text("The companion mirrors another phone and can tap and type on it, so it is worth locking.", style = MaterialTheme.typography.bodySmall)
+
+    if (askKind) {
+        AlertDialog(
+            onDismissRequest = { askKind = false },
+            title = { Text("Choose the kind of lock") },
+            text = {
+                Column {
+                    AppLock.Kind.entries.forEach { kind ->
+                        TextButton(onClick = {
+                            askKind = false
+                            askSecret = true
+                            // The kind is only remembered once the secret is
+                            // accepted, so a cancelled dialog changes nothing.
+                            pendingKind = kind
+                        }, modifier = Modifier.fillMaxWidth()) { Text(kind.label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { askKind = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (askSecret) {
+        AlertDialog(
+            onDismissRequest = { askSecret = false; problem = "" },
+            title = { Text(if (pendingKind == AppLock.Kind.PATTERN) "Draw a pattern" else "Enter a PIN") },
+            text = {
+                Column {
+                    Text(
+                        if (pendingKind == AppLock.Kind.PATTERN)
+                            "Draw a shape on the grid. It has to touch at least ${AppLock.PATTERN_MINIMUM} dots."
+                        else "Four to eight digits. It cannot be the same digit over and over.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    LockScreen(kind = pendingKind, compact = true, onSecret = { secret ->
+                        val answer = lock.setSecret(secret, pendingKind)
+                        if (answer.isEmpty()) {
+                            lock.saveTo(context)
+                            askSecret = false
+                            problem = ""
+                            lock = AppLockStore.read(context).toLock()
+                        } else {
+                            problem = answer
+                        }
+                    })
+                    if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { askSecret = false; problem = "" }) { Text("Cancel") } },
+        )
+    }
+
+    if (clearing) {
+        AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("Turn the lock off") },
+            text = {
+                Column {
+                    Text("Enter the current secret to turn the lock off.", style = MaterialTheme.typography.bodySmall)
+                    LockScreen(kind = lock.kind, compact = true, onSecret = { secret ->
+                        val answer = lock.clearSecret(secret)
+                        if (answer.isEmpty()) {
+                            lock.saveTo(context)
+                            clearing = false
+                            problem = ""
+                            lock = AppLockStore.read(context).toLock()
+                        } else {
+                            problem = answer
+                        }
+                    })
+                    if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { clearing = false; problem = "" }) { Text("Cancel") } },
+        )
+    }
+
+    val hasSecret = lock.toStore().stored() != null
+    if (hasSecret) {
+        SettingSwitch("Lock the app", "Asks for the secret before the companion can be used.", true) {
+            clearing = true
+        }
+        SettingChoice("Kind of lock", lock.kind.ordinal,
+            AppLock.Kind.entries.mapIndexed { index, kind -> index to kind.label }) { index ->
+            // The kind is the shape of the secret, so changing it means
+            // giving a new secret of the new shape. The old one stops
+            // working at once, and the new one is asked for here.
+            pendingKind = AppLock.Kind.entries[index]
+            askSecret = true
+        }
+        SettingChoice("When it asks", lock.mode.ordinal,
+            AppLock.Mode.entries.mapIndexed { index, mode -> index to mode.label }) { index ->
+            lock.setMode(AppLock.Mode.entries[index], lock.idleMinutes)
+            lock.saveTo(context)
+            lock = AppLockStore.read(context).toLock()
+        }
+        if (lock.mode == AppLock.Mode.IDLE) {
+            SettingChoice("After", lock.idleMinutes,
+                AppLock.IDLE_MINUTES.map { it to "$it minute${if (it == 1) "" else "s"}" }) { minutes ->
+                lock.setMode(AppLock.Mode.IDLE, minutes)
+                lock.saveTo(context)
+                lock = AppLockStore.read(context).toLock()
+            }
+        }
+        OutlinedButton(onClick = {
+            pendingKind = lock.kind
+            askSecret = true
+        }, modifier = Modifier.fillMaxWidth()) { Text("Change the secret") }
+    } else {
+        SettingSwitch("Lock the app", "Asks for a PIN or a pattern before the companion can be used.", false) {
+            askKind = true
+        }
     }
 }
 
 @Composable
-private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -77,7 +217,7 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, onCha
 }
 
 @Composable
-private fun SettingChoice(title: String, current: Int, choices: List<Pair<Int, String>>, select: (Int) -> Unit) {
+internal fun SettingChoice(title: String, current: Int, choices: List<Pair<Int, String>>, select: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {

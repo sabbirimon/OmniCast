@@ -424,4 +424,31 @@ internal class AppLockState(
         this.mode = mode
         this.idleMinutes = if (AppLock.IDLE_MINUTES.contains(idleMinutes)) idleMinutes else 5
     }
+
+    /**
+     * Put a stored secret back into the lock.
+     *
+     * The lock comes back locked, because a lock that is read from the disk
+     * has not been opened yet.
+     */
+    fun restore(stored: AppLock.Stored, lastUsed: Long) {
+        this.stored = stored
+        this.enabled = true
+        this.unlocked = false
+        this.lastUsed = lastUsed
+        this.tries = 0
+        this.waitingUntil = 0
+    }
+
+    /** The lock as it is written to the preferences. */
+    fun toStore(): AppLockStore = AppLockStore(
+        enabled = enabled,
+        kind = kind.id,
+        mode = mode.id,
+        idleMinutes = idleMinutes,
+        salt = stored?.salt ?: "",
+        hash = stored?.hash ?: "",
+        rounds = stored?.rounds ?: AppLock.ROUNDS,
+        lastUsed = lastUsed,
+    )
 }
