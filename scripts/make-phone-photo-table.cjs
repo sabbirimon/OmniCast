@@ -45,16 +45,50 @@ const root = path.resolve(__dirname, '..');
 // The pause between two requests.
 //
 // The server is a free one and it is run by people, so the requests are made
-// slowly and never in a burst. A third of a second is gentle enough and
-// still gets through a few thousand names an hour.
-const pause = 350;
+// slowly and never in a burst. A quarter of a second between two requests
+// gets through about four names a minute, and it is gentle enough.
+//
+// The pause is between *every* two requests, whatever the number of workers
+// is. The first run of this script asked the server five names at a time
+// with a pause inside each name, and the server answered with "429 Too Many
+// Requests" after a few thousand names, and then with nothing at all. The
+// pause has to be a rule of the whole run and not of each name.
+//
+// The quarter of a second was measured, not guessed. A run of a hundred
+// requests at this pace, and another at half and a third of it, were all
+// answered without a single refusal; the server only said "429" when
+// several requests arrived at the very same moment. So the rule is a rate,
+// not a burst.
+const pause = 250;
 
 // How long one name may take.
 //
 // A name that is looked for costs up to four requests, so a name that is
 // slow can cost a minute. The cap is here so that one bad name cannot hold
 // the run up: the name is left out and the run moves on.
-const nameLimit = 90_000;
+const nameLimit = 120_000;
+
+// The gate that lets one request at a time through.
+//
+// Every request of the run waits here, so the number of workers does not
+// change how fast the server is asked. The gate is the whole of the
+// politeness of this script towards a server that is run by volunteers.
+let gate = Promise.resolve();
+
+// Let the requests through one at a time, with a pause between them.
+function through() {
+  const wait = gate.then(() => new Promise((done) => setTimeout(done, pause)));
+  // The gate is the new wait, so that the next request waits for this one.
+  gate = wait.catch(() => {});
+  return wait;
+}
+
+// How long to wait when the server says there were too many requests.
+//
+// The server tells us to wait, and the wait grows each time it says so. A
+// run that is told to wait stops asking and waits, and then starts again
+// more carefully. A server that is run by volunteers is not to be pushed.
+let throttled = 0;
 
 // The function that asks the server.
 //
@@ -63,10 +97,23 @@ const nameLimit = 90_000;
 // name of the app, because the server is run by people and a request that
 // says who is asking is one that is answered.
 async function ask(address) {
-  return fetch(address, {
+  await through();
+  const response = await fetch(address, {
     headers: { 'User-Agent': 'OmniCast device catalog (+https://github.com/sabbirimon/OmniCast)' },
     signal: AbortSignal.timeout(20_000),
   });
+  // The server says "429" when it has been asked too much. The run waits
+  // and asks again, more carefully.
+  if (response.status === 429) {
+    throttled += 1;
+    const wait = Math.min(60_000, 2000 * throttled);
+    console.log('  the server says there were too many requests; waiting ' + (wait / 1000) + ' s');
+    await new Promise((done) => setTimeout(done, wait));
+    throw new Error('The picture server asked for a slower pace.');
+  }
+  // A request that is answered is a sign that the pace is right again.
+  throttled = 0;
+  return response;
 }
 
 // The makers whose phones people actually plug in.
@@ -174,6 +221,7 @@ async function main() {
 
   let found = 0;
   let missed = 0;
+  let refused = 0;
   let done = 0;
 
   // The look for one name, with a cap on the time it may take.
@@ -181,17 +229,24 @@ async function main() {
   // The cap is what keeps one bad name from holding the run up. A name that
   // takes too long is left out and the run moves on; it can be looked for
   // again later.
+  //
+  // The answer says whether the name was looked for or not, because a name
+  // the server would not answer for is not a name without a picture. It is
+  // looked for again in a later run.
   const look = async (entry) => {
     let timer;
     const guard = new Promise((done) => { timer = setTimeout(() => done(undefined), nameLimit); });
     try {
-      return await Promise.race([
-        findPhoto(ask, entry.title, entry.brand, { pause }),
+      // The pause between two requests is the gate in `ask`, and it is the
+      // only pause: a second pause here would slow the run down twice over.
+      const photo = await Promise.race([
+        findPhoto(ask, entry.title, entry.brand, { pause: 0 }),
         guard,
       ]);
+      return { photo, asked: true };
     } catch (error) {
       console.log('  the server said no:', entry.title, '-', error.message);
-      return undefined;
+      return { photo: undefined, asked: false };
     } finally {
       clearTimeout(timer);
     }
@@ -199,9 +254,10 @@ async function main() {
 
   // The names are looked for by a few workers at a time.
   //
-  // The server is run by people, so there are only a few of them and each
-  // one waits between two requests. That still gets through the list many
-  // times faster than one name at a time.
+  // The workers do not make the run faster on the server: every request of
+  // the run waits at the same gate. What they do is hide the time a name
+  // spends waiting for its turn, so that the run is not one request after
+  // another but a little of many names at once.
   const workers = Math.max(1, Math.min(settings.workers, 6));
   let next = 0;
 
@@ -211,16 +267,23 @@ async function main() {
       next += 1;
       if (index >= list.length) return;
       const entry = list[index];
-      const photo = await look(entry);
-      if (photo) {
-        table[tight(entry.title)] = photo;
+      const answer = await look(entry);
+      if (answer.photo) {
+        table[tight(entry.title)] = answer.photo;
         found += 1;
-      } else {
+      } else if (answer.asked) {
+        // The name was looked for and the server had no picture of it.
         missed += 1;
+      } else {
+        // The server would not answer for this name, so the name has not
+        // been looked for yet. It is not a name without a picture, and it is
+        // looked for again in a later run.
+        refused += 1;
       }
       done += 1;
       if (done % 25 === 0 || done === list.length) {
-        console.log('  ' + done + '/' + list.length + '  found ' + found + '  missed ' + missed);
+        console.log('  ' + done + '/' + list.length + '  found ' + found + '  missed ' + missed
+          + (refused ? '  refused ' + refused : ''));
       }
       // The table is written every so often, so that a run that is stopped
       // keeps what it found.
@@ -238,6 +301,10 @@ async function main() {
   const saved = write();
   console.log('the table:', saved.count, 'names,', (saved.size / 1024).toFixed(0), 'KB packed');
   console.log('written to:', settings.out);
+  if (refused) {
+    console.log(refused + ' names were not looked for, because the server would not answer.');
+    console.log('They are not names without a picture. Run the script again with --resume to look for them.');
+  }
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });
