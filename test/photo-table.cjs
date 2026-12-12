@@ -32,6 +32,21 @@ test('a picture with a licence that allows it is kept', () => {
   assert.equal(photo.author, 'Photographer');
 });
 
+test('the address of the licence is always https', () => {
+  // Commons gives the address of a licence with http as well as with https,
+  // and the app only opens a licence over https. An http address would leave
+  // the credit with no link at all.
+  const photo = licensedPhoto(commonsFile({
+    extmetadata: {
+      LicenseShortName: { value: 'CC BY-SA 3.0' },
+      LicenseUrl: { value: 'http://creativecommons.org/licenses/by-sa/3.0/' },
+      Artist: { value: 'Photographer' },
+    },
+  }));
+  assert.ok(photo, 'the picture was refused over the address of its licence.');
+  assert.equal(photo.licenseUrl, 'https://creativecommons.org/licenses/by-sa/3.0/');
+});
+
 test('a picture whose licence does not allow it is refused', () => {
   const licence = (value) => commonsFile({
     extmetadata: { LicenseShortName: { value }, LicenseUrl: { value: '' }, Artist: { value: 'Photographer' } },
@@ -112,6 +127,32 @@ test('a thing in the world is not a phone', () => {
   assert.equal(showableName('Locomotive TEM2M-063 2006 G2'), false);
   assert.equal(showableName('D cursiva'), false);
   assert.equal(showableName('Samsung Galaxy S24'), true);
+});
+
+test('a car is not a phone, however the make is written', () => {
+  // "Phantom6" is a phone of the catalogue, and the file of a Rolls-Royce
+  // Phantom 6 was found for it. The make is written without a space and
+  // joined to the model, with a space, and with a mark between the words.
+  assert.equal(showableName('RollsRoycePhantom6.JPG'), false);
+  assert.equal(showableName('Rolls-Royce Phantom 6'), false);
+  assert.equal(showableName('MercedesBenzW123.JPG'), false);
+  assert.equal(showableName('Aston Martin DB11'), false);
+  // The phone is still the phone.
+  assert.equal(showableName('Samsung Galaxy A02'), true);
+  assert.equal(showableName('Xiaomi Redmi Note 13 Pro'), true);
+});
+
+test('a phone whose name is also the name of a car is still a phone', () => {
+  // "Mini" and "Smart" are the names of cars and are also the names of many
+  // phones. A rule that refused them would have taken ten good pictures out
+  // of the table for one bad one.
+  assert.equal(showableName('Samsung Galaxy Mini'), true);
+  assert.equal(showableName('Samsung Galaxy S5 Mini'), true);
+  assert.equal(showableName('Infinix Smart 4 Plus'), true);
+  assert.equal(showableName('Smart 3'), true);
+  assert.equal(showableName('realme Smart TV'), true);
+  assert.equal(showableName('Honor 400 Smart'), true);
+  assert.equal(showableName('SmartWatch 3'), true);
 });
 
 test('a part of the phone is not the phone', () => {

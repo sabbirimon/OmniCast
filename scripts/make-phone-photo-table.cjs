@@ -42,6 +42,25 @@ const { findPhoto, nameRank, showableName, tight } = require('../src/photo-searc
 
 const root = path.resolve(__dirname, '..');
 
+// Whether the credit of a picture is one the app may show.
+//
+// A credit is sound when it names the licence, when the licence is one that
+// allows the picture to be shown, and when the address of the licence is one
+// the app can open. The address has to be https, because the app only opens a
+// licence over https, and Commons gives the address sometimes with http.
+//
+// @param {object} photo the row of the table
+// @return {boolean} true when the credit may be shown
+function creditIsSound(photo) {
+  if (!photo || !photo.file || !photo.license) return false;
+  if (!/^(?:Public domain|CC0|CC BY(?:-SA)? [\d.]+)/i.test(photo.license)) return false;
+  if (/^CC BY/i.test(photo.license)) {
+    if (!photo.author) return false;
+    if (!/^https:\/\/creativecommons\.org\//i.test(photo.licenseUrl || '')) return false;
+  }
+  return true;
+}
+
 // The pause between two requests.
 //
 // The server is a free one and it is run by people, so the requests are made
@@ -218,7 +237,8 @@ async function main() {
   for (const entry of wanted) {
     const photo = table[tight(entry.title)];
     if (!photo) continue;
-    if (showableName(photo.file || '') && nameRank(photo.file || '', entry.title, entry.brand) < 9) continue;
+    if (showableName(photo.file || '') && nameRank(photo.file || '', entry.title, entry.brand) < 9
+      && creditIsSound(photo)) continue;
     delete table[tight(entry.title)];
     dropped += 1;
   }

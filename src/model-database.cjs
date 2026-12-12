@@ -111,7 +111,9 @@ function licensedPhoto(photo) {
   const url = photo.thumburl || photo.url;
   const metadata = photo.extmetadata;
   const license = metadata?.LicenseShortName?.value || '';
-  const licenseUrl = metadata?.LicenseUrl?.value || '';
+  // The address of the licence is made https, because the app only opens a
+  // licence over https and Commons gives the address sometimes with http.
+  const licenseUrl = (metadata?.LicenseUrl?.value || '').replace(/^http:\/\//i, 'https://');
   const author = (metadata?.Artist?.value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
   if (!safeIncludes(['thumb.wikimedia.org', 'upload.wikimedia.org'], url)
     || !safeIncludes(['commons.wikimedia.org'], photo.descriptionurl)

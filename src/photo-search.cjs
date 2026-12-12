@@ -58,7 +58,12 @@ function licensedPhoto(photo) {
   const url = photo.thumburl || photo.url;
   const metadata = photo.extmetadata || {};
   const license = metadata.LicenseShortName?.value || '';
-  const licenseUrl = metadata.LicenseUrl?.value || '';
+  // The address of the licence is written down as it comes, and Commons gives
+  // it sometimes with http and sometimes with https. The app only opens a
+  // licence over https, so an http address would leave the credit with no
+  // link at all. The address is made https here, once, so that every place
+  // that shows the credit has one that works.
+  const licenseUrl = (metadata.LicenseUrl?.value || '').replace(/^http:\/\//i, 'https://');
   const author = (metadata.Artist?.value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   if (!['thumb.wikimedia.org', 'upload.wikimedia.org'].includes(host(url))) return undefined;
   if (host(photo.descriptionurl) !== 'commons.wikimedia.org') return undefined;
@@ -219,6 +224,42 @@ function showableName(name) {
     'postcard', 'poster', 'map', 'plan', 'plate', 'engraving', 'lithograph', 'painting',
   ]);
   if (words.some((word) => things.has(word))) return false;
+  // The make of a car is a thing in the world as well. The make is often
+  // written without a space and joined to the model: "RollsRoycePhantom6"
+  // is one word and not two, so the make is looked for at the front of a
+  // word as well as being a word of its own.
+  //
+  // The list holds only the makes whose name is not also the name of a
+  // phone or a part of one. "Mini" and "Smart" are the names of cars and
+  // are also the names of many phones — "Galaxy Mini", "Infinix Smart 4
+  // Plus" — so they are not in the list, and a file with one of them in it
+  // is a phone.
+  const makers = new Set([
+    'rollsroyce', 'mercedesbenz', 'bentley', 'bugatti', 'ferrari', 'porsche',
+    'lamborghini', 'astonmartin', 'maserati', 'jaguar', 'landrover', 'volkswagen',
+    'audi', 'bmw', 'toyota', 'honda', 'nissan', 'mazda', 'subaru', 'suzuki', 'hyundai',
+    'kia', 'ford', 'chevrolet', 'chevy', 'cadillac', 'dodge', 'chrysler', 'tesla', 'volvo',
+    'fiat', 'opel', 'peugeot', 'renault', 'citroen', 'skoda', 'daewoo', 'ssangyong',
+    'jeep', 'dacia', 'lada', 'trabant', 'wartburg',
+  ]);
+  if (words.some((word) => {
+    if (makers.has(word)) return true;
+    // The make at the front of the word, as "rollsroycephantom" is.
+    for (const maker of makers) {
+      if (word.length > maker.length && word.startsWith(maker)) return true;
+    }
+    return false;
+  })) return false;
+  // A make of two words, as "Rolls-Royce" or "Aston Martin", is written with
+  // a mark between the words, so the two words arrive apart. The parts are
+  // looked for together.
+  const pairs = new Set([
+    'rolls royce', 'aston martin', 'land rover', 'mercedes benz', 'alfa romeo',
+    'land rover', 'volks wagon',
+  ]);
+  for (let i = 0; i + 1 < words.length; i += 1) {
+    if (pairs.has(words[i] + ' ' + words[i + 1])) return false;
+  }
   // A letter with the name of a typeface after it: "D cursiva" is a
   // specimen of a font, and not a picture of the phone called "D".
   if (words.length > 1 && /^(?:cursiva|antiqua|italics?|bold|regular|black|roman|serif|sans|italic|bolditalic)$/.test(words[1])) return false;
