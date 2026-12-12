@@ -52,18 +52,27 @@ class ExternalDisplayActivity : ComponentActivity(), DisplayManager.DisplayListe
                             Text("Using a USB data cable?", style = MaterialTheme.typography.titleMedium)
                             Text("On the controlling computer or phone, open the display picker. Choose the phone screen to mirror it, or create a separate display for apps.")
                         } else {
-                            Text("Choose where to show the color test. Stopping it returns that display to its previous content.")
+                            Text("Choose where to show the companion. The phone keeps the picker and the control, and the display becomes a second view.")
                             for (output in outputs) {
                                 val mode = output.mode
-                                OutlinedButton(onClick = { startPattern(output.displayId) },
+                                OutlinedButton(onClick = { startHost(output.displayId) },
                                     modifier = Modifier.fillMaxWidth(), enabled = activeId != output.displayId) {
                                     Text("${output.name} · ${mode.physicalWidth} × ${mode.physicalHeight}")
                                 }
                             }
+                            HorizontalDivider()
+                            Text("Colour test", style = MaterialTheme.typography.titleMedium)
+                            Text("Shows the colour bars on a display, for checking that the cable and the monitor work.")
+                            for (output in outputs) {
+                                OutlinedButton(onClick = { startPattern(output.displayId) },
+                                    modifier = Modifier.fillMaxWidth(), enabled = activeId != output.displayId) {
+                                    Text("Test on ${output.name}")
+                                }
+                            }
                         }
                         if (message.isNotEmpty()) Text(message)
-                        if (activeId != null) OutlinedButton(onClick = { stopPattern(); message = "Test stopped." }) {
-                            Text("Stop test")
+                        if (activeId != null) OutlinedButton(onClick = { stopPattern(); message = "Stopped." }) {
+                            Text("Stop")
                         }
                         TextButton(onClick = { finish() }) { Text("Done") }
                     }
@@ -103,7 +112,7 @@ class ExternalDisplayActivity : ComponentActivity(), DisplayManager.DisplayListe
     private fun applyRequest() {
         val id = requestedId ?: return
         requestedId = null
-        startPattern(id)
+        startHost(id)
     }
 
     private fun presentationDisplays() = manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
@@ -126,6 +135,36 @@ class ExternalDisplayActivity : ComponentActivity(), DisplayManager.DisplayListe
         pattern = null
         activeId = null
         previous?.dismiss()
+        // The companion's window on the display goes with the picker.
+        ExternalDisplayHost.close()
+    }
+
+    /**
+     * Put the companion's own screen on an external display.
+     *
+     * A real Activity is launched on the display, so it gets its own
+     * lifecycle, its own Compose tree and its own input. The colour test
+     * stays as the fallback for the displays that Android will not let an
+     * Activity run on, so the screen still answers honestly on a phone
+     * that refuses.
+     */
+    private fun startHost(id: Int) {
+        val output = presentationDisplays().find { it.displayId == id }
+        if (output == null) {
+            message = "Android cannot show anything on the selected display."
+            return
+        }
+        if (id == activeId) return
+        stopPattern()
+        if (launchOnExternalDisplay(this, id)) {
+            activeId = id
+            message = "Showing the companion on ${output.name}."
+        } else {
+            // Android would not let the Activity run there, so the colour
+            // bars are the honest answer rather than a blank screen.
+            startPattern(id)
+            message = "Android would not open the companion on ${output.name}, so the colour test is shown instead."
+        }
     }
 
     private fun startPattern(id: Int) {

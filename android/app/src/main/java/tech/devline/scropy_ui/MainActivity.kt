@@ -94,7 +94,7 @@ sealed class Screen {
 private const val PREFS_NAME = "scropy_prefs"
 private const val KEY_SAVED = "saved_devices_v2"
 
-private fun loadDevices(prefs: android.content.SharedPreferences): List<SavedDevice> {
+internal fun loadDevices(prefs: android.content.SharedPreferences): List<SavedDevice> {
     val raw = prefs.getString(KEY_SAVED, null) ?: return emptyList()
     return try {
         val arr = JSONArray(raw)
