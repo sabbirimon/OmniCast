@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-const { findPhoto, licensedPhoto, nameRank, searchTerms, aboutPhone, showableName } = require('../src/photo-search.cjs');
+const { findPhoto, licensedPhoto, nameRank, searchTerms, queriesFor, aboutPhone, showableName } = require('../src/photo-search.cjs');
 const table = require('../src/photo-table.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -207,6 +207,43 @@ test('the search carries on when one of its requests hangs', async () => {
   assert.ok(calls >= 2, 'the search did not try again after the request that hung.');
   assert.ok(photo, 'the search gave the name up even though the second request answered.');
   assert.equal(photo.file, 'Example 9');
+});
+
+test('the first query of a name is the name as it was given', () => {
+  // The long run asks for the first query only, so the first query has to
+  // be the name itself and not some other form of it.
+  assert.equal(queriesFor('Samsung Galaxy S24 Ultra', 'Samsung')[0], 'Samsung Galaxy S24 Ultra');
+  assert.equal(queriesFor('Xperia 1 VII', 'Sony')[0], 'Xperia 1 VII');
+  assert.equal(queriesFor('iPhone 15 Pro Max', 'Apple')[0], 'iPhone 15 Pro Max');
+  assert.equal(queriesFor('HONOR Magic7 Pro', 'HONOR')[0], 'HONOR Magic7 Pro');
+});
+
+test('the search may be asked for one query only', () => {
+  // The long run over thirty-seven thousand names asks for the first query
+  // only, so the cap has to hold the number of requests down.
+  let calls = 0;
+  const fetch = async () => {
+    calls += 1;
+    return Response.json({ query: { pages: {} } });
+  };
+  return findPhoto(fetch, 'Example 9', 'Example', { queries: 1 }).then(() => {
+    assert.equal(calls, 1, 'the search asked for more than one query.');
+  });
+});
+
+test('the search asks for every query when it is not told to stop', () => {
+  // The search of the app itself is not capped: it has to try the name with
+  // the maker in front of it and the name with a space before the number.
+  // The name here is one that makes several queries: the maker is not
+  // already a prefix of it, and the number is written without a space.
+  let calls = 0;
+  const fetch = async () => {
+    calls += 1;
+    return Response.json({ query: { pages: {} } });
+  };
+  return findPhoto(fetch, 'Magic7 Pro', 'HONOR').then(() => {
+    assert.ok(calls > 1, 'the search asked for only one query.');
+  });
 });
 
 test('the table is a file of names and pictures', () => {

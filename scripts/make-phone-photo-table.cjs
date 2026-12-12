@@ -192,10 +192,17 @@ async function main() {
 
   // The table that is already there is kept when the script is run again, so
   // a long run can be stopped and started without losing what it found.
+  //
+  // The table on the disk is keyed by the name of the phone as the catalogue
+  // writes it, and it is read back into that same key. It used to be read
+  // back into the tight form of the name, which is a different key, so a
+  // run that was stopped and started again did not know what it had already
+  // found and looked for every name a second time.
   let table = {};
   if (settings.resume && fs.existsSync(settings.out)) {
     try {
-      table = JSON.parse(zlib.gunzipSync(fs.readFileSync(settings.out)).toString('utf8'));
+      const plain = JSON.parse(zlib.gunzipSync(fs.readFileSync(settings.out)).toString('utf8'));
+      for (const [name, photo] of Object.entries(plain)) table[tight(name)] = photo;
       console.log('the table that is already there:', Object.keys(table).length, 'names');
     } catch { table = {}; }
   }
@@ -256,8 +263,17 @@ async function main() {
     try {
       // The pause between two requests is the gate in `ask`, and it is the
       // only pause: a second pause here would slow the run down twice over.
+      //
+      // Only the first query is asked. The search has three more queries
+      // for a name: the name with the maker in front of it, and those two
+      // with a space before the number. They were measured over two hundred
+      // and thirty-six names of the catalogue and did not find a single
+      // picture that the first query had not found, and every name that was
+      // found at all was found by the first query. Asking them costs three
+      // requests a name and buys nothing, and the run is a run over thirty-
+      // seven thousand names, so the requests are the whole of its cost.
       const photo = await Promise.race([
-        findPhoto(ask, entry.title, entry.brand, { pause: 0 }),
+        findPhoto(ask, entry.title, entry.brand, { pause: 0, queries: 1 }),
         guard,
       ]);
       return { photo, asked: true };

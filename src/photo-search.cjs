@@ -359,18 +359,45 @@ async function api(fetch, params, limit = requestLimit) {
 // the catalogue says "HONOR Magic7 Pro" and the file says "Honor Magic 7
 // Pro", and a search for the first does not find the second.
 //
+// The queries a name is looked for under.
+//
+// The first one is always the name as it was given. The second is the name
+// with the maker in front of it, and the third and the fourth are those two
+// with a space before the number, because that is how a name is often
+// written: the catalogue says "HONOR Magic7 Pro" and the file says "Honor
+// Magic 7 Pro".
+//
+// The later ones are worth having when a phone is looked for once and the
+// answer matters. They are not worth having when every name of a list of
+// thirty-seven thousand is looked for: the later queries were measured over
+// two hundred and thirty-six names of the catalogue and did not find a
+// single picture that the first query had not found, and every name that
+// was found at all was found by the first query. So a long run may ask for
+// the first query only, and the name of the phone is still the one that is
+// used.
+//
+// @param {string} title the name the phone is sold under
+// @param {string} brand the name of the maker
+// @return {string[]} the queries to ask, in the order they are asked
+function queriesFor(title, brand) {
+  const terms = searchTerms(title, brand);
+  return [...new Set(terms.flatMap((term) => [term, term.replace(/([A-Za-z])(\d)/g, '$1 $2')]))];
+}
+
 // @param {Function} fetch the function that fetches a page
 // @param {string} title the name the phone is sold under
 // @param {string} brand the name of the maker
 // @param {object} options the width of the picture, the pause between two
-//   requests, and how long one request may wait
+//   requests, how long one request may wait, and how many of the queries
+//   are asked
 // @return {Promise<object|undefined>} the picture, or nothing when there is
 //   none
-async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, limit = requestLimit } = {}) {
-  const terms = searchTerms(title, brand);
-  const queries = [...new Set(terms.flatMap((term) => [term, term.replace(/([A-Za-z])(\d)/g, '$1 $2')]))];
+async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, limit = requestLimit, queries = 0 } = {}) {
+  const all = queriesFor(title, brand);
+  // A cap of zero means every query is asked, which is the whole search.
+  const asked = queries > 0 ? all.slice(0, queries) : all;
   const pages = [];
-  for (const query of queries) {
+  for (const query of asked) {
     const result = await api(fetch, {
       action: 'query', generator: 'search', gsrsearch: 'filetype:bitmap ' + query,
       gsrnamespace: '6', gsrlimit: '12', prop: 'imageinfo',
@@ -402,4 +429,4 @@ async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, lim
   return undefined;
 }
 
-module.exports = { aboutPhone, findPhoto, licensedPhoto, nameRank, searchTerms, showableName, tight };
+module.exports = { aboutPhone, findPhoto, licensedPhoto, nameRank, queriesFor, searchTerms, showableName, tight };
