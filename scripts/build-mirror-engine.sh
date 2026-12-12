@@ -168,13 +168,17 @@ if [[ -f "$tools/omnicast-mirror" ]]; then
 fi
 cp "$output/omnicast-mirror" "$tools/omnicast-mirror"
 # The window wears the mark of the app, and the client looks for it in the
-# folder it lives in. The marks are shipped with the upstream sources, so
-# they are copied next to the built client.
-for mark in scrcpy.png disconnected.png; do
-  if [[ -f "$source/app/data/$mark" ]]; then
-    cp "$source/app/data/$mark" "$tools/$mark"
-  fi
-done
+# folder it lives in.
+#
+# The mark is OmniCast's own, not the one that comes with the upstream
+# sources: the upstream one is the stock Android robot, and a mirror window
+# wearing it looks like it belongs to some other program. The "disconnected"
+# mark stays as it is, because it is upstream's own and says something about
+# the phone rather than about us.
+cp "$root/src/ui/omnicast.png" "$tools/scrcpy.png"
+if [[ -f "$source/app/data/disconnected.png" ]]; then
+  cp "$source/app/data/disconnected.png" "$tools/disconnected.png"
+fi
 # The client is put in a bundle of its own on macOS.
 #
 # A bare program has no bundle identifier, and the computer then treats every

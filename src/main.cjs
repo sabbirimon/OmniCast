@@ -115,6 +115,7 @@ const {
 } = require('./capture-section.cjs');
 const { connectionHelp, isConnectionProblem } = require('./connection-help.cjs');
 const { findIcon } = require('./app-icon.cjs');
+const { dockBundle } = require('./dock-icon.cjs');
 const { AppLock, LOCK_KINDS, LOCK_MODES, IDLE_MINUTES } = require('./app-lock.cjs');
 
 app.setName('OmniCast');
@@ -570,6 +571,46 @@ function removeMirrorIconDirectory(directory) {
   catch { /* Leave temporary files for the OS to clean up if removal fails. */ }
 }
 
+// The mark the mirror window wears in the dock.
+//
+// The window of a mirror belongs to the native client, which is an
+// application of its own: the computer reads the mark of that bundle for
+// the dock. So the picture of the phone cannot be given to the window as a
+// picture — it is given to the bundle instead.
+//
+// The bundle that is made here is a copy of the client's own, in a temporary
+// folder, that carries the picture of the phone drawn over the mark of the
+// app. The identifier of the bundle is the same as the one of the shipped
+// bundle, so the computer still groups every mirror window under one mark.
+function mirrorDockBundle(scrcpy, deviceKey) {
+  if (process.platform !== 'darwin') return undefined;
+  if (!deviceKey) return undefined;
+  const phone = groupDevices(connections, saved).find((device) => device.key === deviceKey);
+  if (!phone) return undefined;
+  const { image } = phonePhotos(phone, phoneProfile(phone));
+  if (!image) return undefined;
+  try {
+    const photo = nativeImage.createFromPath(photoPath(image));
+    if (photo.isEmpty()) return undefined;
+    const mark = findIcon(path.resolve(__dirname, '..'), app.getAppPath && app.getAppPath());
+    if (!mark) return undefined;
+    const appMark = nativeImage.createFromPath(mark);
+    if (appMark.isEmpty()) return undefined;
+    const bundle = dockBundle(scrcpy, appMark, photo);
+    if (!bundle) return undefined;
+    return bundle;
+  } catch (error) {
+    log('Error', 'The dock mark could not carry the picture of the phone. ' + error.message);
+    return undefined;
+  }
+}
+
+function removeDockBundle(bundle) {
+  if (!bundle || !bundle.folder) return;
+  try { fs.rmSync(bundle.folder, { recursive: true, force: true }); }
+  catch { /* Leave temporary files for the OS to clean up if removal fails. */ }
+}
+
 async function setPhoto(key, useCatalog, automatic = false) {
   const phone = groupDevices(connections, saved).find((device) => device.key === key);
   if (!phone) throw new Error('Select a phone first.');
@@ -622,7 +663,14 @@ function loadCatalogPhotos() {
     const { catalog, image } = phonePhotos(phone, model);
     if (!model.catalogPhoto || photoAttempts.has(catalog) || image) continue;
     photoAttempts.add(catalog);
-    setPhoto(phone.key, true, true).catch(() => { /* The manual button can retry when the network returns. */ });
+    // A failed attempt is not a final one. The network may be down when the
+    // photo is first asked for, and the maker's site may not answer for a
+    // while, so the attempt is put back on the list and tried again later.
+    // Otherwise a phone that was connected once without a network never
+    // gets its picture, however long it stays connected.
+    setPhoto(phone.key, true, true).catch(() => {
+      photoAttempts.delete(catalog);
+    });
   }
 }
 
@@ -803,10 +851,22 @@ function publish() {
 function applyTheme() {
   if (!window || window.isDestroyed()) return;
   const style = themeStyle(settings.theme);
+  // The colour of the window is set first and on its own. The stylesheet goes
+  // into the page, and the page may not be there yet — the window is created
+  // before the page is loaded, so the very first call is always too early.
+  //
+  // insertCSS answers with a promise, and a promise that is not waited for
+  // fails on its own, away from the try. So the answer is caught where it is
+  // made, and the window is never left without its colour.
   try {
-    window.webContents.insertCSS(style);
     window.setBackgroundColor(themeVariables(settings.theme)['--bg']);
-  } catch { /* The page may not be ready yet; it is applied again on load. */ }
+  } catch { /* The window is already gone. */ }
+  try {
+    const answer = window.webContents.insertCSS(style);
+    if (answer && typeof answer.catch === 'function') {
+      answer.catch(() => { /* The page is not ready yet; it is applied again on load. */ });
+    }
+  } catch { /* The page is not ready yet; it is applied again on load. */ }
 }
 
 function localFFmpeg() {
@@ -972,14 +1032,45 @@ async function discover() {
             // ro.product.brand: the latter carries an internal code on many
             // phones ("SG" on a Sharp, "samsung" on a carrier-branded
             // Samsung), and it does not name the maker at all.
-            const [, serial, manufacturer, sdk, form, model, codename, vendorBrand, productBrand, marketingName, androidName] = (await adb(
-              [...adbTarget(device), 'shell', 'echo OMNICAST; getprop ro.serialno; getprop ro.product.manufacturer; getprop ro.build.version.sdk; getprop ro.build.characteristics; getprop ro.product.model; getprop ro.product.device; getprop ro.product.vendor.brand; getprop ro.product.brand; getprop ro.product.marketname; settings get global device_name'],
+            //
+            // The name the phone is sold under is read from several places,
+            // because no two makers put it in the same one. A phone that
+            // answers "ro.product.marketname" with nothing still answers
+            // "ro.config.marketing_name" — that is where a Honor keeps it —
+            // and a phone that keeps neither still answers
+            // "ro.product.vendor.model". The first name that says something
+            // is the name.
+            const [, serial, manufacturer, sdk, form, model, codename, vendorBrand, productBrand,
+              marketName, configName, vendorModel, androidName] = (await adb(
+              [...adbTarget(device), 'shell', 'echo OMNICAST; getprop ro.serialno; getprop ro.product.manufacturer; getprop ro.build.version.sdk; getprop ro.build.characteristics; getprop ro.product.model; getprop ro.product.device; getprop ro.product.vendor.brand; getprop ro.product.brand; getprop ro.product.marketname; getprop ro.config.marketing_name; getprop ro.product.vendor.model; settings get global device_name'],
               { timeout: 2_500 },
             )).split(/\r?\n/);
             const identity = identityFor(device, serial);
             // The vendor brand is empty on some phones, and then the product
             // brand is the best name there is.
             const retailBrand = (vendorBrand || productBrand || '').trim();
+            // A name that is the same as the model says nothing, and a name
+            // that is only a code ("AAP", "canoe") is not a name either.
+            const said = (value) => {
+              const clean = (value || '').trim();
+              if (!clean || clean.length > 128) return '';
+              if (clean.toLowerCase() === (model || '').trim().toLowerCase()) return '';
+              if (/^(?:null|unknown|android(?: device)?)$/i.test(clean)) return '';
+              // A code of the model family is not a name: "AAP", "AAP-AN00",
+              // "AAP_AN00" and the codename "HNAAP" all say which phone it
+              // is, and none of them say what the phone is called.
+              const family = new Set([(model || '').trim().toLowerCase(),
+                (codename || '').trim().toLowerCase()]);
+              const code = clean.toLowerCase().replace(/[-_]/g, '');
+              const stem = code.replace(/(an00|an10|an20|an80|an90|nx1|nx3|nx9|al00|al09|w09|w19|w00|w10|w60|w69|l09|hn|0[0-9])$/, '');
+              if (family.has(clean.toLowerCase()) || (stem && stem.length <= 4 && /^[a-z]{2,4}[0-9]{0,3}$/.test(stem))) return '';
+              // A name in Chinese is a name, but the app shows a name in the
+              // language of the person using it, so it is left for the table
+              // of the maker to answer instead.
+              if (/[\u3400-\u9fff\uf900-\ufaff]/.test(clean)) return '';
+              return clean;
+            };
+            const marketingName = said(marketName) || said(configName) || said(vendorModel);
             info = { ...identity, hardwareSerial: serial && identity.key === 'serial:' + serial ? serial : '',
               manufacturer: manufacturer || '', sdk: Number(sdk) || 0,
               deviceName: androidName && androidName !== 'null' ? androidName.trim().slice(0, 128) : '',
@@ -1336,6 +1427,11 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
     command = path.join(process.resourcesPath, 'tools', 'mirror-host.exe');
     args = [scrcpy, ...args];
   }
+  // The mark the mirror wears in the dock is the mark of the bundle the
+  // client runs in, so the client is started from a bundle of its own that
+  // carries the picture of the phone.
+  const bundle = mirrorDockBundle(scrcpy, deviceKey);
+  if (bundle) command = bundle.binary;
   // The native client connects out to the relay server, so the address is
   // passed on the command line.
   if (relay) {
@@ -1350,7 +1446,7 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
       streamEnv = streamEnvironment(stream, env);
     } catch (error) {
       // A stream that cannot be configured must not stop the mirror.
-      log.warn('The live stream could not be configured:', error.message);
+      log('Error', 'The live stream could not be configured. ' + error.message);
     }
   }
   const directory = mirrorIconDirectory(deviceKey, env.SCRCPY_ICON_DIR || path.dirname(scrcpy));
@@ -1362,6 +1458,7 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
     });
   } catch (error) {
     removeMirrorIconDirectory(directory);
+    removeDockBundle(bundle);
     throw error;
   }
   let output = '';
@@ -1413,6 +1510,7 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
       clearTimeout(disconnectTimer);
       clearTimeout(killTimer);
       removeMirrorIconDirectory(directory);
+      removeDockBundle(bundle);
       resolve({ code, output });
     });
   });
@@ -1465,6 +1563,32 @@ async function chooseRecording(phone, audioOnly, source) {
   return withExtension;
 }
 
+// What the engine said when it died.
+//
+// The engine writes the reason for its own death to its output, and the app
+// keeps that output to itself. So a mirror that ends for no visible reason
+// leaves no trail: the person sees a window that closed, and nothing else.
+// The last words of the engine are written next to the log, so the reason can
+// be read.
+//
+// @param {string} name the name of the session
+// @param {{code: number, output: string}} result what the engine left behind
+function writeEngineOutput(name, result) {
+  try {
+    const folder = path.join(app.getPath('userData'), 'engine-output');
+    fs.mkdirSync(folder, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const file = path.join(folder, stamp + '-' + name.replace(/[^\w.-]+/g, '-') + '.log');
+    const body = ['exit code: ' + result.code, '', result.output].join('\n');
+    fs.writeFileSync(file, body);
+    // Only the last few are kept, so the folder does not grow without end.
+    const files = fs.readdirSync(folder).filter((entry) => entry.endsWith('.log')).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - 10))) {
+      try { fs.unlinkSync(path.join(folder, old)); } catch { /* It is already gone. */ }
+    }
+  } catch { /* The folder cannot be written to; the reason is lost. */ }
+}
+
 async function finishSession(session, result) {
   if (sessions.get(session.id) !== session) return;
   session.ending = true;
@@ -1489,6 +1613,7 @@ async function finishSession(session, result) {
     || (inputDenied(result.output) ? inputHelp(session.target) : errors.at(-1));
   log(unexpected ? 'Disconnected' : 'Session',
     session.name + ' · ' + transportName(session.kind) + (unexpected ? ' mirror ended unexpectedly' : ' mirror stopped'));
+  if (unexpected) writeEngineOutput(session.name, result);
   if (session.callEntry) {
     session.finalizing = true;
     publish();

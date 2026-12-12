@@ -1534,7 +1534,7 @@ index a3826ff..7321177 100644
  static void
  sc_video_demuxer_on_ended(struct sc_demuxer *demuxer,
                            enum sc_demuxer_status status, void *userdata) {
-@@ -378,6 +400,10 @@ scrcpy(struct scrcpy_options *options) {
+@@ -378,6 +400,11 @@ scrcpy(struct scrcpy_options *options) {
  #endif
      bool controller_initialized = false;
      bool controller_started = false;
@@ -1542,17 +1542,22 @@ index a3826ff..7321177 100644
 +    bool omnicast_keyboard_started = false;
 +    bool stream_initialized = false;
 +    bool stream_started = false;
++    bool gamepad_input_initialized = false;
      bool screen_initialized = false;
      bool timeout_initialized = false;
      bool timeout_started = false;
-@@ -385,6 +411,12 @@ scrcpy(struct scrcpy_options *options) {
+@@ -385,6 +411,16 @@ scrcpy(struct scrcpy_options *options) {
  
      struct sc_acksync *acksync = NULL;
  
 +    // The controller interception is only created when a mapping table is
-+    // given. It is set to NULL here, because the struct is filled with a
-+    // poison value in a debug build, and the cleanup at the end would
-+    // otherwise read that poison value as a pointer.
++    // given, and it is only destroyed when it was created.
++    //
++    // The pointer is never read to decide this. In a debug build the struct
++    // is filled with a poison value, so the pointer starts as garbage, and a
++    // check on the pointer would read that garbage as an address and follow
++    // it. The flag says whether the interception exists, and the flag is
++    // always false until the interception has really been made.
 +    s->gamepad_input = NULL;
 +
      uint32_t scid = scrcpy_generate_scid();
@@ -1722,7 +1727,7 @@ index a3826ff..7321177 100644
  
      if (options->window) {
          struct sc_screen_params screen_params = {
-@@ -831,6 +971,21 @@ aoa_complete:
+@@ -831,6 +971,22 @@ aoa_complete:
          screen_initialized = true;
      }
  
@@ -1735,6 +1740,7 @@ index a3826ff..7321177 100644
 +            sc_omnicast_gamepad_input_load(s->gamepad_input,
 +                                           options->omnicast_mapping);
 +            s->screen.im.gamepad_input = s->gamepad_input;
++            gamepad_input_initialized = true;
 +        } else {
 +            LOGW("Could not create the OmniCast controller mapping; the "
 +                 "controller reaches the device untouched");
@@ -1772,16 +1778,21 @@ index a3826ff..7321177 100644
      if (screen_initialized) {
          sc_screen_interrupt(&s->screen);
      }
-@@ -1148,6 +1317,14 @@ end:
+@@ -1148,6 +1317,19 @@ end:
          sc_decoder_destroy(&s->audio_decoder);
      }
  
 +    // The controller mapping holds the screen and the controller, so it is
 +    // destroyed before both of them.
-+    if (s->gamepad_input) {
++    //
++    // The flag decides, not the pointer. The pointer is never read to make
++    // the decision, because in a debug build it starts as a poison value and
++    // reading it would follow an address that is not one.
++    if (gamepad_input_initialized) {
 +        s->screen.im.gamepad_input = NULL;
 +        sc_omnicast_gamepad_input_destroy(s->gamepad_input);
 +        s->gamepad_input = NULL;
++        gamepad_input_initialized = false;
 +    }
 +
      // Destroy the screen only after the video demuxer is guaranteed to be

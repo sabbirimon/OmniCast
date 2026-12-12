@@ -1,38 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <title>OmniCast</title>
-  <desc>The OmniCast mark: an O made of a broadcast wave and a phone.</desc>
   <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#2b5f96"/>
-      <stop offset="0.55" stop-color="#1a3a66"/>
-      <stop offset="1" stop-color="#0d1b33"/>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#234a76"/>
+      <stop offset="1" stop-color="#101f3a"/>
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#7fa6d6"/>
-      <stop offset="1" stop-color="#25406a"/>
-    </linearGradient>
-    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#8ff0e6" stop-opacity="0"/>
-      <stop offset="1" stop-color="#8ff0e6" stop-opacity="0.95"/>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#6486af"/>
+      <stop offset="1" stop-color="#253b60"/>
     </linearGradient>
   </defs>
-
-  <!-- The plate the mark sits on. -->
-  <rect x="4.5" y="4.5" width="119" height="119" rx="27" fill="url(#plate)" stroke="url(#rim)" stroke-width="3"/>
-
-  <!-- The O: a ring of the wave that leaves the phone and comes back. -->
-  <circle cx="64" cy="64" r="37" fill="none" stroke="#f2f7ff" stroke-width="9"
-    stroke-linecap="round" stroke-dasharray="150 82" transform="rotate(-118 64 64)"/>
-
-  <!-- The phone, at the heart of the O, casting the wave out. -->
-  <rect x="49" y="44" width="30" height="40" rx="8" fill="#0f2340" stroke="#5fe4dc" stroke-width="5"/>
-  <path d="M60 78h8" stroke="#8ff0e6" stroke-width="3.5" stroke-linecap="round"/>
-
-  <!-- The wave that leaves the phone and spreads out. -->
-  <path d="M84 40a30 30 0 0 1 0 48" fill="none" stroke="url(#beam)" stroke-width="6" stroke-linecap="round"/>
-  <path d="M95 30a42 42 0 0 1 0 68" fill="none" stroke="#5fe4dc" stroke-width="5"
-    stroke-linecap="round" opacity="0.5"/>
-
-  <!-- The dot that says where the cast came from. -->
-  <circle cx="33" cy="30" r="5.5" fill="#8ff0e6"/>
+  <rect x="6.5" y="6.5" width="115" height="115" rx="27.5" fill="url(#background)" stroke="url(#edge)"/>
+  <path d="M68 75H35a8 8 0 0 1-8-8V42a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v8M39 88h27" fill="none" stroke="#f3f8ff" stroke-width="8" stroke-linecap="round"/>
+  <rect x="77" y="59" width="25" height="42" rx="7" fill="#17324b" stroke="#5fe4dc" stroke-width="7"/>
+  <path d="M87 92h5" stroke="#91f0e8" stroke-width="3" stroke-linecap="round"/>
+  <path d="m50 47 12 8-12 8z" fill="#f3f8ff"/>
+  <rect x="96" y="28" width="6" height="6" rx="2" fill="#91f0e8"/>
+  <rect x="103" y="38" width="5" height="5" rx="1.5" fill="#5fe4dc"/>
 </svg>

@@ -75,35 +75,168 @@ const safeIncludes = (hostname, value) => {
   catch { return false; }
 };
 
+// The picture of a phone is looked for under a few names.
+//
+// The name the catalogue gives is the name the phone is sold under, and that
+// is not always the name the picture is filed under. A Samsung is filed
+// under "Samsung Galaxy S24" and the name the catalogue gives is "Galaxy
+// S24"; an Honor is filed under "Honor 200" and the catalogue says "HONOR
+// 200". So the name is tried with the maker in front of it and without it,
+// and both are looked for.
+//
+// @param {string} title the name the phone is sold under
+// @param {string} brand the name of the maker
+// @return {string[]} the names to look under
+function searchTerms(title, brand) {
+  const clean = (title || '').trim();
+  const maker = (brand || '').trim();
+  const terms = [clean];
+  if (maker && !normalize(clean).startsWith(normalize(maker) + ' ')) {
+    terms.push(maker + ' ' + clean);
+  }
+  return [...new Set(terms.filter(Boolean))];
+}
+
+// The picture of a file on Commons, when the licence allows it to be used.
+//
+// The licence check is the strict one on purpose: a picture is shown for
+// every phone, so the licence of every picture has to be one that lets the
+// app show it and name the person who made it.
+//
+// @param {object} photo the image information of the file
+// @return {{url: string, source: string, license: string, licenseUrl: string, author: string}|undefined}
+//   the picture, or nothing when the licence does not allow it
+function licensedPhoto(photo) {
+  if (!photo) return undefined;
+  const url = photo.thumburl || photo.url;
+  const metadata = photo.extmetadata;
+  const license = metadata?.LicenseShortName?.value || '';
+  const licenseUrl = metadata?.LicenseUrl?.value || '';
+  const author = (metadata?.Artist?.value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!safeIncludes(['thumb.wikimedia.org', 'upload.wikimedia.org'], url)
+    || !safeIncludes(['commons.wikimedia.org'], photo.descriptionurl)
+    || !(/^(?:Public domain|CC0)/i.test(license) || /^CC BY(?:-SA)? [\d.]+/i.test(license)
+      && author && safeIncludes(['creativecommons.org'], licenseUrl))) return undefined;
+  return { url, source: photo.descriptionurl, license, licenseUrl, author };
+}
+
+// The name of a phone, with the spaces taken out.
+//
+// A picture is filed under the name of the phone as the picture's author
+// wrote it, and that is not always the name the catalogue gives: the
+// catalogue says "HONOR Magic7 Pro" and the file says "Honor Magic 7 Pro",
+// and the catalogue says "OnePlus 12" while the file may say "OnePlus12".
+//
+// The spaces are taken out of both names so that the two can be compared.
+// The digits are still told apart, because "Magic7" and "Magic 7" are the
+// same phone and "Magic7 Pro" and "Magic7Pro" are the same phone too.
+//
+// @param {string} value the name
+// @return {string} the name without spaces
+const tight = (value) => normalize(value).replace(/[\s._-]+/g, '');
+
+// Whether the name of a file carries the name of the phone.
+//
+// The whole name of the phone has to be in the name of the file. A file
+// whose name carries "Galaxy S25" is not the picture of the "Galaxy S25
+// Ultra", and a file whose name carries "Honor Magic7" is not the picture
+// of the "HONOR Magic7 Pro".
+//
+// @param {string} name the name of the file
+// @param {string} wanted the name of the phone
+// @return {number} how well the file matches, and 9 when it does not
+function nameRank(name, wanted) {
+  const flat = tight(name);
+  const target = tight(wanted);
+  if (!target || !flat.includes(target)) return 9;
+  if (flat === target) return 0;
+  // The name of the file is the name of the phone and something more.
+  if (flat.startsWith(target)) return 1;
+  if (flat.endsWith(target)) return 2;
+  // The name of the file carries the name of the phone in the middle.
+  return 3;
+}
+
+// The picture of a phone, when it is filed on Commons.
+//
+// Most phones have no picture in Wikidata, because Wikidata only keeps one
+// for the models that people write articles about. The pictures themselves
+// are on Commons, which is the same project, and it has them for far more
+// phones. So Commons is searched directly when Wikidata has nothing.
+//
+// @param {Function} fetch the function that fetches a page
+// @param {string} title the name the phone is sold under
+// @return {Promise<object|undefined>} the picture, or nothing when there is none
+async function commonsImage(fetch, title) {
+  const clean = (title || '').trim();
+  if (!clean) return undefined;
+  // The search is done with the name as it was given and with the name with
+  // a space before the number, because that is how the name is often
+  // written: the catalogue says "HONOR Magic7 Pro" and the file says "Honor
+  // Magic 7 Pro", and a search for the first does not find the second.
+  const spaced = clean.replace(/([A-Za-z])(\d)/g, '$1 $2');
+  const queries = [...new Set([clean, spaced])];
+  const pages = [];
+  for (const query of queries) {
+    const result = await api(fetch, commons, {
+      action: 'query', generator: 'search', gsrsearch: 'filetype:bitmap ' + query,
+      gsrnamespace: '6', gsrlimit: '12', prop: 'imageinfo',
+      iiprop: 'url|extmetadata', iiurlwidth: '500',
+      iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl',
+    });
+    pages.push(...Object.values(result.query?.pages || {}));
+  }
+  // The file whose name is the name of the phone is the picture of the
+  // phone. The name of a file is not always the plain name of the phone:
+  // the picture of a phone that came in a certain colour is filed as
+  // "Arrière du Google Pixel 10 Pro pierre de lune de 256 Go", and the
+  // picture of a phone in a shop is filed as "Google Pixel 8 Pro, shown in
+  // Shibuya Stream". So a file is taken when its name carries the name of
+  // the phone, and the file whose name is closest to the name of the phone
+  // is the one that is used.
+  const rank = (page) => nameRank(
+    String(page.title || '').replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), clean);
+  const candidates = pages
+    .filter((page) => rank(page) < 9)
+    .sort((a, b) => rank(a) - rank(b));
+  for (const page of candidates) {
+    const photo = licensedPhoto(page.imageinfo?.[0]);
+    if (photo) return photo;
+  }
+  return undefined;
+}
+
 async function findImage(fetch, title, brand = '') {
-  const terms = [...new Set([title, brand && !normalize(title).startsWith(normalize(brand) + ' ') ? brand + ' ' + title : title])];
+  const terms = searchTerms(title, brand);
   const exact = new Set(terms.map(normalize));
   const matches = await Promise.all(terms.map(async (search) => (await api(fetch, wikidata, {
     action: 'wbsearchentities', language: 'en', search, limit: '8', type: 'item',
   })).search || []));
   const ids = [...new Set(matches.flat().filter((item) => /^Q\d+$/.test(item.id)
     && [item.label, item.match?.text].filter(Boolean).some((text) => exact.has(normalize(text)))).map(({ id }) => id))];
-  if (ids.length !== 1) return undefined;
-  const { entities } = await api(fetch, wikidata, { action: 'wbgetentities', ids: ids[0], props: 'claims' });
-  const claims = entities?.[ids[0]]?.claims;
-  const values = (property) => (claims?.[property] || []).filter((claim) => claim.rank !== 'deprecated')
-    .map((claim) => claim.mainsnak?.datavalue?.value).filter(Boolean);
-  if (!values('P31').some((value) => pictureNames.has(value.id))) return undefined;
-  const files = values('P18').filter((file) => typeof file === 'string' && !/[|\n]/.test(file) && /\.(?:jpe?g|png|webp)$/i.test(file));
-  if (!files.length) return undefined;
-  const result = await api(fetch, commons, { action: 'query', prop: 'imageinfo', titles: 'File:' + files[0],
-    iiprop: 'url|extmetadata', iiurlwidth: '500', iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl' });
-  const photo = Object.values(result.query?.pages || {})[0]?.imageinfo?.[0];
-  const url = photo?.thumburl || photo?.url;
-  const metadata = photo?.extmetadata;
-  const license = metadata?.LicenseShortName?.value || '';
-  const licenseUrl = metadata?.LicenseUrl?.value || '';
-  const author = (metadata?.Artist?.value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-  if (!safeIncludes(['thumb.wikimedia.org', 'upload.wikimedia.org'], url)
-    || !safeIncludes(['commons.wikimedia.org'], photo?.descriptionurl)
-    || !(/^(?:Public domain|CC0)/i.test(license) || /^CC BY(?:-SA)? [\d.]+/i.test(license)
-      && author && safeIncludes(['creativecommons.org'], licenseUrl))) return undefined;
-  return { url, source: photo.descriptionurl, license, licenseUrl, author };
+  // More than one item can carry the name of the phone: "Samsung Galaxy S24"
+  // is the phone and "Samsung Galaxy S24 series" is the family it belongs
+  // to. So every candidate is asked for its picture, and the first one that
+  // has a picture of a phone is the answer.
+  for (const id of ids) {
+    const { entities } = await api(fetch, wikidata, { action: 'wbgetentities', ids: id, props: 'claims' });
+    const claims = entities?.[id]?.claims;
+    const values = (property) => (claims?.[property] || []).filter((claim) => claim.rank !== 'deprecated')
+      .map((claim) => claim.mainsnak?.datavalue?.value).filter(Boolean);
+    if (!values('P31').some((value) => pictureNames.has(value.id))) continue;
+    const files = values('P18').filter((file) => typeof file === 'string' && !/[|\n]/.test(file) && /\.(?:jpe?g|png|webp)$/i.test(file));
+    if (!files.length) continue;
+    const result = await api(fetch, commons, { action: 'query', prop: 'imageinfo', titles: 'File:' + files[0],
+      iiprop: 'url|extmetadata', iiurlwidth: '500', iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl' });
+    const photo = licensedPhoto(Object.values(result.query?.pages || {})[0]?.imageinfo?.[0]);
+    if (photo) return photo;
+  }
+  // Wikidata had no picture, so Commons is searched for the file itself.
+  for (const term of terms) {
+    const photo = await commonsImage(fetch, term).catch(() => undefined);
+    if (photo) return photo;
+  }
+  return undefined;
 }
 
 module.exports = { catalogUrl, download, findImage, findModel, readCatalog };
