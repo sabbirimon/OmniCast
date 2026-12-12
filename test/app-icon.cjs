@@ -170,6 +170,27 @@ test('the mark is drawn from the mark', () => {
     'The icons are not drawn from the mark.');
 });
 
+test('the mark in the page is the mark in the bundle', () => {
+  // The app shows the mark in the header, in the empty state and on the
+  // lock screen, and the dock shows the bundle's mark. If the two pictures
+  // are not the same, the app shows one logo in the window and another in
+  // the dock.
+  const bundled = path.join(root, 'assets', 'omnicast.png');
+  const inPage = path.join(root, 'src', 'ui', 'omnicast.png');
+  assert.ok(fs.existsSync(inPage), 'The page has no mark of its own.');
+  assert.deepEqual(fs.readFileSync(inPage), fs.readFileSync(bundled),
+    'The mark in the page and the mark in the bundle are not the same picture.');
+});
+
+test('the script that draws the icons writes both marks', () => {
+  // Both pictures are written in the same run, so they cannot drift apart.
+  const builder = fs.readFileSync(path.join(root, 'scripts', 'build-icons.cjs'), 'utf8');
+  assert.ok(builder.includes("path.join(assets, 'omnicast.png')"),
+    'The bundle mark is not written.');
+  assert.ok(builder.includes("path.join(root, 'src', 'ui', 'omnicast.png')"),
+    'The mark in the page is not written.');
+});
+
 test('the Electron scripts leave nothing behind', () => {
   // app.exit() ends the app but not the helper processes, and each helper
   // keeps its own icon in the dock. A test that leaves a helper behind

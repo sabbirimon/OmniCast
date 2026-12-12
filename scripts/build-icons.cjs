@@ -113,8 +113,13 @@ function main() {
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-icons.'));
   try {
-    // The plain picture.
+    // The plain picture. It is written twice: once in the assets, for the
+    // bundle and for the dock, and once in the page, for the brand in the
+    // header, the mark of the empty state and the mark of the lock screen.
+    // They are written from the same drawing in the same run, so the app
+    // cannot show one mark in the dock and another in the window.
     draw(path.join(assets, 'omnicast.png'), PNG_SIZE);
+    draw(path.join(root, 'src', 'ui', 'omnicast.png'), PNG_SIZE);
 
     // The macOS bundle icon.
     if (have('iconutil')) {
@@ -134,6 +139,7 @@ function main() {
     writeIco(path.join(assets, 'omnicast.ico'), icoFolder);
     console.log('Wrote assets/omnicast.ico');
     console.log('Wrote assets/omnicast.png');
+    console.log('Wrote src/ui/omnicast.png');
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
