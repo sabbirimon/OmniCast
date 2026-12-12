@@ -79,6 +79,37 @@ function leaveNothingBehind(script) {
   }, 150);
 }
 
+// The helpers of a script that was stopped from the outside.
+//
+// A script that is run in the background and then killed — by a task that
+// was given up on, or by a person who pressed Ctrl-C — has its helpers
+// killed with it, but the helpers themselves do not always go. A helper
+// that stays behind keeps its own icon in the dock, and the person is left
+// looking at an Electron icon that belongs to a test that finished hours
+// ago and that they cannot tell apart from the app.
+//
+// So the signal is caught, the helpers are told to go, and the process
+// ends with the code that the signal stands for. A script that was killed
+// this way is killed, and it is killed cleanly.
+function onSignal(signal, code) {
+  leaveNothingBehind();
+  // The helpers need their moment, the same as they do on a normal exit.
+  setTimeout(() => process.exit(code), 250);
+}
+
+// The signals that end a script, and the code each of them stands for.
+//
+// A script that is given SIGTERM was asked to stop, and SIGTERM is what a
+// task wrapper sends. A script that is given SIGINT was stopped by a
+// person at a terminal. Both end the process.
+function catchSignals() {
+  process.on('SIGTERM', () => onSignal('SIGTERM', 143));
+  process.on('SIGINT', () => onSignal('SIGINT', 130));
+  // A script that is stopped because its input was closed has no reason to
+  // keep its helpers either.
+  process.on('SIGHUP', () => onSignal('SIGHUP', 129));
+}
+
 // End the process with a code, leaving nothing behind.
 //
 // This is what every script in this folder calls instead of app.exit(). The
@@ -90,4 +121,17 @@ function exitWith(code) {
   setTimeout(() => process.exit(code), 250);
 }
 
-module.exports = { leaveNothingBehind, exitWith, helpersOf };
+module.exports = { catchSignals, leaveNothingBehind, exitWith, helpersOf };
+
+// The signals are caught as soon as this file is loaded.
+//
+// Every script that requires this file runs the real Electron, and every
+// one of them wants the same thing: when the script is stopped from the
+// outside, its helpers go with it. A script that is run in the background
+// and then killed — by a task that was given up on, or by a person who
+// pressed Ctrl-C — otherwise leaves the helpers behind, and each one of
+// them keeps its own icon in the dock.
+//
+// So the handlers are put in place here, rather than in each script, and
+// the scripts do not have to remember to do it.
+catchSignals();

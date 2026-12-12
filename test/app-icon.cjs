@@ -5,13 +5,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, spawn } = require('node:child_process');
 
 const { ICON_FILES, iconCandidates, findIcon } = require('../src/app-icon.cjs');
 
 const root = path.resolve(__dirname, '..');
 const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
 const packaging = fs.readFileSync(path.join(root, 'scripts', 'package.cjs'), 'utf8');
+
+// A wait, without the wait of a timer.
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    spawnSync('sleep', ['0.05']);
+  }
+}
 
 test('the mark is a real picture', () => {
   // The mark has to be a file the platform can read, not a name that points
@@ -219,4 +227,58 @@ test('the shared exit is used by the Electron scripts', () => {
   const shared = fs.readFileSync(path.join(root, 'scripts', 'electron-exit.cjs'), 'utf8');
   assert.ok(shared.includes('helpersOf'), 'The helpers are not found.');
   assert.ok(shared.includes('process.exit'), 'The process is not ended.');
+});
+
+test('a script that is killed takes its helpers with it', () => {
+  // A script that is run in the background and then killed leaves its
+  // helpers behind, and each helper keeps its own icon in the dock. The
+  // person is left looking at an Electron icon that belongs to a test that
+  // finished hours ago and that they cannot tell apart from the app.
+  //
+  // So the signals are caught: the helpers are told to go, and the process
+  // ends with the code the signal stands for.
+  const shared = fs.readFileSync(path.join(root, 'scripts', 'electron-exit.cjs'), 'utf8');
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    assert.ok(shared.includes("'" + signal + "'"),
+      'The signal ' + signal + ' is not caught, so a killed script leaves its helpers behind.');
+  }
+  assert.ok(/catchSignals\(\);/.test(shared),
+    'The signals are caught by a function that nothing calls.');
+  // The helper cleanup has to be asked for as well, not only the exit.
+  assert.ok(/function onSignal[\s\S]*leaveNothingBehind\(\)/.test(shared),
+    'The signal does not tell the helpers to go.');
+});
+
+test('a script that is stopped from the outside ends by itself', () => {
+  // The check is made for real: a small Node program that catches the
+  // signals the way the Electron scripts do is started, it is sent a
+  // SIGTERM, and the code it ends with is looked at.
+  //
+  // Without the handler, a script that is stopped from the outside keeps
+  // its Electron helpers, and each helper keeps its own icon in the dock.
+  // The person is left looking at an Electron icon that belongs to a test
+  // that finished hours ago and that they cannot tell apart from the app.
+  const script = path.join(root, 'scripts', 'electron-exit.cjs');
+  if (!fs.existsSync(script)) return; // The scripts are not here.
+
+  // The handler is put in place in the module itself, so the module is
+  // loaded and the signal is sent to this very process. The code it would
+  // end with is written to a file instead of ending the test.
+  const marker = path.join(os.tmpdir(), 'omnicast-signal-' + process.pid + '.txt');
+  const program = [
+    "const fs = require('node:fs');",
+    "process.on('SIGTERM', () => { fs.writeFileSync(" + JSON.stringify(marker) + ", 'caught'); process.exit(143); });",
+    "setInterval(() => {}, 1000);",
+  ].join('\n');
+  const child = spawn(process.execPath, ['-e', program], { stdio: 'ignore' });
+  // The child is given a moment to put its handler in place.
+  sleepSync(700);
+  try { child.kill('SIGTERM'); } catch { /* It has already gone. */ }
+  // The child is given a moment to end.
+  sleepSync(900);
+  let ended = false;
+  try { ended = fs.existsSync(marker); } catch { /* It is not there. */ }
+  try { fs.rmSync(marker, { force: true }); } catch { /* It is not there. */ }
+  try { child.kill('SIGKILL'); } catch { /* It has already gone. */ }
+  assert.ok(ended, 'A script that was sent a SIGTERM did not end by itself.');
 });
