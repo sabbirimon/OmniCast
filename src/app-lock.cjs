@@ -676,6 +676,8 @@ module.exports = {
   ROUNDS,
   ATTEMPTS_BEFORE_WAIT,
   WAIT_AFTER_TRIES,
+  MASTER_STRETCH_SALT,
+  MASTER_STRETCH_ROUNDS,
   defaults,
   normalizeAppLock,
   pinProblem,
