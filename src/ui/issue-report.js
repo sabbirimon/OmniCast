@@ -16,7 +16,14 @@
   native('status').then(value => { crash.checked = value === 'true'; crash.disabled = false; }).catch(say);
   native('flush').catch(say);
   for (const event of ['error', 'unhandledrejection']) {
-    window.addEventListener(event, () => { if (crash.checked) native('ui-fault').catch(() => {}); });
+    window.addEventListener(event, (problem) => {
+      // The failure is always told to the main process, so it shows in the
+      // list of bug and crash reports. Whether it is sent to GitHub is the
+      // person's choice, and that is the setting below.
+      const message = problem?.error?.message || problem?.reason?.message || String(problem?.type || event);
+      if (window.omni?.rendererFault) window.omni.rendererFault('Renderer crash', message).catch(() => {});
+      if (crash.checked) native('ui-fault').catch(() => {});
+    });
   }
   crash.onchange = async () => {
     crash.disabled = true;

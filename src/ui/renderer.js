@@ -7,7 +7,53 @@ const routes = { usb: 'USB', wifi: 'Wi‑Fi', emulator: 'Emulator' };
 const silhouettes = new Set(['aquos', 'galaxy', 'pixel', 'tablet', 'tv']);
 const config = { audio: 'off', size: '1440', source: 'screen', keyboard: 'default', retry: true, fallback: true };
 const advanced = { virtualDisplay: '', flex: false, startApp: '', webcam: '' };
+// Where the sound of a mirror is heard. The source says what is heard; the
+// route says where it is heard.
+//
+// The list and the hints are published by the main process, so the dropdown
+// and the module that decides the command line can never disagree. The
+// fallbacks below are only used before the first state arrives.
+const defaultAudioRoutes = [['device', 'On the phone'], ['pc', 'On this computer'],
+  ['clients', 'On the other phones'], ['device+pc', 'On the phone and this computer'], ['off', 'Nowhere (muted)']];
+const defaultAudioRouteHints = {
+  device: 'The phone plays its own sound. This computer stays quiet.',
+  pc: 'The sound is played on this computer.',
+  clients: 'The sound is taken from the phone and played on the other phones that are mirrored.',
+  'device+pc': 'The phone keeps playing its own sound, and this computer plays it too.',
+  off: 'The sound is not heard anywhere.',
+};
+const audioRoutes = () => state.audioRouteItems || defaultAudioRoutes;
+const audioRouteHints = () => state.audioRouteHints || defaultAudioRouteHints;
+// The themes the page offers. The list is published by the main process, so
+// the dropdown and the module that decides the colours cannot disagree. The
+// fallbacks below are only used before the first state arrives.
+const defaultThemeAccents = [['mint', 'Mint green'], ['teal', 'Deep teal'], ['blue', 'Ocean blue'],
+  ['indigo', 'Indigo'], ['violet', 'Violet'], ['magenta', 'Magenta'], ['rose', 'Rose'],
+  ['amber', 'Amber'], ['lime', 'Lime'], ['slate', 'Slate grey']];
+const defaultThemeContrasts = [['plain', 'Plain'], ['soft', 'Soft'], ['deep', 'Deep']];
+const defaultThemeDensities = [['comfortable', 'Comfortable'], ['compact', 'Compact']];
+const themeTable = () => state.themeTable || {};
+const themeAccents = () => themeTable().accents || defaultThemeAccents;
+const themeContrasts = () => themeTable().contrasts || defaultThemeContrasts;
+const themeDensities = () => themeTable().densities || defaultThemeDensities;
 const videoSizes = [['720', '720 px'], ['1080', '1080 px'], ['1440', '1440 px'], ['1920', '1920 px'], ['2560', '2560 px'], ['0', 'Original']];
+// The live streaming platforms. The list comes from the main process, which
+// publishes the presets of the streaming module, so the dropdown offers the
+// platforms the module knows and never a stale copy of them.
+const defaultStreamPlatforms = [['youtube', 'YouTube'], ['twitch', 'Twitch'], ['facebook', 'Facebook'],
+  ['kick', 'Kick'], ['tiktok', 'TikTok LIVE'], ['restream', 'Restream'], ['streamlabs', 'Streamlabs'],
+  ['trovo', 'Trovo'], ['x', 'X (Twitter)'], ['vimeo', 'Vimeo'],
+  ['cloudflare', 'Cloudflare Stream (WHIP)'], ['custom', 'Custom RTMP or WHIP']];
+const streamPlatforms = () => {
+  const published = state.streamPlatforms;
+  if (!Array.isArray(published) || !published.length) return defaultStreamPlatforms;
+  return published.map((platform) => [platform.id, platform.label]);
+};
+// The platform presets, by their id, so the page can ask a platform about its
+// ingest servers and about the note that explains it.
+const streamPlatformById = (id) => (state.streamPlatforms || []).find((platform) => platform.id === id) || null;
+// The custom sites the user saved, with their name, URL and container format.
+const streamCustomSites = () => (Array.isArray(state.streamCustomSites) ? state.streamCustomSites : []);
 const keyboardModes = [['default', 'Standard'], ['text', 'Text entry (composed characters)'], ['raw', 'Key events (games)'], ['physical', 'Physical keyboard (UHID)']];
 let state = { phones: [], sessions: [], events: [], error: '', canMix: false, controlLibrary: [] };
 let controlsTarget;
@@ -17,6 +63,8 @@ let selected = localStorage.getItem('selected') || '';
 let transport = '';
 let detailReport = null;
 let displayTarget;
+// The readings of the meters and the capabilities, per phone.
+const performanceState = {};
 let expandedInfo = false;
 let saveTarget = '';
 let backupTarget;
@@ -25,9 +73,20 @@ let stateShape = '';
 const controlStates = new Map();
 let controlCheck;
 const deviceTiles = new Map();
+// The quick settings tiles of each phone, grouped as the phone has them.
+const deviceTileGroups = new Map();
+// The state of each switchable tile of each phone, so the panel can say which
+// tiles are on.
+const deviceTileStates = new Map();
 let currentPage = 'devices';
 let virtualTarget;
 let virtualShift = false;
+let virtualSymbols = false;
+// The layer of the virtual keyboard that is open.
+//
+// The layer is asked for by name, so the page and the key table cannot drift
+// apart. The letter layer is the one that is open to begin with.
+let virtualLayer = 'letters';
 const nativeShortcuts = {
   Network: ['internet', 'wifi', 'mobileData', 'bluetooth', 'hotspot', 'airplane', 'vpn', 'nfc'],
   Device: ['display', 'darkTheme', 'nightLight', 'battery', 'doNotDisturb', 'sound', 'storage'],
@@ -35,8 +94,17 @@ const nativeShortcuts = {
 };
 const pendingSessions = new Set();
 
-function showNotice(message, kind = 'info') {
+// Tell the user what happened.
+//
+// A failure is a popup that stays on the screen until it is closed, because a
+// message that fades away is a message nobody reads. A success is a popup
+// that fades on its own.
+function showNotice(message, kind = 'info', detail = '') {
+  const popup = window.omniPopup;
+  if (popup?.show) return popup.show(message, kind, detail);
+  // The popup module is not there yet, so the old line is used instead.
   const element = $('notice');
+  if (!element) return;
   element.textContent = message;
   element.className = 'notice' + (kind === 'error' ? ' error' : '');
   element.hidden = false;
@@ -44,22 +112,61 @@ function showNotice(message, kind = 'info') {
   noticeTimeout = setTimeout(() => { element.hidden = true; }, kind === 'error' ? 9_000 : 5_000);
 }
 
-async function invoke(promise) {
+// Tell the user that something is not supported by this phone.
+//
+// Not every phone has every function, and a phone that does not have one must
+// say so rather than doing nothing.
+function showUnsupported(message, detail = '') {
+  showNotice(message, 'caution', detail);
+}
+
+// Send a request to the main process and show what happened.
+//
+// The main process says whether the phone simply does not have the function
+// or whether something broke, and the popup shows the right sign for it: the
+// caution triangle for a function the phone lacks, the cross for a real
+// failure.
+//
+// A request that is made quietly — one the app makes on its own, without
+// the person having asked for anything — does not raise a popup at all. The
+// quiet flag says so: the problem is left for the Logs page.
+async function invoke(promise, options = {}) {
   try {
     const response = await promise;
-    if (!response.ok) throw new Error(response.error);
+    if (!response.ok) {
+      const failure = new Error(response.error);
+      failure.kind = response.kind || 'error';
+      failure.detail = response.detail || '';
+      throw failure;
+    }
     return response;
   } catch (error) {
-    showNotice(error.message, 'error');
+    if (options.quiet) {
+      // A quiet failure is a failure the app found on its own, so it does
+      // not cover the app with a popup. The main process decides where it
+      // belongs: a trouble with the phone goes to the connection panel,
+      // where it carries its answer, and anything else goes to the events.
+      void window.omni?.quietFailure?.(String(error.message || ''), error.detail || '');
+      return null;
+    }
+    showNotice(error.message, error.kind || 'error', error.detail || '');
     return null;
   }
 }
 
+// The old name for invoke, kept because it reads better at the call sites
+// where the kind of failure matters.
+const invokeKind = invoke;
+
 function current() {
   const phone = state.phones.find((item) => item.key === selected);
   const route = phone?.connections.find((item) => item.kind === transport);
-  const active = state.sessions.find((item) => item.key === selected && item.kind === transport);
-  return { phone, route, active };
+  // A phone can have two sessions: the phone screen, and the desktop mode.
+  // The page shows the phone screen, and the desktop has its own button.
+  const sessions = state.sessions.filter((item) => item.key === selected && item.kind === transport);
+  const active = sessions.find((item) => !item.desktop) || sessions[0];
+  const desktop = sessions.find((item) => item.desktop);
+  return { phone, route, active, desktop };
 }
 
 const nativeHint = createNativeDarkHint({
@@ -135,7 +242,7 @@ function showDisplayCheck(key, kind) {
   const phone = state.phones.find(item => item.key === key);
   const route = (kind ? [kind] : ['usb', 'wifi', 'emulator']).map(choice =>
     phone?.connections.find(item => item.state === 'device' && item.kind === choice)).find(Boolean);
-  if (!route) return showNotice('Reconnect the phone to check its screen.', 'error');
+  if (!route) return showNotice('Reconnect the phone to check its screen.', 'caution');
   displayTarget = { key, kind: route.kind, transport: route.transport, isR7: phone.title === 'AQUOS R7' };
   $('display-check-r7').open = false;
   $('display-check-target').textContent = nameOf(phone) + ' · ' + routes[route.kind];
@@ -356,15 +463,53 @@ function renderList() {
   updateNotificationView();
 }
 
+// The banner on the device list.
+//
+// A connection problem does not pop up over the app. It sits here, quietly,
+// and it says how many there are. The person goes to the Logs page to read
+// what went wrong and what to do about it.
+function renderConnectionBanner() {
+  const banner = $('connection-banner');
+  if (!banner) return;
+  const count = (state.connectionProblems || []).length;
+  banner.hidden = count === 0;
+  const label = $('connection-banner-count');
+  if (label) {
+    label.textContent = count + (count === 1 ? ' connection problem' : ' connection problems');
+  }
+}
+
+// The engine the app is using.
+//
+// The panel is only shown when the app has fallen back to the older engine,
+// because a mirror that opens with the older engine works, and the person
+// using it should be told that it is the older one so that a fault is not
+// blamed on the phone.
+function renderEngineState() {
+  const panel = $('log-engine-panel');
+  if (!panel) return;
+  const fallback = state.engineFallback;
+  panel.hidden = !fallback;
+  if (!fallback) return;
+  const line = $('log-engine-state');
+  if (!line) return;
+  const version = fallback.version ? ' (version ' + fallback.version + ')' : '';
+  line.textContent = 'The new engine did not work, so the engine that worked before'
+    + version + ' is being used instead. ' + (fallback.reason || '');
+}
+
 function renderSessions() {
   $('active-mirrors').hidden = state.sessions.length === 0;
   $('active-mirror-list').innerHTML = state.sessions.map((session, index) => {
     const phone = state.phones.find((item) => item.key === session.key);
     const status = session.finalizing ? 'Saving' : session.protectedScreen ? 'Use phone screen' : session.recording ? 'Recording' : session.state === 'opening' ? 'Opening' : 'Live';
     const label = phone ? nameOf(phone) : 'Android device';
+    // The desktop mode is a session of its own, so it says so, and it is
+    // closed on its own.
+    const kind = session.desktop ? 'Desktop mode' : routes[session.kind];
     return '<div class="session-row"><button type="button" class="link" data-inspect-session="' + index + '"><strong>'
-      + esc(label) + '</strong><span>' + esc(routes[session.kind] + ' · ' + status) + '</span></button>'
-      + '<button type="button" class="icon-button" data-stop-session="' + index + '" aria-label="Stop ' + esc(label + ' ' + routes[session.kind])
+      + esc(label) + '</strong><span>' + esc(kind + ' · ' + status) + '</span></button>'
+      + '<button type="button" class="icon-button" data-stop-session="' + index + '" aria-label="Stop ' + esc(label + ' ' + kind)
       + '"' + (session.finalizing ? ' disabled' : '') + '>×</button></div>';
   }).join('');
 }
@@ -435,6 +580,108 @@ function editControls(key) {
   $('controls-dialog').showModal();
 }
 
+// The live streaming helpers.
+//
+// The platform presets come from the main process, so the page and the
+// streaming module cannot disagree about which platforms exist, what their
+// ingest URLs are and how their credential is carried.
+
+// The note of the chosen platform.
+function streamPlatformNote() {
+  const platform = streamPlatformById(state.settings?.stream?.platform);
+  return platform?.note || '';
+}
+
+// The ingest servers of the chosen platform.
+//
+// The first server is the one the preset holds, so the list is only shown
+// when the platform really has more than one.
+function streamServers() {
+  const platform = streamPlatformById(state.settings?.stream?.platform);
+  const servers = Array.isArray(platform?.servers) ? platform.servers : [];
+  return servers.filter((server) => server && server.url);
+}
+
+// The picker of the ingest server.
+//
+// It is filled in by the page when the platform changes, because the list
+// depends on the platform and the page knows which one is chosen.
+function streamServerField() {
+  const servers = streamServers();
+  if (servers.length < 2) return '';
+  return '<label>Ingest server<select name="streamServer">' + servers.map((server, index) =>
+    '<option value="' + esc(server.url) + '"' + (index === 0 ? ' selected' : '') + '>'
+    + esc(server.label || server.url) + '</option>').join('') + '</select></label>';
+}
+
+// The placeholder of the destination URL.
+//
+// It says what the chosen platform wants, so the field explains itself.
+function streamUrlPlaceholder() {
+  const platform = streamPlatformById(state.settings?.stream?.platform);
+  if (!platform) return 'rtmp://host/app';
+  if (platform.credential === 'urlSecret') return 'Paste the whole WHIP URL';
+  if (platform.id === 'custom') return 'rtmp://host/app';
+  return platform.url || 'rtmp://host/app';
+}
+
+// The saved custom sites.
+//
+// Each site is a row with its name, its URL and its container format, and a
+// button that removes it. The key of a site is never stored, so there is no
+// field for one here: the stream key field above is used for whichever site
+// is chosen.
+function streamCustomSiteFields() {
+  const sites = streamCustomSites();
+  if (!sites.length) return '';
+  return '<fieldset class="custom-sites"><legend>Saved sites</legend>'
+    + sites.map((site, index) => '<div class="custom-site">'
+      + '<label>Name<input name="siteName' + index + '" type="text" value="' + esc(site.name) + '" autocomplete="off"></label>'
+      + '<label>URL<input name="siteUrl' + index + '" type="text" value="' + esc(site.url) + '" autocomplete="off" spellcheck="false"></label>'
+      + '<label>Format<select name="siteFormat' + index + '">'
+      + ['flv', 'whip', 'mpegts', 'hls', 'srt'].map((format) =>
+        '<option value="' + format + '"' + (site.format === format ? ' selected' : '') + '>' + format.toUpperCase() + '</option>').join('')
+      + '</select></label>'
+      + '<button type="button" class="button secondary" data-stream-site-remove="' + index + '">Remove</button>'
+      + '</div>').join('')
+    + '</fieldset>';
+}
+
+// Rebuild the streaming part of the card for a platform.
+//
+// The servers and the note depend on the platform, so the fields of the
+// platform that was chosen are replaced by the fields of the new one.
+function refreshStreamPlatform() {
+  const form = $('settings-form');
+  if (!form) return;
+  const platform = form.elements.streamPlatform?.value || 'youtube';
+
+  // The server picker is rebuilt in place of the old one.
+  const oldServer = form.elements.streamServer;
+  if (oldServer) {
+    const field = document.createElement('label');
+    field.textContent = 'Ingest server';
+    const picker = document.createElement('select');
+    picker.name = 'streamServer';
+    const servers = (streamPlatformById(platform)?.servers || []).filter((server) => server && server.url);
+    for (const server of servers) {
+      const option = document.createElement('option');
+      option.value = server.url;
+      option.textContent = server.label || server.url;
+      picker.append(option);
+    }
+    oldServer.replaceWith(picker);
+  }
+
+  // The note of the platform explains what it wants.
+  const note = $('stream-platform-note');
+  if (note) note.textContent = streamPlatformById(platform)?.note || '';
+
+  // The placeholder of the URL field says what the platform expects.
+  const urlField = form.elements.streamUrl;
+  if (urlField) urlField.placeholder = streamUrlPlaceholder();
+}
+
 function settingsForm() {
   const saved = state.settings;
   if (!saved) return;
@@ -451,6 +698,8 @@ function settingsForm() {
     + check('Show physical touches on the phone', 'showTouches')
     + check('Open mirrors in fullscreen', 'fullscreen')
     + '<p>Keep awake prevents idle sleep in Mirror &amp; Control over USB or Wi‑Fi. Choose screen-off mirroring if you want the physical screen dark.</p></section>'
+    + themeSection()
+    + appLockSection()
     + '<section class="guide-card"><h2>Video quality</h2><div class="options">'
     + choices('Resolution limit', 'size', videoSizes)
     + choices('Frame rate limit', 'fps', [['0', 'Automatic'], ...[30, 60, 90, 120].map((n) => [String(n), n + ' fps'])])
@@ -463,7 +712,9 @@ function settingsForm() {
     + choices('Keyboard', 'keyboard', keyboardModes)
     + choices('Mouse', 'mouse', [['default', 'Direct pointer'], ['touch', 'Touch gestures (ignore hover)'], ['physical', 'Physical mouse (UHID)']])
     + choices('Right-click in mirror', 'rightClick', [['auto', 'Mouse mode default'], ['forward', 'Send right-click to Android'], ['back', 'Back'], ['home', 'Home'], ['panels', 'Notifications · double-right-click for Quick Settings']])
-    + '</div><p>Double-click or double-tap your trackpad to send two taps. Hold for a long press, or drag to swipe. Use a secondary click (usually two fingers on a trackpad) for the right-click action.</p>' + check('Forward connected gamepads', 'gamepad') + check('Sync clipboard with Android', 'clipboard')
+    + '</div><p>Double-click or double-tap your trackpad to send two taps. Hold for a long press, or drag to swipe. Use a secondary click (usually two fingers on a trackpad) for the right-click action.</p>'
+    + choices('Gamepad', 'gamepad', [['off', 'Do not forward the gamepad'], ['uhid', 'Forward it as a USB gamepad'], ['aoa', 'Forward it over the accessory protocol']])
+    + check('Sync clipboard with Android', 'clipboard')
     + '<p>Use physical keyboard and mouse for Android games with native input. Alt, Super, or Command releases a captured pointer.</p></section>'
     + '<section class="guide-card"><h2>Remote support</h2>' + choices('Default connection method','remoteProtocol',[['rustdesk','Device ID (RustDesk)'],['rdp','Remote Desktop (RDP)'],['vnc','Screen Sharing (VNC)']])
     + '<p>Manage your one-time password, approval prompts and session permissions in the RustDesk host.</p><button type="button" class="button secondary" data-support-host>Open host settings</button></section>'
@@ -474,13 +725,279 @@ function settingsForm() {
     + choices('Stream quality','wallQuality',[['compact','Compact · 480p / 10 fps'],['balanced','Balanced · 720p / 20 fps'],['detailed','Detailed · 1080p / 30 fps']])
     + choices('Columns','wallColumns',[['0','Auto'],...['2','3','4','6','8'].map(n=>[n,n])])
     + '</div>' + check('Sync touch to the selected group','wallSync') + check('Shift + double-click a live tile for full screen', 'wallZoomGesture') + '<p>These defaults apply when the wall is idle. Each tile can be controlled individually when sync is off.</p></section>'
+    + '<section class="guide-card" id="sound-management"><h2>Sound management</h2><div class="options">'
+    + choices('Sound goes to','audioRoute',audioRoutes()) + '</div>'
+    + '<p id="sound-route-hint">' + esc(audioRouteHints()[saved.audioRoute] || audioRouteHints().device) + '</p>'
+    + '<p>The source says what is heard: the phone media sound, the phone microphone, or both. The route says where it is heard: on the phone itself, on this computer, on the other phones that are mirrored in a group wall, on the phone and this computer together, or nowhere at all. On the “other phones” route this computer stays quiet and the follower phones make the sound. The “phone and this computer” route needs Android 13 or newer; on an older phone the sound stays on the phone.</p></section>'
     + '<section class="guide-card"><h2>Call capture defaults</h2><div class="options">'
     + choices('Capture mode','callMode',[['video','Screen + audio'],['audio','Audio only']]) + '</div>'
     + check('Also copy finished calls to the source phone','callCopyToPhone')
     + '<p>Choose the call audio source in Call capture. Capture support varies by Android version and app.</p></section>'
+    + '<section class="guide-card"><h2>Live streaming</h2><div class="options">'
+    + '<label>Platform<select name="streamPlatform">' + streamPlatforms().map(([value, title]) => '<option value="' + value + '"' + (saved.stream?.platform === value ? ' selected' : '') + '>' + title + '</option>').join('') + '</select></label>'
+    + streamServerField()
+    + '<label>Stream key<input name="streamKey" type="password" autocomplete="off" spellcheck="false" placeholder="Not saved on this computer"></label>'
+    + '<label>Destination URL<input name="streamUrl" type="text" autocomplete="off" spellcheck="false" placeholder="' + esc(streamUrlPlaceholder()) + '"></label>'
+    + '</div>'
+    + '<p id="stream-platform-note">' + esc(streamPlatformNote()) + '</p>'
+    + streamCustomSiteFields()
+    + '<p>The stream key is never written to disk and never appears in the process list: it is passed to the mirror through the environment. The stream key belongs to the platform, not to OmniCast.</p></section>'
+    + autoPullSection()
+    + advancedFlagsSection()
     + '<div class="settings-save action-row"><span id="settings-status" role="status">Saved defaults</span><button class="button primary" type="submit">Save settings</button>'
     + '<button class="button secondary" id="restore-settings" type="button">Restore defaults</button></div>';
+  themeSwatches();
+}
 
+// The swatches of the accent colours.
+//
+// Each swatch shows the colour itself, so the choice is made by looking. The
+// chosen one is marked, and clicking a swatch picks that accent.
+function themeSwatches() {
+  const box = $('theme-swatches');
+  if (!box) return;
+  const colors = themeTable().accentColors || {};
+  const chosen = $('theme-accent')?.value || state.settings?.theme?.accent;
+  box.replaceChildren(...themeAccents().map(([value, title]) => {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'theme-swatch';
+    swatch.dataset.accent = value;
+    swatch.title = title;
+    swatch.setAttribute('aria-label', title);
+    // Every swatch says whether it is the chosen one, so the state is read
+    // from the button and not only seen.
+    swatch.setAttribute('aria-pressed', value === chosen ? 'true' : 'false');
+    swatch.style.background = colors[value] || 'var(--mint)';
+    return swatch;
+  }));
+}
+
+// Show the theme the user is choosing, before it is saved.
+//
+// The colours are put into the page as a style element, so the page shows the
+// choice at once. The saved theme comes back when the settings are saved.
+function previewTheme() {
+  const accent = $('theme-accent')?.value;
+  const contrast = $('settings-form').elements.themeContrast?.value;
+  const density = $('settings-form').elements.themeDensity?.value;
+  if (!accent) return;
+  const style = document.getElementById('theme-preview') || document.createElement('style');
+  style.id = 'theme-preview';
+  const colors = themeTable().accentColors || {};
+  const backdrops = { plain: ['#10191e', '#142127'], soft: ['#121b20', '#18242a'], deep: ['#0a1013', '#0e161a'] };
+  const texts = { plain: ['#edf4f3', '#a5b6bb'], soft: ['#e8f0ee', '#9dadb2'], deep: ['#e2ecec', '#93a4a9'] };
+  const backdrop = backdrops[contrast] || backdrops.plain;
+  const text = texts[contrast] || texts.plain;
+  const color = colors[accent] || colors.mint || '#94edca';
+  style.textContent = ':root{--bg:' + backdrop[0] + ';--panel:' + backdrop[1]
+    + ';--text:' + text[0] + ';--muted:' + text[1] + ';--mint:' + color + ';--accent:' + color
+    + ';--radius:' + (density === 'compact' ? '10px' : '14px') + '}';
+  if (!style.isConnected) document.head.appendChild(style);
+  // The variables are also set on the element itself, because the stylesheet
+  // the main process adds comes after this one and would otherwise win.
+  const root = document.documentElement;
+  for (const [name, value] of Object.entries({
+    '--bg': backdrop[0], '--panel': backdrop[1], '--text': text[0], '--muted': text[1],
+    '--mint': color, '--accent': color, '--radius': density === 'compact' ? '10px' : '14px',
+  })) root.style.setProperty(name, value);
+  // The density is an attribute, because a whole rule depends on it.
+  root.dataset.density = density === 'compact' ? 'compact' : 'comfortable';
+  themeSwatches();
+}
+
+// The section of the settings that chooses the look of the page.
+//
+// The choices are read from the table the main process publishes, so the page
+// can only offer an accent the module knows. The accent is shown as a colour
+// next to its name, so the choice is made by looking rather than by reading.
+function themeSection() {
+  const saved = state.settings?.theme || {};
+  const accentChoices = themeAccents().map(([value, title]) =>
+    '<option value="' + value + '"' + (saved.accent === value ? ' selected' : '') + '>' + title + '</option>').join('');
+  const contrastChoices = themeContrasts().map(([value, title]) =>
+    '<option value="' + value + '"' + (saved.contrast === value ? ' selected' : '') + '>' + title + '</option>').join('');
+  const densityChoices = themeDensities().map(([value, title]) =>
+    '<option value="' + value + '"' + (saved.density === value ? ' selected' : '') + '>' + title + '</option>').join('');
+  return '<section class="guide-card" id="theme-settings"><h2>Appearance</h2><div class="options">'
+    + '<label>Accent colour<select name="themeAccent" id="theme-accent">' + accentChoices + '</select></label>'
+    + '<label>Background<select name="themeContrast">' + contrastChoices + '</select></label>'
+    + '<label>Row spacing<select name="themeDensity">' + densityChoices + '</select></label>'
+    + '</div>'
+    + '<div class="theme-swatches" id="theme-swatches" role="group" aria-label="Accent colour"></div>'
+    + '<p>The accent colour is used by the buttons, the links and the highlights. The background decides how much light the page has. Compact rows fit more of a phone list on the screen.</p></section>';
+}
+
+// The section of the settings that holds the lock of the app.
+//
+// The lock is set and removed here, and the choices of it — whether it is a
+// PIN or a pattern, and when it asks — are saved with the rest of the
+// settings.
+//
+// The secret is never in the form. It is typed into the field, sent to the
+// main process, and forgotten: the main process holds the hash of it, and
+// the page never sees the hash.
+function appLockSection() {
+  const saved = state.settings?.appLock || {};
+  const lock = state.appLock || {};
+  const kinds = state.appLockKinds || ['pin', 'pattern'];
+  const modes = state.appLockModes || ['launch', 'idle'];
+  const minutes = state.appLockIdleMinutes || [1, 2, 5, 10, 15, 30, 60];
+  const kindChoices = kinds.map((kind) => '<option value="' + kind + '"'
+    + (saved.kind === kind ? ' selected' : '') + '>'
+    + (kind === 'pattern' ? 'Pattern' : 'PIN') + '</option>').join('');
+  const modeChoices = modes.map((mode) => '<option value="' + mode + '"'
+    + (saved.mode === mode ? ' selected' : '') + '>'
+    + (mode === 'idle' ? 'After the app has been left alone' : 'Every time the app is opened') + '</option>').join('');
+  const minuteChoices = minutes.map((minute) => '<option value="' + minute + '"'
+    + (Number(saved.idleMinutes) === minute ? ' selected' : '') + '>'
+    + (minute < 60 ? minute + ' minute' + (minute === 1 ? '' : 's') : minute / 60 + ' hour' + (minute === 60 ? '' : 's'))
+    + '</option>').join('');
+  const on = lock.enabled || saved.enabled;
+  return '<section class="guide-card" id="app-lock-settings"><h2>App lock</h2>'
+    + '<p>' + (on
+      ? 'OmniCast is locked. The lock asks for your secret before it shows the phones, and nothing else works until it does.'
+      : 'OmniCast is not locked. Anyone who finds the app open on your computer can mirror your phone and use it.') + '</p>'
+    + '<div class="options">'
+    + '<label>Secret<select name="appLockKind">' + kindChoices + '</select></label>'
+    + '<label>Ask for it<select name="appLockMode">' + modeChoices + '</select></label>'
+    + '<label>After being left alone for<select name="appLockIdleMinutes">' + minuteChoices + '</select></label>'
+    + '</div>'
+    + '<label>New secret<input name="appLockSecret" type="password" inputmode="numeric" autocomplete="new-password" spellcheck="false" placeholder="'
+    + (on ? 'Give the secret again to change it' : 'Four to eight digits') + '"></label>'
+    + '<div class="action-row">'
+    + '<button type="button" class="button primary" id="app-lock-set">' + (on ? 'Change the secret' : 'Turn the lock on') + '</button>'
+    + (on ? '<button type="button" class="button secondary" id="app-lock-now">Lock it now</button>' : '')
+    + (on ? '<button type="button" class="button danger" id="app-lock-clear">Turn the lock off</button>' : '')
+    + '</div>'
+    + '<p id="app-lock-status" role="status" aria-live="polite"></p>'
+    + '<p>A PIN is four to eight digits. A pattern is drawn on a grid of nine dots and has to touch at least four of them. The secret is not written down: what is kept is a hash of it, stretched so that a list of every four-digit PIN would take too long to try.</p>'
+    + '<p>If you forget the secret, you are not locked out of your own computer. Delete the file <code>app-lock.json</code> from the OmniCast folder in your user data and the lock is gone.</p>'
+    + '</section>';
+}
+
+// Do the thing the person asked for with the lock.
+//
+// The secret is read from the field, sent to the main process, and the field
+// is emptied straight away: the secret does not stay in the page.
+//
+// The choices of the lock — the kind and when it asks — are saved with the
+// rest of the settings, so that they take effect even if the app is closed.
+async function appLockAction(which) {
+  const form = $('settings-form');
+  const status = $('app-lock-status');
+  const field = form?.elements.appLockSecret;
+  const kind = form?.elements.appLockKind?.value || 'pin';
+  const secret = field ? field.value : '';
+  const say = (text) => { if (status) status.textContent = text; };
+
+  if (which === 'app-lock-now') {
+    const answer = await invoke(window.omni.appLockNow());
+    say(answer?.result?.message || '');
+    return;
+  }
+
+  if (which === 'app-lock-clear') {
+    if (!secret) { say('Type your secret first, then turn the lock off.'); return; }
+    const answer = await invoke(window.omni.appLockClear(secret));
+    if (!answer) { say('That is not the right secret.'); return; }
+    if (field) field.value = '';
+    say(answer.result?.message || 'The lock is off.');
+    await saveAppLockChoices();
+    return;
+  }
+
+  // The secret is set.
+  if (!secret) { say('Type a secret first.'); return; }
+  const answer = await invoke(window.omni.appLockSet(secret, kind));
+  if (!answer) { say('That secret cannot be used.'); return; }
+  if (field) field.value = '';
+  say(answer.result?.message || 'The lock is on.');
+  await saveAppLockChoices();
+}
+
+// Save the choices of the lock, without the secret.
+//
+// The secret is not one of them: it was already sent, and it never sits in
+// the form.
+async function saveAppLockChoices() {
+  const form = $('settings-form');
+  if (!form) return;
+  await invoke(window.omni.settings({
+    appLock: {
+      kind: form.elements.appLockKind?.value || 'pin',
+      mode: form.elements.appLockMode?.value || 'launch',
+      idleMinutes: Number(form.elements.appLockIdleMinutes?.value) || 5,
+    },
+  }));
+  settingsForm();
+}
+
+// Put the preview away.
+//
+// The preview sets the colours on the root element itself, so it is seen
+// straight away. The saved theme is put there by the main process, so the
+// preview has to go when the settings come back.
+function clearThemePreview() {
+  const root = document.documentElement;
+  for (const name of ['--bg', '--panel', '--text', '--muted', '--mint', '--accent', '--radius']) {
+    root.style.removeProperty(name);
+  }
+  const style = document.getElementById('theme-preview');
+  if (style) style.remove();
+}
+
+// The section of the settings that pulls the files of the phone.
+//
+// The files that arrive in the watched folder of the phone are pulled to this
+// computer. The watched folder is one of the folders the main process
+// publishes, so the page can only offer a folder the phone really has.
+function autoPullSection() {
+  const saved = state.settings?.autoPull || {};
+  const folders = state.autoPull?.folders || [];
+  const options = folders.map(folder => '<option value="' + folder + '"' + (saved.folder === folder ? ' selected' : '') + '>' + folder + '</option>').join('');
+  // The intervals are published by the main process, so the page offers the
+  // ones the module accepts. The last one is not a time but the choice not to
+  // check the phone at all.
+  const intervals = state.autoPull?.intervals || [10, 20, 30, 60, 120, 1800, 3600];
+  const chosen = Number(saved.intervalSeconds);
+  const intervalOptions = intervals.map(seconds => '<option value="' + seconds + '"'
+    + (chosen === seconds ? ' selected' : '') + '>' + (state.autoPull?.intervalLabels?.[seconds]
+      || (seconds < 60 ? seconds + ' seconds' : seconds / 60 + ' minutes')) + '</option>').join('')
+    + '<option value="0"' + (chosen === 0 ? ' selected' : '') + '>Never</option>';
+  return '<section class="guide-card" id="auto-pull"><h2>Files from the phone</h2><div class="options">'
+    + '<label>Watched folder<select name="autoPullFolder">' + options + '</select></label>'
+    + '<label>Check every<select name="autoPullInterval">' + intervalOptions + '</select></label></div>'
+    + '<label class="checkbox"><input name="autoPullEnabled" type="checkbox"' + (saved.enabled ? ' checked' : '') + '> Pull new files to this computer</label>'
+    + '<p>The files that arrive in the watched folder of the phone are copied to this computer, into a folder of their own. A file that is already on the phone is not pulled again. <strong>Never</strong> turns the timed check off; the button that checks the phone by hand still works.</p></section>';
+}
+
+// The Advanced section of the settings.
+//
+// The flags are built from the table the main process publishes, so the page
+// can only offer the options the native client knows. Every flag is a
+// separate field, so the form reads them back by name.
+function advancedFlagsSection() {
+  const table = state.advancedFlagTable || [];
+  const saved = state.settings?.advancedFlags || {};
+  if (!table.length) return '';
+  const toggles = table.filter(flag => !flag.choices && !flag.free);
+  const pickers = table.filter(flag => flag.choices);
+  const fields = table.filter(flag => flag.free);
+  const part = (title, body, note) => body ? '<h3>' + title + '</h3>' + body + (note ? '<p>' + note + '</p>' : '') : '';
+  const toggle = (flag) => '<label class="checkbox"><input name="flag:' + esc(flag.id) + '" type="checkbox"'
+    + (saved[flag.id] ? ' checked' : '') + '> ' + esc(flag.label) + '</label>';
+  const picker = (flag) => '<label>' + esc(flag.label) + '<select name="flag:' + esc(flag.id) + '">'
+    + flag.choices.map((choice) => '<option value="' + esc(choice.value) + '"'
+      + (saved[flag.id] === choice.value ? ' selected' : '') + '>' + esc(choice.label) + '</option>').join('')
+    + '</select></label>';
+  const field = (flag) => '<label>' + esc(flag.label) + '<input name="flag:' + esc(flag.id) + '" type="text" value="'
+    + esc(saved[flag.id] || '') + '" placeholder="Not set" spellcheck="false" autocomplete="off"></label>';
+  return '<section class="guide-card" id="advanced-flags"><h2>Advanced mirror options</h2>'
+    + part('Behaviour', toggles.map(toggle).join(''), 'These are the options of the mirror engine itself.')
+    + part('Engine', pickers.map(picker).join(''), '')
+    + part('Values', '<div class="options">' + fields.map(field).join('') + '</div>', '')
+    + '<p>The camera options only apply to a camera mirror, the sound options only when the mirror has sound, and the virtual display name only when the mirror creates a new display. A value that the engine refuses is left out and the mirror starts with its own default.</p></section>';
 }
 
 function launchOptions(locked) {
@@ -552,7 +1069,29 @@ function renderShortcuts(disabled) {
     return '<button type="button" class="button secondary" data-tile="' + index + '" title="' + esc(component) + '"'
       + disabled + '>' + esc(label || service) + '</button>';
   }).join('') || '';
-  return '<section class="card"><div class="card-head"><h2>Quick Settings</h2></div>'
+
+  // The quick settings of the connected phone.
+  //
+  // The phone is asked which tiles it has, and only those are offered. A
+  // phone with no NFC radio has no NFC tile, and a phone without a camera
+  // has no camera tile, so the panel matches the phone instead of offering
+  // everything and failing on half of it.
+  const own = deviceTileGroups.get(current().phone?.key);
+  const states = deviceTileStates.get(current().phone?.key);
+  const tileRows = own?.length
+    ? own.map((group) => '<h3 class="shortcut-group">' + esc(group.name) + '</h3><div class="pad">'
+      + group.tiles.map((tile) => tileButton(tile, disabled, states)).join('') + '</div>').join('')
+    : '';
+
+  const onCount = states ? Object.values(states).filter(Boolean).length : 0;
+  const knownCount = states ? Object.keys(states).length : 0;
+
+  return '<section class="card"><div class="card-head"><h2>Quick Settings</h2>'
+    + (own?.length
+      ? '<span class="capture-note">Tiles this phone has'
+        + (knownCount ? ' · ' + onCount + ' on' : '') + '</span>'
+      : '') + '</div>'
+    + (tileRows || '<p class="capture-note">Asking the phone which quick settings it has…</p>')
     + Object.entries(nativeShortcuts).map(([group, buttons]) => '<h3 class="shortcut-group">' + group + '</h3><div class="pad">'
       + buttons.map((id) => catalog.get(id)).filter(Boolean).map((control) => controlButton(control, disabled)).join('')
       + '</div>').join('')
@@ -564,43 +1103,283 @@ function renderShortcuts(disabled) {
     + '<p class="capture-note">Open Android tiles for device-specific and installed app shortcuts such as Flashlight, Camera access, and Quick Share.</p></section>';
 }
 
+// A quick settings tile of the connected phone.
+//
+// The tile is switched with the phone's own command, so the phone behaves
+// exactly as it would when the tile is pulled down on the phone itself.
+//
+// A tile the app has no safe command for is shown as a plain note rather
+// than a button, so a person is never offered a control that does nothing.
+//
+// A tile whose state the phone has answered carries that state, so the panel
+// says which tiles are on instead of making the user pull the shade down to
+// find out.
+function tileButton(tile, disabled, states) {
+  const known = states && tile.spec in states;
+  const on = known && states[tile.spec];
+  if (!tile.switchable) {
+    return '<span class="button secondary tile-readonly" title="'
+      + esc(tile.label) + ' is on the phone\'s own quick settings">' + controlIcon(tile.icon)
+      + '<span>' + esc(tile.label) + '</span></span>';
+  }
+  const state = known ? (on ? ' · on' : ' · off') : '';
+  return '<button type="button" class="button secondary tile-button'
+    + (known ? (on ? ' is-on' : ' is-off') : '') + '"'
+    + ' data-device-tile="' + esc(tile.spec) + '"'
+    + ' aria-pressed="' + (known ? String(on) : 'false') + '"'
+    + ' title="' + esc(tile.label) + (known ? ' — ' + (on ? 'on' : 'off') : '') + '"' + disabled + '>'
+    + controlIcon(tile.icon) + '<span>' + esc(tile.label) + state + '</span></button>';
+}
+
+// The virtual keyboard.
+//
+// The keys are sent to the phone as they are pressed, through the control
+// relay, so the text appears in the Android field as the user types. The
+// text field of the dialog is a preview of what was typed.
+//
+// The layout comes from the main process, which builds it from the key
+// table, so the page and the native client always agree on the key ids.
 function showVirtualInput(type, phone, route) {
   if (route?.state !== 'device') return;
   virtualTarget = { key: phone.key, kind: route.kind, type };
   virtualShift = false;
+  virtualSymbols = false;
+  virtualLayer = 'letters';
   const dial = type === 'dial';
   $('virtual-title').textContent = dial ? 'Phone dial pad' : 'Virtual keyboard';
-  $('virtual-hint').textContent = dial ? 'Enter a number, then open the phone’s dialer to review it.'
-    : 'Focus a text field on Android, then send the text. The built-in keypad supports ASCII.';
+  $('virtual-hint').textContent = dial
+    ? 'Type a number, then open the phone’s dialer to review it.'
+    : 'Focus a text field on Android, then type. Every key is sent as you press it.';
   $('virtual-field-label').firstChild.textContent = dial ? 'Phone number ' : 'Text ';
   $('virtual-field').value = '';
   $('virtual-field').inputMode = dial ? 'tel' : 'text';
   $('virtual-field').maxLength = dial ? 45 : 256;
-  $('virtual-submit').textContent = dial ? 'Open in dialer' : 'Send text';
+  $('virtual-field').readOnly = !dial;
+  $('virtual-submit').textContent = dial ? 'Open in dialer' : 'Copy to clipboard';
+  $('virtual-submit').className = dial ? 'button primary' : 'button secondary';
   renderVirtualKeys();
   $('virtual-dialog').showModal();
 }
 
-function renderVirtualKeys() {
-  const dial = virtualTarget.type === 'dial';
-  const rows = dial ? ['123', '456', '789', '*0#', '+']
-    : ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', '.,!?@-_'];
-  const key = (value, label) => '<button type="button" class="button secondary" data-virtual="' + esc(value)
-    + '">' + esc(label ?? value) + '</button>';
+// Draw the keys of the keyboard.
+//
+// The layout is asked for from the main process, which holds the key table.
+// The layer says which keys are open, so the switcher is drawn from the
+// names the main process knows and not from a list typed out here.
+async function renderVirtualKeys() {
+  const dial = virtualTarget?.type === 'dial';
+  const reply = await invoke(window.omni.virtualKeyboardLayout(virtualTarget?.type || 'text', {
+    layer: virtualLayer,
+    symbols: virtualSymbols,
+    shifted: virtualShift,
+  }));
+  if (!reply) return;
+  const rows = reply.result?.rows || [];
+  const key = (id, label, modifiers, text) => '<button type="button" class="button secondary" data-virtual="' + esc(id)
+    + '"' + (modifiers?.length ? ' data-modifiers="' + esc(modifiers.join(',')) + '"' : '')
+    + (text ? ' data-text="' + esc(text) + '"' : '') + '>' + esc(label) + '</button>';
   $('virtual-keys').className = dial ? 'virtual-keys dial-keys' : 'virtual-keys';
-  $('virtual-keys').innerHTML = rows.map((row) => '<div>' + [...row].map((letter) => key(virtualShift ? letter.toUpperCase() : letter)).join('') + '</div>').join('')
-    + '<div>' + (dial ? '' : key('shift', virtualShift ? 'Lowercase' : 'Shift') + key(' ', 'Space')) + key('erase', '⌫ Clear last') + '</div>';
+  $('virtual-keys').innerHTML = rows.map((row) => '<div>' + row
+    .map(entry => key(entry.id, entry.label, entry.modifiers, entry.text)).join('') + '</div>').join('')
+    + '<div class="virtual-tools">'
+    + (dial ? '' : key('__shift', virtualShift ? 'ABC' : '⇧') + key('__symbols', virtualSymbols ? '123' : '?123') + key('space', 'Space', [], ' '))
+    + key('backspace', '⌫') + (dial ? key('plus', '+', [], '+') : key('enter', 'Enter'))
+    + '</div>'
+    + (dial ? '' : layerSwitcher());
+}
+
+// The row of buttons that choose the layer.
+//
+// The names are the ones the main process knows, so a layer that is added
+// there shows up here without a second list to keep in step.
+function layerSwitcher() {
+  const names = state.virtualLayers || [];
+  if (!names.length) return '';
+  const labels = {
+    letters: 'ABC',
+    symbols: '?123',
+    numbers: '123',
+    navigation: 'Move',
+    functions: 'F1-12',
+  };
+  return '<div class="virtual-layers">' + names.map(name =>
+    '<button type="button" class="button secondary" data-virtual-layer="' + esc(name) + '"'
+    + ' aria-pressed="' + (virtualLayer === name ? 'true' : 'false') + '">'
+    + esc(labels[name] || name) + '</button>').join('') + '</div>';
+}
+
+// Press a key of the virtual keyboard.
+//
+// The two layer keys are handled here, because they only change the layout.
+// Every other key is sent to the phone as it is pressed, through the control
+// relay when there is one and through the ADB fallback otherwise.
+async function pressVirtualKey(button) {
+  const id = button.dataset.virtual;
+  if (!virtualTarget) return;
+  if (id === '__shift') {
+    virtualShift = !virtualShift;
+    renderVirtualKeys();
+    return;
+  }
+  if (id === '__symbols') {
+    virtualSymbols = !virtualSymbols;
+    virtualShift = false;
+    // The symbol toggle is the older way of asking for the symbol layer, so
+    // the layer follows it and the switcher stays true to what is on screen.
+    virtualLayer = virtualSymbols ? 'symbols' : 'letters';
+    renderVirtualKeys();
+    return;
+  }
+  const modifiers = (button.dataset.modifiers || '').split(',').filter(Boolean);
+  const reply = await invokeKind(window.omni.virtualKey(virtualTarget.key, virtualTarget.kind, id, modifiers));
+  if (!reply) return;
+  // The shift modifier is sticky: it applies to one letter and then clears.
+  const shiftCleared = virtualShift && modifiers.length === 0;
+  if (shiftCleared) {
+    virtualShift = false;
+    renderVirtualKeys();
+  }
+  const field = $('virtual-field');
+  if (virtualTarget.type !== 'dial') {
+    // The preview mirrors what was typed on the phone, so it holds the
+    // character the key makes and not the label the key shows.
+    const text = id === 'backspace' ? null : (button.dataset.text ?? button.textContent);
+    if (id === 'backspace') {
+      const start = field.selectionStart ?? field.value.length;
+      const end = field.selectionEnd ?? start;
+      field.setRangeText('', start === end ? Math.max(0, start - 1) : start, end, 'end');
+    } else if (text && field.value.length < field.maxLength) {
+      const start = field.selectionStart ?? field.value.length;
+      const end = field.selectionEnd ?? start;
+      field.setRangeText(text, start, end, 'end');
+    }
+    field.focus();
+  }
 }
 
 function otgButton() {
-  return '<button type="button" class="button secondary" data-action="' + (state.otg ? 'stopOtg' : 'otg') + '">'
+  return '<button type="button" class="button secondary" data-action="' + (state.otg ? 'stopOtg' : 'otg')
+    + '" aria-pressed="' + (state.otg ? 'true' : 'false') + '">'
     + controlIcon('usb') + (state.otg ? 'Stop USB input' : 'USB input without debugging') + '</button>';
+}
+
+// The clipboard section of the phone controls.
+//
+// The clipboard travels over the control relay, so it needs a live session
+// that carries one. Without it the buttons are shown as unavailable rather
+// than hidden, so the feature is discoverable.
+function renderClipboard(phone, route) {
+  const ready = route?.state === 'device';
+  const active = state.sessions.find((item) => item.key === phone.key && item.kind === route?.kind);
+  const usable = Boolean(ready && active?.hasRelay);
+  const off = usable ? '' : ' disabled';
+  const reason = !ready ? 'Connect the phone to use the clipboard.'
+    : !active ? 'Start a mirror session to use the clipboard.'
+    : !active.hasRelay ? 'This session has no control relay, so the clipboard is unavailable.'
+    : '';
+  return '<div class="clipboard-block"><h3 class="shortcut-group">Clipboard</h3>'
+    + '<div class="action-row">'
+    + '<button type="button" class="button secondary" data-action="clipboardPush"' + off + '>Send computer clipboard</button>'
+    + '<button type="button" class="button secondary" data-action="clipboardGet"' + off + '>Read phone clipboard</button>'
+    + '</div>'
+    + '<label class="clipboard-text">Type and send<input id="clipboard-text" type="text" maxlength="4096"'
+    + (usable ? '' : ' disabled') + ' placeholder="Text to paste on the phone"></label>'
+    + '<div class="action-row"><button type="button" class="button secondary" data-action="clipboardSend"' + off + '>Send and paste</button></div>'
+    + (reason ? '<p class="capture-note">' + esc(reason) + '</p>' : '')
+    + '<p class="capture-note">The clipboard travels between this computer and the phone. It is never written to a log or a file.</p>'
+    + '</div>';
+}
+
+// The files that arrive on the phone.
+//
+// The phone is checked now and then, and the files that were not there at the
+// last check are pulled to this computer. The section shows the folder that
+// is watched, where the pulled files land, and what arrived last.
+function renderAutoPull(phone, route) {
+  const ready = route?.state === 'device';
+  const autoPull = state.autoPull || {};
+  const phoneState = autoPull.phones?.[phone.key];
+  const arrivals = phoneState?.arrivals || [];
+  const last = arrivals[0];
+  const enabled = autoPull.enabled;
+  // How often the phone is checked. The interval may be as long as an hour,
+  // and it may be zero, which means the phone is not checked on a timer.
+  const seconds = Number(autoPull.intervalSeconds);
+  const interval = autoPull.intervalLabels?.[seconds]
+    || (seconds < 60 ? seconds + ' seconds' : seconds / 60 + ' minutes');
+  const timing = seconds > 0
+    ? 'New files are pulled every ' + esc(interval) + '.'
+    : 'The phone is not checked on a timer. Use “Pull new files now” to pull them.';
+  return '<div class="auto-pull-block"><h3 class="shortcut-group">Files from the phone</h3>'
+    + '<div class="action-row">'
+    + '<button type="button" class="button secondary" data-action="autoPullCheck"' + (ready ? '' : ' disabled') + '>Pull new files now</button>'
+    + '<button type="button" class="link" data-action="autoPullDestination">Choose destination</button>'
+    + (last ? '<button type="button" class="link" data-action="autoPullReveal">Show pulled files</button>' : '')
+    + '</div>'
+    + '<p class="capture-note">' + (enabled
+      ? 'Watching ' + esc(autoPull.folder) + ' on the phone. ' + timing
+      : 'Pulling files from the phone is off. Turn it on in the settings.') + '</p>'
+    + (last ? '<p class="capture-note" role="status">Last pulled: ' + esc((last.files || []).join(', ')) + '</p>' : '')
+    + (phoneState?.error ? '<p class="capture-note" role="status">' + esc(phoneState.error) + '</p>' : '')
+    + '</div>';
+}
+
+// What the transfers that have finished cost.
+//
+// A transfer that feels slow can be slow because of the phone, the cable or
+// the app, and the numbers are what tell them apart. The rows carry no file
+// name and no path, so nothing here can point at one file.
+function renderTransferHistory() {
+  const rows = state.transferRows || [];
+  if (!rows.length) return '';
+  const totals = state.transferTotals || {};
+  const list = rows.map(row => '<li><span>' + esc(row.direction) + '</span>'
+    + '<span>' + esc(row.text) + '</span></li>').join('');
+  return '<details class="transfer-history"><summary>Recent transfers'
+    + (totals.size ? ' · ' + esc(totals.size) + ' in ' + esc(totals.time) : '') + '</summary>'
+    + '<ul>' + list + '</ul>'
+    + (totals.rate ? '<p class="capture-note">Average ' + esc(totals.rate) + ' across ' + totals.count + ' transfers.</p>' : '')
+    + '</details>';
+}
+
+// Send the clipboard of this computer to the phone, without pasting it.
+// The user can then paste it on the phone where they want it.
+async function pushComputerClipboard(phone, route) {
+  let text;
+  try { text = await navigator.clipboard.readText(); }
+  catch { showNotice('The computer clipboard could not be read. Allow clipboard access, or type the text below.', 'caution'); return; }
+  if (!text) { showNotice('The computer clipboard is empty.', 'caution'); return; }
+  const reply = await invokeKind(window.omni.clipboardPush(phone.key, route.kind, text));
+  if (reply) showNotice('The computer clipboard is now on the phone. Paste it where you want it.', 'success');
+}
+
+// Read the clipboard of the phone and put it on the clipboard of this
+// computer.
+async function readPhoneClipboard(phone, route) {
+  const reply = await invokeKind(window.omni.clipboardGet(phone.key, route.kind));
+  if (!reply) return;
+  const text = reply.result ?? '';
+  if (!text) { showNotice('The phone clipboard is empty.', 'caution'); return; }
+  try { await navigator.clipboard.writeText(text); }
+  catch { showNotice('The phone clipboard was read, but this computer refused it. Allow clipboard access.', 'caution'); return; }
+  showNotice('The phone clipboard is now on the computer.', 'success');
+}
+
+// Send a typed text to the phone and paste it into the focused field.
+async function sendClipboardText(phone, route) {
+  const field = $('clipboard-text');
+  const text = field?.value || '';
+  if (!text.trim()) { showNotice('Type the text to send to the phone.', 'caution'); return; }
+  const reply = await invokeKind(window.omni.clipboardSet(phone.key, route.kind, text));
+  if (!reply) return;
+  field.value = '';
+  showNotice('The text was pasted on the phone.', 'success');
 }
 
 function renderDetail() {
   const focusedOption = document.activeElement?.dataset.config;
   const advancedField = document.activeElement?.dataset.advanced;
-  const { phone, route, active } = current();
+  const { phone, route, active, desktop } = current();
   if (!phone) {
     $('device-detail').innerHTML = '<div class="empty"><img class="empty-mark" src="omnicast.png" alt=""><h1>Connect an Android device</h1>'
       + '<p>Use a USB data cable, or pair an Android 11+ phone over Wi‑Fi. Turn on debugging on the phone to start.</p>'
@@ -614,6 +1393,10 @@ function renderDetail() {
   const lock = Boolean(active);
   const canStart = ready && !lock && !pendingSessions.has(phone.key + '|' + route.kind) ? '' : ' disabled';
   const total = state.sessions.filter((item) => item.key === phone.key);
+  // The buttons say what they do next, so the user can tell from the label
+  // alone whether the feature is already on.
+  const desktopSession = Boolean(desktop);
+  const talkBackOn = Boolean(state.talkBack?.[phone.key]);
   const connections = phone.connections.map((item) => '<option value="' + item.kind + '"' + (item.kind === transport ? ' selected' : '') + '>'
     + esc(routes[item.kind] || item.kind) + (item.state === 'device' ? '' : ' · ' + esc(item.state)) + '</option>').join('');
   const usbRoute = phone.connections.find(link => link.kind === 'usb' && link.state === 'device');
@@ -625,6 +1408,8 @@ function renderDetail() {
   let live = total.map((item) => '<button type="button" class="chip active" data-route="' + esc(item.kind) + '">'
     + esc(routes[item.kind]) + ' · ' + (item.finalizing ? 'Finishing' : item.recording ? 'Recording' : 'Live') + '</button>').join('');
   if (active?.externalDisplay) live += '<span class="chip active">' + esc(active.externalDisplay) + '</span>';
+  // The desktop mode is a session of its own, so it has its own chip.
+  if (desktop) live += '<span class="chip active">Desktop mode</span>';
   if (active?.recording) live += '<span class="chip record">● Recording</span>';
   if (active?.micActive) live += '<span class="chip capture">● Mic active</span>';
   if (active?.cameraActive) live += '<span class="chip capture">● Camera active</span>';
@@ -635,6 +1420,10 @@ function renderDetail() {
     ? '<p class="capture-note">Unlock the phone and tap <strong>Allow USB debugging</strong>. <button type="button" class="link" data-page="setup">Setup guide ↗</button></p>' : '';
   const audioItems = [['off', 'Muted'], ['output', 'Phone media sound'], ['mic', 'Phone microphone']];
   audioItems.push(['both', 'Media + mic (recording)']);
+  // The route says where the sound is heard. It only makes sense when
+  // something is heard at all, so it is hidden while the sound is muted.
+  const routeChoice = config.audio === 'off' ? '' : selectElement('Sound goes to', 'audioRoute', audioRoutes(), lock);
+  const routeNote = config.audio === 'off' ? '' : '<p class="capture-note">' + esc(audioRouteHints()[config.audioRoute] || audioRouteHints().device) + '</p>';
   const connectionHint = transport === 'wifi' ? '<p class="capture-note">Changing Wi‑Fi on the phone can close this connection.</p>' : '';
   const xiaomiInput = ready && phone.brand === 'Xiaomi' ? '<p class="capture-note">If MIUI blocks the phone buttons, open Developer options, enable <strong>USB debugging (Security settings)</strong>, then restart the phone and reconnect. <button class="link" type="button" data-key="developer">Open Developer options ↗</button></p>' : '';
 
@@ -657,12 +1446,15 @@ function renderDetail() {
     + handoff + accessHint + '<div class="options">' + routeSelect
     + selectElement('Picture', 'source', [['screen', 'Phone screen'], ['back', 'Rear camera'], ['front', 'Front camera']], lock)
     + selectElement('Sound', 'audio', audioItems, lock)
+    + routeChoice
     + selectElement('Resolution limit', 'size', videoSizes, lock)
     + selectElement('Keyboard input', 'keyboard', keyboardModes, lock)
     + '</div>'
     + (active?.physicalFallback ? '<p class="capture-note">Physical mouse and keyboard are active because MIUI blocked standard input. Press Alt or Command to release the pointer.</p>' : '')
+    + (active?.uhidAllowed === false ? '<p class="capture-note">This phone does not allow a USB gamepad, so the controller is not forwarded to it. The rest of the mirror keeps working.</p>' : '')
     + (config.audio === 'both' && !state.canMix ? '<p class="capture-note">Install FFmpeg and reopen OmniCast to mix phone media and microphone.</p>' : '')
     + (config.audio === 'mic' || config.audio === 'both' || config.source !== 'screen' ? '<p class="capture-note">Starting this session will use the selected phone microphone or camera.</p>' : '')
+    + routeNote
     + '<div class="action-row">'
     + (active
       ? '<button type="button" class="button danger" data-action="stop"' + (active.finalizing ? ' disabled' : '') + '>'
@@ -674,22 +1466,35 @@ function renderDetail() {
     + '<button type="button" class="button secondary" data-page="calls">Call capture &amp; library</button>'
     + '<button type="button" class="button secondary" data-key="clearRecents" title="Clear visible recent apps on this phone"' + disabled + '>Close all apps</button>'
     + '<button type="button" class="button secondary" data-action="externalDisplay"' + disabled + '>External display</button>'
-    + '<button type="button" class="link" data-action="checkDisplay"' + disabled + '>Check screen</button>'
-    + '<button type="button" class="button secondary" data-action="talkBack"' + disabled + '>Start TalkBack</button>'
+    // The button says what it does next, so the user can tell from the label
+    // whether the desktop mode is already open.
+    + '<button type="button" class="button secondary" data-action="desktopMode"' + disabled
+    + ' aria-pressed="' + (desktopSession ? 'true' : 'false') + '">'
+    + (desktopSession ? 'Close desktop mode' : 'Desktop mode') + '</button>'
+    + '<button type="button" class="button secondary" data-action="checkDisplay"' + disabled + '>Check screen</button>'
+    + '<button type="button" class="button secondary" data-action="talkBack"' + disabled
+    + ' aria-pressed="' + (talkBackOn ? 'true' : 'false') + '">'
+    + (talkBackOn ? 'Stop TalkBack' : 'Start TalkBack') + '</button>'
     + '</div>' + launchOptions(lock) + '<div class="options recording-options">'
     + '<label class="checkbox"><input type="checkbox" data-config="retry"' + (config.retry ? ' checked' : '') + '> Retry unexpected drops</label>'
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
-    + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p></section>'
+    + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p>' + renderElapsed(active) + renderSessionStats(active)
+    + '<div class="recording-destination"><span id="recording-folder">Choose where recordings are saved</span>'
+    + '<button type="button" class="link" id="recording-destination">Change</button></div></section>'
     + '<section class="card phone-controls"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">' + controlIcon('list-filter') + 'Customize controls</button></div>' + connectionHint + xiaomiInput
     + '<div class="pad">' + controlsFor(phone.key).map((control) => controlButton(control, disabled)).join('') + '</div>'
     + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>' + controlIcon('keyboard') + 'Virtual keyboard</button>'
     + '<button type="button" class="button secondary" data-action="dial"' + disabled + '>' + controlIcon('grip') + 'Dial pad</button>'
     + '<button type="button" class="button secondary" data-page="adb-tools">' + controlIcon('square-terminal') + 'ADB tools</button>' + otgButton() + '</div>'
-    + renderInfo(phone, route) + '</section><section class="card" id="file-drop"><div class="card-head"><h2>Files &amp; backup</h2></div>'
+    + renderClipboard(phone, route)
+    + renderInfo(phone, route) + '</section>' + renderPerformance(phone, route)
+    + '<section class="card" id="file-drop"><div class="card-head"><h2>Files &amp; backup</h2></div>'
     + '<p class="capture-note">Drop files here to send them to Downloads, or back up shared folders to this computer.</p><div class="action-row">'
     + '<button type="button" class="button secondary" data-action="backup"' + (state.transfers?.includes(phone.key) ? ' disabled' : disabled) + '>Back up folders</button>'
     + '<button type="button" class="button secondary" data-action="sendFiles"' + (state.transfers?.includes(phone.key) ? ' disabled' : disabled) + '>Send files to phone</button>'
     + (state.lastBackups?.includes(phone.key) ? '<button type="button" class="link" data-action="revealBackup">Show backup</button>' : '') + '</div>'
+    + renderAutoPull(phone, route)
+    + renderTransferHistory()
     + (state.transfers?.includes(phone.key) ? '<p class="capture-note" role="status">Transferring files…</p>' : '') + '</section>' + renderShortcuts(disabled);
   updateControlHighlights();
   paintNativeHint();
@@ -700,6 +1505,182 @@ function renderDetail() {
   if (advancedField) $('device-detail').querySelector('[data-advanced="' + advancedField + '"]')?.focus({ preventScroll: true });
 }
 
+// The performance panel of a phone.
+//
+// The meters say how the phone is doing right now, and the capabilities say
+// what it is able to do. The readings are fetched from the phone when the
+// panel is opened, and then refreshed on a timer while it stays open.
+//
+// The words come from the main process, so the page only shows them and the
+// numbers can be tested without a phone.
+function renderPerformance(phone, route) {
+  const key = phone.key;
+  const offline = !route || route.state !== 'device';
+  const reading = performanceState[key];
+  const meters = reading?.meters;
+  const capabilities = reading?.capabilities;
+  const rows = meters?.rows || [];
+  const capabilities_ = capabilities?.lines || [];
+  const measured = measuredRows(key);
+  return '<section class="card performance-panel" id="performance">'
+    + '<div class="card-head"><h2>Performance &amp; capabilities</h2>'
+    + '<button type="button" class="button secondary" data-action="refreshMeters"' + (offline ? ' disabled' : '') + '>'
+    + (reading ? 'Refresh' : 'Measure the phone') + '</button></div>'
+    + (reading?.error ? '<p class="capture-note" role="status">' + esc(reading.error) + '</p>' : '')
+    + (rows.length ? '<div class="meter-list">' + rows.map(meterRow).join('') + '</div>' : '')
+    + (reading && !rows.length && !reading.error
+      ? '<p class="capture-note">The phone has not answered yet.</p>' : '')
+    + (measured.length ? '<h3 class="capability-head">What was measured</h3><dl class="measured-list">'
+      + measured.map(line => '<dt>' + esc(line.title) + '</dt><dd' + (line.good === false ? ' class="warn"' : '') + '>'
+        + esc(line.text) + '</dd>').join('') + '</dl>' : '')
+    + (capabilities_ ? '<h3 class="capability-head">What this phone can do</h3><dl class="capability-list">'
+      + capabilities_.map(line => '<dt>' + esc(line.title) + '</dt><dd' + (line.good === false ? ' class="warn"' : '') + '>'
+        + esc(line.text) + '</dd>').join('') + '</dl>' : '')
+    + (reading && !capabilities_
+      ? '<p class="capture-note">The capabilities are read the first time.</p>' : '')
+    + '</section>';
+}
+
+// What the app has actually measured about this phone.
+//
+// The meters above say how the phone is doing now. These lines say what the
+// mirror itself negotiated and what the phone reports about itself right now,
+// so the panel carries facts rather than claims.
+//
+// A line is left out when the app has not measured it, so an empty section
+// never shows a placeholder.
+function measuredRows(key) {
+  const lines = [];
+  const add = (title, text, good) => { if (text) lines.push({ title, text, good }); };
+
+  // The state of the quick settings tiles, as the phone reports it right now.
+  const states = deviceTileStates.get(key);
+  if (states) {
+    const on = Object.entries(states).filter(([, value]) => value);
+    const known = Object.keys(states).length;
+    if (known) {
+      add('Quick settings on', on.length
+        ? on.map(([spec]) => tileLabel(spec)).join(' · ')
+        : 'none of them are on', on.length > 0);
+    }
+  }
+
+  // What the mirror negotiated with the phone.
+  const session = state.sessions.find((item) => item.key === key && item.state === 'running');
+  if (session) {
+    const options = session.options || {};
+    if (options.size) add('Mirror resolution', String(options.size).replace('x', ' × '), true);
+    if (options.fps) add('Mirror frame rate', options.fps + ' fps', true);
+    if (options.codec) add('Encoder', String(options.codec).toUpperCase(), true);
+    if (options.decoder) add('Decoder', String(options.decoder), true);
+  }
+  return lines;
+}
+
+// The name of a quick settings tile, as the panel shows it.
+function tileLabel(spec) {
+  const groups = deviceTileGroups.get(current().phone?.key) || [];
+  for (const group of groups) {
+    const tile = group.tiles.find((item) => item.spec === spec);
+    if (tile) return tile.label;
+  }
+  return spec;
+}
+
+// One meter of the panel.
+//
+// The bar is the share of the meter, and the note says what the number means
+// in words, so the bar is not the only thing the user has to read.
+function meterRow(meter) {
+  const percent = Math.max(0, Math.min(100, Number(meter.percent) || 0));
+  return '<div class="meter-row"><div class="meter-head"><span>' + esc(meter.label) + '</span>'
+    + '<b>' + esc(meter.value) + '</b></div>'
+    + '<div class="meter-bar"><span style="width:' + percent + '%"></span></div>'
+    + (meter.note ? '<small>' + esc(meter.note) + '</small>' : '') + '</div>';
+}
+
+// Read the quick settings tiles of a phone.
+//
+// The phone is asked which tiles it has, so the panel offers the ones this
+// phone really has and leaves the rest out. The answer is kept, because the
+// tiles do not change while a phone stays connected.
+async function refreshDeviceTiles(key, kind) {
+  if (deviceTileGroups.has(key)) return;
+  const answer = await invoke(window.omni.deviceTiles(key, kind));
+  if (!answer) return;
+  deviceTileGroups.set(key, answer.result?.groups || []);
+  if (current().phone?.key === key) renderDetail();
+}
+
+// Read which of the phone's quick settings tiles are on.
+//
+// The phone is asked once for all of them, and the answer is put on the
+// buttons. The reading is repeated on a timer while the panel is open, so a
+// tile that was switched on the phone itself shows as on here too.
+async function refreshDeviceTileStates(key, kind) {
+  // The reading happens on a timer without the person having asked, so a
+  // failure is written to the Logs page rather than raised as a popup.
+  const answer = await invoke(window.omni.deviceTileStates(key, kind), { quiet: true });
+  if (!answer || !answer.result) return;
+  deviceTileStates.set(key, answer.result);
+  if (current().phone?.key === key) renderDetail();
+}
+
+// Read the meters and the capabilities of a phone.
+//
+// The readings are put into the panel and the panel is drawn again, so the
+// numbers on the page come from the phone itself.
+async function refreshMeters(key, kind, options = {}) {
+  const previous = performanceState[key] || {};
+  // The quiet reading is the one that happens on the timer. It does not clear
+  // the panel, because a blank panel every few seconds would be worse than
+  // a number that is a moment old.
+  if (!options.quiet) {
+    performanceState[key] = { ...previous, error: '' };
+    renderDetail();
+  }
+  const readings = await invoke(window.omni.meters(key, kind), { quiet: options.quiet });
+  if (!readings) {
+    if (!options.quiet) {
+      performanceState[key] = { ...previous, error: 'The phone did not answer.' };
+      renderDetail();
+    }
+    return;
+  }
+  // The capabilities are read once, because they do not change while the
+  // phone stays connected.
+  let capabilities = previous.capabilities;
+  if (!capabilities) {
+    const answer = await invoke(window.omni.capabilities(key, kind), { quiet: options.quiet });
+    if (answer) capabilities = answer.result;
+  }
+  performanceState[key] = { meters: readings.result, capabilities };
+  renderDetail();
+}
+
+// Keep the live readings of the panel up to date.
+//
+// The meters and the state of the quick settings tiles are read again while
+// the panel is open, so the numbers on the page are the phone's numbers now
+// rather than the ones from when the panel was opened. A phone that is not
+// connected is left alone.
+//
+// The panel is read every few seconds rather than every second, because each
+// reading is a shell call to the phone and the numbers do not change that
+// fast.
+let liveReadingBusy = false;
+
+async function refreshLiveReadings(key, kind) {
+  if (liveReadingBusy) return;
+  liveReadingBusy = true;
+  try {
+    await refreshMeters(key, kind, { quiet: true });
+    await refreshDeviceTileStates(key, kind);
+  } finally {
+    liveReadingBusy = false;
+  }
+}
+
 function rateText(session) {
   if (!session) return 'Transfer rate appears when mirroring starts.';
   if (session.state === 'opening') return 'Opening the mirror…';
@@ -707,11 +1688,327 @@ function rateText(session) {
   return routes[session.kind] + ' transfer · ↓ ' + format(session.down) + ' · ↑ ' + format(session.up);
 }
 
+// The elapsed time of a running session, shown on its own.
+//
+// The statistics panel holds the same number, but that panel is folded away,
+// so the time would never be seen. This is the time the mirror has been up,
+// and it is always there while the mirror runs.
+function renderElapsed(session) {
+  if (!session || session.state !== 'running' || typeof session.startedAt !== 'number') return '';
+  return '<p class="elapsed"><span class="elapsed-label">Mirror up for</span>'
+    + '<b id="elapsed-clock" data-elapsed-started="' + session.startedAt + '">'
+    + elapsedText(Date.now() - session.startedAt) + '</b></p>';
+}
+
+// The elapsed time, as "m:ss", or as "h:mm:ss" past an hour.
+function elapsedText(ms) {
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (value) => String(value).padStart(2, '0');
+  return hours ? hours + ':' + pad(minutes) + ':' + pad(seconds) : minutes + ':' + pad(seconds);
+}
+
+// The statistics panel of a live session.
+//
+// The rows are formatted by the main process, so the page only shows them.
+// The elapsed time is counted here, once a second, because the main process
+// publishes the state on a change and a timer must not wait for that.
+function renderSessionStats(session) {
+  if (!session) return '';
+  const rows = session.stats || [];
+  if (!rows.length) return '';
+  const body = rows.map((row) => '<div class="stat-row"><span>' + esc(row.label) + '</span>'
+    + '<b data-stat="' + esc(row.label) + '">' + esc(row.value) + '</b></div>').join('');
+  return '<details class="session-stats"' + (session.state === 'running' ? ' open' : '') + '><summary>Session statistics</summary>'
+    + '<div class="stat-list">' + body + '</div></details>';
+}
+
+// Count the elapsed time of the live sessions, once a second.
+//
+// The main process publishes the start of a session, so the page can count
+// on its own and does not have to ask for a new state every second.
+function startStatsTicker() {
+  setInterval(() => {
+    if (currentPage !== 'devices') return;
+    const live = state.sessions.find((item) => item.startedAt);
+    if (!live) return;
+    const total = Math.floor((Date.now() - live.startedAt) / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    const pad = (value) => String(value).padStart(2, '0');
+    const text = hours ? hours + ':' + pad(minutes) + ':' + pad(seconds) : minutes + ':' + pad(seconds);
+    // The clock that is always on the panel.
+    const clock = document.querySelector('[data-elapsed-started]');
+    if (clock) clock.textContent = text;
+    // The same time in the statistics panel, for when it is opened.
+    const cell = document.querySelector('[data-stat="Elapsed"]');
+    if (cell) cell.textContent = text;
+  }, 1000);
+}
+
+// The Logs page.
+//
+// The two lists answer two different questions, so they have their own
+// filters. The events say what the app was doing; the failures say what went
+// wrong and can be turned into a report.
+//
+// The rules that say what a failure is come from the main process, in the
+// state, so the page and the main process can never disagree about it.
+const logFilters = {
+  events: { search: '', kind: '', failuresOnly: false },
+  reports: { search: '', kind: '' },
+};
+
+// The rules, with a safe answer when the state has not arrived yet.
+function logRules() {
+  return state.logRules || { failureTypes: ['Error'], failureWords: [], reportCategories: [] };
+}
+
+// Is this event a failure?
+function logFailure(event) {
+  const rule = logRules();
+  if (!event) return false;
+  if ((rule.failureTypes || []).includes(String(event.type || ''))) return true;
+  const message = String(event.message || '').toLowerCase();
+  return (rule.failureWords || []).some((word) => message.includes(word));
+}
+
+// The kinds of event in the list, with how many of each there are.
+//
+// The page builds the filter from this, so the choices are the ones the log
+// actually holds rather than a list written out by hand.
+function logEventKinds(events) {
+  const counts = new Map();
+  for (const event of events || []) {
+    if (!event) continue;
+    const type = String(event.type || 'Event');
+    counts.set(type, (counts.get(type) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([type, count]) => ({ type, count }))
+    .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+}
+
+// The categories of report in the list.
+function logReportKinds(reports) {
+  const counts = new Map();
+  for (const report of reports || []) {
+    if (!report) continue;
+    const category = String(report.category || 'Failure');
+    counts.set(category, (counts.get(category) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
+}
+
 function renderLogs() {
-  $('log-list').innerHTML = state.events.length ? state.events.map((event) => '<div class="log-row'
-    + (event.type === 'Error' ? ' error' : '') + '"><time>' + esc(new Date(event.time).toLocaleTimeString())
-    + '</time><b>' + esc(event.type) + '</b><span>' + esc(event.message) + '</span></div>').join('')
-    : '<p class="log-empty">Connection events will appear here.</p>';
+  const events = state.events || [];
+  const reports = state.failures || [];
+  const problems = state.connectionProblems || [];
+
+  // The kinds in the filter are the kinds the log actually holds, so the
+  // choices never offer something that is not there.
+  const eventKinds = logEventKinds(events);
+  const kindSelect = $('log-event-kind');
+  if (kindSelect) {
+    const wanted = logFilters.events.kind;
+    kindSelect.innerHTML = '<option value="">Every kind</option>'
+      + eventKinds.map((entry) => '<option value="' + esc(entry.type) + '">' + esc(entry.type)
+        + ' · ' + entry.count + '</option>').join('');
+    kindSelect.value = eventKinds.some((entry) => entry.type === wanted) ? wanted : '';
+    if (kindSelect.value !== wanted) logFilters.events.kind = '';
+  }
+
+  const reportKinds = logReportKinds(reports);
+  const reportSelect = $('log-report-kind');
+  if (reportSelect) {
+    const wanted = logFilters.reports.kind;
+    reportSelect.innerHTML = '<option value="">Every kind</option>'
+      + reportKinds.map((entry) => '<option value="' + esc(entry.category) + '">' + esc(entry.category)
+        + ' · ' + entry.count + '</option>').join('');
+    reportSelect.value = reportKinds.some((entry) => entry.category === wanted) ? wanted : '';
+    if (reportSelect.value !== wanted) logFilters.reports.kind = '';
+  }
+
+  // The events list.
+  const needle = logFilters.events.search.trim().toLowerCase();
+  const shownEvents = events.filter((event) => {
+    if (!event) return false;
+    if (logFilters.events.kind && String(event.type || '') !== logFilters.events.kind) return false;
+    if (logFilters.events.failuresOnly && !logFailure(event)) return false;
+    if (!needle) return true;
+    return String(event.type || '').toLowerCase().includes(needle)
+      || String(event.message || '').toLowerCase().includes(needle);
+  });
+  const list = $('log-list');
+  if (list) {
+    list.innerHTML = shownEvents.length ? shownEvents.map((event) => '<div class="log-row'
+      + (logFailure(event) ? ' error' : '') + '"><time>' + esc(new Date(event.time).toLocaleTimeString())
+      + '</time><b>' + esc(event.type) + '</b><span>' + esc(event.message) + '</span></div>').join('')
+      : '<p class="log-empty">' + (events.length ? 'No event matches these filters.' : 'Connection events will appear here.') + '</p>';
+  }
+  const eventSummary = $('log-event-summary');
+  if (eventSummary) {
+    eventSummary.textContent = !events.length ? 'No events yet.'
+      : shownEvents.length === events.length
+        ? events.length + (events.length === 1 ? ' event.' : ' events.')
+        : shownEvents.length + ' of ' + events.length + ' events.';
+  }
+
+  // The failures list.
+  const reportNeedle = logFilters.reports.search.trim().toLowerCase();
+  const shownReports = reports.filter((report) => {
+    if (!report) return false;
+    if (logFilters.reports.kind && String(report.category || '') !== logFilters.reports.kind) return false;
+    if (!reportNeedle) return true;
+    return String(report.title || '').toLowerCase().includes(reportNeedle)
+      || String(report.message || '').toLowerCase().includes(reportNeedle)
+      || String(report.category || '').toLowerCase().includes(reportNeedle);
+  });
+  const reportList = $('log-reports');
+  if (reportList) {
+    reportList.innerHTML = shownReports.length ? shownReports.map((report) => {
+      const title = report.title || report.category || 'Failure';
+      const message = report.message || '';
+      return '<div class="log-row error report-row"><time>' + esc(new Date(report.time).toLocaleTimeString())
+        + '</time><b>' + esc(report.category || 'Failure') + '</b><span>' + esc(message)
+        + '</span><button type="button" class="button secondary report-file" data-report="' + esc(title)
+        + '" data-report-body="' + esc(message) + '">File a report</button></div>';
+    }).join('')
+      : '<p class="log-empty">' + (reports.length ? 'No report matches these filters.' : 'No bug or crash reports yet.') + '</p>';
+  }
+  const reportSummary = $('log-report-summary');
+  if (reportSummary) {
+    reportSummary.textContent = !reports.length ? 'No bug or crash reports yet.'
+      : shownReports.length === reports.length
+        ? reports.length + (reports.length === 1 ? ' report.' : ' reports.')
+        : shownReports.length + ' of ' + reports.length + ' reports.';
+  }
+
+  // The failures-only box says how many failures are in the events, so the
+  // person knows there is something to look at before they click it.
+  const failuresOnly = $('log-failures-only');
+  if (failuresOnly && failuresOnly.parentElement) {
+    const count = events.filter((event) => logFailure(event)).length;
+    failuresOnly.parentElement.title = count + (count === 1 ? ' failure in the events.' : ' failures in the events.');
+  }
+
+  // The connection problems. They are the only troubles the person is shown
+  // on this page, and each one carries the answer as well as the problem,
+  // so a row is read and acted on without leaving the app.
+  const connectionList = $('log-connections');
+  if (connectionList) {
+    connectionList.innerHTML = problems.length ? problems.map((problem) => {
+      const title = problem.title || 'The connection failed';
+      const what = problem.problem || title;
+      const answer = problem.solution || '';
+      return '<div class="connection-row ' + esc(problem.kind || 'caution') + '">'
+        + '<time>' + esc(new Date(problem.time || Date.now()).toLocaleTimeString()) + '</time>'
+        + '<div class="connection-body"><b>' + esc(title) + '</b>'
+        + '<span class="connection-what">' + esc(what) + '</span>'
+        + (answer ? '<span class="connection-fix">' + esc(answer) + '</span>' : '')
+        + (problem.detail && problem.detail !== what
+          ? '<span class="connection-detail">' + esc(problem.detail) + '</span>' : '')
+        + '</div></div>';
+    }).join('')
+      : '<p class="log-empty">No connection problems.</p>';
+  }
+  const connectionSummary = $('log-connection-summary');
+  if (connectionSummary) {
+    connectionSummary.textContent = !problems.length ? 'No connection problems.'
+      : problems.length + (problems.length === 1 ? ' connection problem.' : ' connection problems.');
+  }
+}
+
+// The two filters of the Logs page.
+//
+// Each list has its own filter, because they answer different questions.
+// The search boxes are typed into, the kind boxes are picked from, and the
+// failures box narrows the events to the ones that went wrong.
+$('log-event-search')?.addEventListener('input', (event) => {
+  logFilters.events.search = event.target.value;
+  renderLogs();
+});
+$('log-event-kind')?.addEventListener('change', (event) => {
+  logFilters.events.kind = event.target.value;
+  renderLogs();
+});
+$('log-failures-only')?.addEventListener('change', (event) => {
+  logFilters.events.failuresOnly = event.target.checked;
+  renderLogs();
+});
+$('log-event-clear')?.addEventListener('click', () => {
+  logFilters.events = { search: '', kind: '', failuresOnly: false };
+  if ($('log-event-search')) $('log-event-search').value = '';
+  if ($('log-event-kind')) $('log-event-kind').value = '';
+  if ($('log-failures-only')) $('log-failures-only').checked = false;
+  renderLogs();
+});
+$('log-report-search')?.addEventListener('input', (event) => {
+  logFilters.reports.search = event.target.value;
+  renderLogs();
+});
+$('log-report-kind')?.addEventListener('change', (event) => {
+  logFilters.reports.kind = event.target.value;
+  renderLogs();
+});
+$('log-report-clear')?.addEventListener('click', () => {
+  logFilters.reports = { search: '', kind: '' };
+  if ($('log-report-search')) $('log-report-search').value = '';
+  if ($('log-report-kind')) $('log-report-kind').value = '';
+  renderLogs();
+});
+
+// A failure in the reports list can be turned into a report.
+//
+// The report form is filled in with what is known, so the person does not
+// have to write it out again. The form lives on the Settings page, so the
+// page goes there too.
+$('log-reports')?.addEventListener('click', (event) => {
+  const button = event.target.closest('.report-file');
+  if (!button) return;
+  const title = button.dataset.report || 'Failure';
+  const body = button.dataset.reportBody || '';
+  const form = $('issue-form');
+  if (form) {
+    const titleField = form.elements.namedItem('title');
+    const logsField = form.elements.namedItem('logs');
+    if (titleField) titleField.value = title;
+    if (logsField && !logsField.value.trim()) logsField.value = body;
+  }
+  setPage('settings');
+  const heading = $('issue-form')?.querySelector('h2');
+  heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  showNotice('The report is ready. Review it and publish it.');
+});
+
+// What this build is. The one line goes in the corner of the window and the
+// full list goes in the About card, so a report can say which build it came
+// from without anyone having to ask.
+function renderBuild() {
+  const build = state.build || {};
+  const label = build.label || '';
+  const engine = build.engine ? ' · ' + build.engine : '';
+  const short = $('build-label');
+  if (short) {
+    short.textContent = label ? label + engine : '';
+    short.title = label + engine ? label + engine + ' — click to see the details' : '';
+  }
+  const full = $('build-label-full');
+  if (full) full.textContent = label + engine;
+  // The About card says what the app is, in the same words the page and the
+  // package file use.
+  const description = $('build-description');
+  if (description) description.textContent = build.description || '';
+  const lines = $('build-lines');
+  if (lines) {
+    lines.innerHTML = (build.lines || []).map(([name, value]) => '<dt>' + esc(name)
+      + '</dt><dd>' + esc(value) + '</dd>').join('');
+  }
 }
 
 let nativeGroupStamp;
@@ -745,6 +2042,10 @@ function renderNativeGroupHandoff() {
 function applyState(next) {
   state = { ...state, ...next };
   renderNativeGroupHandoff();
+  // The lock of the app. The page does not decide whether the app is
+  // locked: the main process holds the secret, so it is the only one that
+  // can say so. The screen is put up, or taken down, from what it says.
+  window.omniLock?.render(state.appLock);
   if (displayTarget && !displayRouteMatches(displayTarget)) {
     displayTarget = undefined;
     finishDisplayCheck('The phone disconnected. Reopen Check screen after it reconnects.');
@@ -755,10 +2056,17 @@ function applyState(next) {
     previousSettings = nextSettings;
     Object.assign(config, state.settings);
     settingsForm();
+    // The density is an attribute on the root element, because a whole rule
+    // of the stylesheet depends on it.
+    document.documentElement.dataset.density = state.settings?.theme?.density === 'compact' ? 'compact' : 'comfortable';
+    // The preview is done: the saved theme comes from the main process, so
+    // the values the page set on the element are no longer needed.
+    clearThemePreview();
   }
   const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
   const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
-    state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups]);
+    state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups,
+    state.transferRows]);
   if (shape !== stateShape) {
     stateShape = shape;
     renderList();
@@ -769,9 +2077,19 @@ function applyState(next) {
     ? state.sessions.length + (state.sessions.length === 1 ? ' session open' : ' sessions open')
     : 'Ready · USB and local Wi‑Fi');
   $('recording').hidden = !state.lastRecording;
+  renderBuild();
   renderLogs();
+  renderConnectionBanner();
+  renderEngineState();
+  renderDownloads();
   updateNotificationView();
   document.dispatchEvent(new Event('omni-selection'));
+  // The quick settings of the connected phone are asked for once, the first
+  // time the phone is shown, so the panel offers the tiles this phone has.
+  const { phone, route } = current();
+  if (phone && route?.state === 'device' && !deviceTileGroups.has(phone.key)) {
+    void refreshDeviceTiles(phone.key, route.kind);
+  }
 }
 
 for (const button of document.querySelectorAll('[data-donate-open]')) {
@@ -830,7 +2148,9 @@ document.addEventListener('click', async (event) => {
   }
   if (button.dataset.stopSession !== undefined) {
     const session = state.sessions[Number(button.dataset.stopSession)];
-    if (session) await invoke(window.omni.stop(session.key, session.kind));
+    // The slot names the window, so the desktop mode is closed on its own
+    // and the phone screen keeps running.
+    if (session) await invoke(window.omni.stop(session.key, session.kind, session.slot));
     return;
   }
   if (button.dataset.inspectSession !== undefined) {
@@ -857,18 +2177,16 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.dataset.virtual !== undefined) {
-    const key = button.dataset.virtual;
-    const field = $('virtual-field');
-    if (key === 'shift') {
-      virtualShift = !virtualShift;
-      renderVirtualKeys();
-    } else {
-      const start = field.selectionStart ?? field.value.length;
-      const end = field.selectionEnd ?? start;
-      if (key === 'erase') field.setRangeText('', start === end ? Math.max(0, start - 1) : start, end, 'end');
-      else if (field.value.length - (end - start) < field.maxLength) field.setRangeText(key, start, end, 'end');
-      field.focus();
-    }
+    await pressVirtualKey(button);
+    return;
+  }
+  if (button.dataset.virtualLayer !== undefined) {
+    // The layer is asked for by name, so the page cannot ask for a layer the
+    // key table does not have.
+    virtualLayer = button.dataset.virtualLayer;
+    virtualSymbols = virtualLayer === 'symbols';
+    virtualShift = false;
+    renderVirtualKeys();
     return;
   }
   if (button.dataset.route) return setTransport(button.dataset.route);
@@ -894,7 +2212,7 @@ document.addEventListener('click', async (event) => {
     fields.bitRate.value = '8';
     fields.keyboard.value = 'physical';
     fields.mouse.value = 'physical';
-    fields.gamepad.checked = true;
+    fields.gamepad.value = 'uhid';
     fields.keepActive.checked = true;
     fields.screenOff.checked = false;
     $('settings-status').textContent = 'Gaming preset filled · save to apply';
@@ -902,11 +2220,12 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.id === 'restore-settings') {
-    const result = await invoke(window.omni.settings({}));
+    const result = await invoke(window.omni.settingsDefaults());
     if (result) {
       Object.assign(config, result.result);
       settingsForm();
       renderDetail();
+      document.documentElement.dataset.density = result.result?.theme?.density === 'compact' ? 'compact' : 'comfortable';
       showNotice('Default settings restored.');
     }
     return;
@@ -960,13 +2279,21 @@ document.addEventListener('click', async (event) => {
   }
   const action = button.dataset.action;
   if (action === 'externalDisplay' && phone && route) return showExternalDisplay(phone, route);
+  if (action === 'desktopMode' && phone && route) {
+    // The button closes the desktop mode when it is already open, so the
+    // desktop window and the phone screen are closed one by one.
+    const open = state.sessions.find(item => item.key === phone.key && item.kind === route.kind && item.desktop);
+    if (open) return invoke(window.omni.stop(phone.key, route.kind, 'desktop'));
+    return showDesktopMode(phone, route);
+  }
   if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
+  if (action === 'refreshMeters' && phone && route) return refreshMeters(phone.key, route.kind);
   if (action === 'talkBack' && phone && route?.state === 'device') return showTalkBack(phone.key, route.kind);
   if (action === 'otg') return invoke(window.omni.otg(phone?.key));
   if (action === 'stopOtg') return invoke(window.omni.stopOtg());
   if (!phone) return;
   if (action === 'loadTiles' && route?.state === 'device') {
-    const result = await invoke(window.omni.quickTiles(phone.key, route.kind));
+    const result = await invokeKind(window.omni.quickTiles(phone.key, route.kind));
     if (result) {
       deviceTiles.set(phone.key, result.result);
       if (current().phone?.key === phone.key) renderDetail();
@@ -975,14 +2302,27 @@ document.addEventListener('click', async (event) => {
   }
   if (button.dataset.tile !== undefined && route?.state === 'device') {
     const component = deviceTiles.get(phone.key)?.[Number(button.dataset.tile)];
-    if (component) await invoke(window.omni.clickQuickTile(phone.key, route.kind, component));
+    if (component) await invokeKind(window.omni.clickQuickTile(phone.key, route.kind, component));
+    return;
+  }
+  if (button.dataset.deviceTile && route?.state === 'device') {
+    const answer = await invokeKind(window.omni.clickDeviceTile(phone.key, route.kind, button.dataset.deviceTile));
+    if (!answer) showNotice('The phone did not answer that one.', 'caution');
+    else showNotice((answer.result?.on ? 'Turned on the ' : 'Turned off the ')
+      + button.textContent.trim().replace(/\s·\s(on|off)$/, '') + ' on the phone.', 'success');
+    // The state of the tiles is read again at once, so the button shows what
+    // the phone really did rather than what was asked for.
+    void refreshDeviceTileStates(phone.key, route.kind);
     return;
   }
   if (action === 'customize') return editControls(phone.key);
   if (action === 'keyboard' || action === 'dial') return showVirtualInput(action === 'dial' ? 'dial' : 'text', phone, route);
+  if (action === 'clipboardPush') return pushComputerClipboard(phone, route);
+  if (action === 'clipboardGet') return readPhoneClipboard(phone, route);
+  if (action === 'clipboardSend') return sendClipboardText(phone, route);
   if (button.dataset.key && route) {
     const previous = controlStates.get(phone.key) || {};
-    const result = await invoke(window.omni.control(phone.key, route.kind, button.dataset.key, previous.shade));
+    const result = await invokeKind(window.omni.control(phone.key, route.kind, button.dataset.key, previous.shade));
     if (button.dataset.key === 'clearRecents' && result) showNotice('Recent apps cleared on ' + nameOf(phone) + '.');
     if (result?.result?.muted !== undefined) {
       controlStates.set(phone.key, { ...controlStates.get(phone.key), muted: result.result.muted });
@@ -1004,9 +2344,23 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'forget') return invoke(window.omni.forget(phone.key));
   if (action === 'revealBackup') return invoke(window.omni.revealBackup(phone.key));
+  if (action === 'autoPullCheck' && route?.state === 'device') {
+    const reply = await invokeKind(window.omni.autoPullCheck(phone.key, route.kind));
+    const result = reply?.result;
+    if (result?.pulled?.length) showNotice('Pulled ' + result.pulled.length + ' file(s): ' + result.pulled.join(', ') + '.', 'success');
+    else if (result?.failed?.length) showNotice('Some files could not be pulled.', 'caution', result.failed.join(', '));
+    else showNotice('No new files on the phone.');
+    return;
+  }
+  if (action === 'autoPullDestination') {
+    const reply = await invoke(window.omni.autoPullDestination());
+    if (reply?.result) showNotice('The pulled files are saved in ' + reply.result + '.');
+    return;
+  }
+  if (action === 'autoPullReveal') return invoke(window.omni.autoPullReveal(phone.key));
   if (action === 'sendFiles' && route?.state === 'device') {
-    const reply = await invoke(window.omni.fileTransfer(phone.key, route.kind, 'send'));
-    if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + reply.result.destination + '.');
+    const reply = await invokeKind(window.omni.fileTransfer(phone.key, route.kind, 'send'));
+    if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + reply.result.destination + '.', 'success');
     return;
   }
   if (action === 'backup' && route?.state === 'device') {
@@ -1055,22 +2409,23 @@ document.addEventListener('drop', async event => {
   zone?.classList.remove('drag-over');
   const { phone, route } = current();
   if (currentPage !== 'devices' || !zone?.contains(event.target) || route?.state !== 'device') return;
-  const reply = await invoke(window.omni.dropFiles(phone.key, route.kind, [...event.dataTransfer.files]));
-  if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + nameOf(phone) + ' · ' + reply.result.destination);
+  const reply = await invokeKind(window.omni.dropFiles(phone.key, route.kind, [...event.dataTransfer.files]));
+  if (reply?.result) showNotice('Sent ' + reply.result.count + ' file(s) to ' + nameOf(phone) + ' · ' + reply.result.destination, 'success');
 });
 
 $('backup-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const folders = new FormData(event.currentTarget).getAll('folder');
-  if (!backupTarget || !folders.length) return showNotice('Choose at least one folder.', 'error');
+  if (!backupTarget || !folders.length) return showNotice('Choose at least one folder.', 'caution');
   const { key, kind } = backupTarget;
   $('backup-dialog').close();
-  const reply = await invoke(window.omni.fileTransfer(key, kind, 'backup', folders));
+  const reply = await invokeKind(window.omni.fileTransfer(key, kind, 'backup', folders));
   if (!reply?.result) return;
   const { copied, unavailable, failed } = reply.result;
   const message = copied.length ? 'Copied ' + copied.join(', ') + '.' : 'No folders were copied.';
   showNotice(message + (unavailable.length ? ' Unavailable · ' + unavailable.join(', ') + '.' : '')
-    + (failed.length ? ' Interrupted · ' + failed.join(', ') + '. Partial backup kept.' : ''), failed.length ? 'error' : 'info');
+    + (failed.length ? ' Interrupted · ' + failed.join(', ') + '. Partial backup kept.' : ''),
+  failed.length ? 'caution' : 'success', unavailable.concat(failed).join(', '));
 });
 
 document.addEventListener('change', (event) => {
@@ -1162,8 +2517,49 @@ $('settings-form').addEventListener('input', event => {
   const fields = $('settings-form').elements;
   if (event.target.name === 'keepActive' && fields.keepActive.checked) fields.screenOff.checked = false;
   if (event.target.name === 'screenOff' && fields.screenOff.checked) fields.keepActive.checked = false;
+  // The route explains itself, so the sentence follows the choice.
+  if (event.target.name === 'audioRoute') {
+    const hint = $('sound-route-hint');
+    const hints = audioRouteHints();
+    if (hint) hint.textContent = hints[event.target.value] || hints.device;
+  }
+  // The theme is shown as it is chosen, so the person sees the colour before
+  // the settings are saved.
+  if (['themeAccent', 'themeContrast', 'themeDensity'].includes(event.target.name)) previewTheme();
+  // The platform carries its own servers and its own note, so the card is
+  // rebuilt when the platform changes.
+  if (event.target.name === 'streamPlatform') refreshStreamPlatform();
 });
 $('settings-form').addEventListener('click', event => {
+  // The lock of the app. The secret is typed into the field and sent to the
+  // main process, which holds the hash of it. The page never keeps it.
+  const lockButton = event.target.closest('#app-lock-set, #app-lock-clear, #app-lock-now');
+  if (lockButton) {
+    void appLockAction(lockButton.id);
+    return;
+  }
+  // A saved site is removed with its own button, so a site cannot be lost by
+  // a stray keystroke in another field.
+  const removeSite = event.target.closest('[data-stream-site-remove]');
+  if (removeSite) {
+    const index = Number(removeSite.dataset.streamSiteRemove);
+    const sites = streamCustomSites().filter((_, position) => position !== index);
+    state.streamCustomSites = sites;
+    settingsForm();
+    $('settings-status').textContent = 'Unsaved changes';
+    return;
+  }
+  // A swatch is a colour, and clicking it picks that accent.
+  const swatch = event.target.closest('[data-accent]');
+  if (swatch) {
+    const picker = $('theme-accent');
+    if (picker) {
+      picker.value = swatch.dataset.accent;
+      previewTheme();
+      $('settings-status').textContent = 'Unsaved changes';
+    }
+    return;
+  }
   const preset = event.target.closest('[data-preset]')?.dataset.preset;
   if (!preset) return;
   const values = {
@@ -1176,10 +2572,94 @@ $('settings-form').addEventListener('click', event => {
 });
 $('settings-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const values = Object.fromEntries([...event.currentTarget.elements].filter((field) => field.name).map((field) =>
+  // The form is kept, because the browser clears event.currentTarget once
+  // the dispatch is over, and the handler waits for the save to finish.
+  const form = event.currentTarget;
+  const values = Object.fromEntries([...form.elements].filter((field) => field.name).map((field) =>
     [field.name, field.type === 'checkbox' ? field.checked : field.value]));
+
+  // The stream key never reaches the preferences file: it is handed to the
+  // main process, which keeps it in memory only.
+  const streamKey = values.streamKey || '';
+  delete values.streamKey;
+  values.stream = { platform: values.streamPlatform || 'youtube' };
+  delete values.streamPlatform;
+
+  // The destination URL of the stream. A typed URL wins, and the ingest
+  // server is used when the URL field is empty.
+  const streamUrl = (values.streamUrl || '').trim() || (values.streamServer || '');
+  delete values.streamUrl;
+  delete values.streamServer;
+  if (streamUrl) values.stream.url = streamUrl;
+
+  // The saved custom sites are gathered from their own fields, so the name,
+  // the URL and the format of a site cannot mix with the other settings.
+  const customSites = [];
+  for (const [name, value] of Object.entries(values)) {
+    const match = /^site(Name|Url|Format)(\d+)$/.exec(name);
+    if (!match) continue;
+    const index = Number(match[2]);
+    const site = customSites[index] || { name: '', url: '', format: '' };
+    site[match[1] === 'Name' ? 'name' : match[1] === 'Url' ? 'url' : 'format'] = value;
+    customSites[index] = site;
+    delete values[name];
+  }
+  values.stream.customSites = customSites.filter((site) => site.name && site.url);
+
+  // The advanced flags are gathered from the fields that carry the "flag:"
+  // prefix, so a new flag needs no change here.
+  const advancedFlags = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (!name.startsWith('flag:')) continue;
+    advancedFlags[name.slice(5)] = value;
+    delete values[name];
+  }
+  values.advancedFlags = advancedFlags;
+
+  // The auto pull settings are gathered from their own fields, so the folder
+  // and the interval of the phone do not mix with the other settings.
+  values.autoPull = {
+    enabled: Boolean(values.autoPullEnabled),
+    folder: values.autoPullFolder || 'Download',
+    // Zero means the phone is not checked on a timer, so the zero must not
+    // be turned into the default.
+    intervalSeconds: Number(values.autoPullInterval) || 0,
+    // The folder that was chosen is kept, and it is not part of the form.
+    destination: state.settings?.autoPull?.destination || '',
+  };
+  delete values.autoPullEnabled;
+  delete values.autoPullFolder;
+  delete values.autoPullInterval;
+
+  // The look of the page is gathered from its own fields, so the colours do
+  // not mix with the other settings.
+  values.theme = {
+    accent: values.themeAccent || 'mint',
+    contrast: values.themeContrast || 'plain',
+    density: values.themeDensity || 'comfortable',
+  };
+  delete values.themeAccent;
+  delete values.themeContrast;
+  delete values.themeDensity;
+
+  // The lock of the app. The choices are saved; the secret is not one of
+  // them, so the field is thrown away. The secret was already sent to the
+  // main process, which holds the hash of it.
+  values.appLock = {
+    kind: values.appLockKind || 'pin',
+    mode: values.appLockMode || 'launch',
+    idleMinutes: Number(values.appLockIdleMinutes) || 5,
+  };
+  delete values.appLockKind;
+  delete values.appLockMode;
+  delete values.appLockIdleMinutes;
+  delete values.appLockSecret;
+
   const result = await invoke(window.omni.settings(values));
   if (result) {
+    await invoke(window.omni.streamKey(streamKey));
+    const keyField = form.elements.streamKey;
+    if (keyField) keyField.value = '';
     Object.assign(config, result.result);
     renderDetail();
     $('settings-status').textContent = 'Settings saved';
@@ -1224,6 +2704,15 @@ $('virtual-form').addEventListener('submit', async (event) => {
 });
 $('virtual-dialog').addEventListener('close', () => { $('virtual-field').value = ''; });
 setInterval(refreshControls, 3000);
+// The live readings of the device panel: the meters of the phone and the
+// state of its quick settings tiles.
+setInterval(() => {
+  if (currentPage !== 'devices') return;
+  const { phone, route } = current();
+  if (!phone || route?.state !== 'device') return;
+  void refreshLiveReadings(phone.key, route.kind);
+}, 5000);
+startStatsTicker();
 document.addEventListener('omni-selection', nativeHint.refresh);
 document.addEventListener('visibilitychange', nativeHint.refresh);
 setInterval(nativeHint.refresh, 2000);
@@ -1231,6 +2720,22 @@ window.omni.onState(applyState);
 window.omni.onNotice(({ message, kind }) => showNotice(message, kind));
 renderDetail();
 invoke(window.omni.state()).then((result) => { if (result) applyState(result.result); });
+
+// The folder the downloads are saved in, as it was left the last time.
+invoke(window.omni.downloadDestinationCurrent()).then((result) => {
+  if (result && result.ok && result.result) {
+    downloadDirectory = result.result;
+    showDownloadDestination();
+  }
+});
+
+// The folder the recordings are saved in, as it was left the last time.
+invoke(window.omni.recordingDestinationCurrent()).then((result) => {
+  if (result && result.ok && result.result) {
+    recordingDirectory = result.result;
+    showRecordingDestination();
+  }
+});
 
 
 let computerDialogEpoch = 0;
@@ -1273,4 +2778,280 @@ $('computer-form').onsubmit = async event => {
     $('computer-status').textContent = reply.ok ? reply.result : reply.error;
   } catch (error) { $('computer-status').textContent = error.message; }
   finally { $('computer-submit').disabled = false; }
+};
+
+
+// ── Downloads ────────────────────────────────────────────────────────────────
+//
+// The download queue. The state comes with the main snapshot, so the list is
+// redrawn whenever the snapshot changes.
+
+const downloadStatusLabels = {
+  queued: 'Waiting',
+  running: 'Downloading',
+  paused: 'Paused',
+  merging: 'Merging the audio and the video',
+  done: 'Finished',
+  error: 'Failed',
+  cancelled: 'Stopped',
+  interrupted: 'Interrupted',
+};
+
+function formatBytes(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; ++unit; }
+  return (size >= 10 || unit === 0 ? Math.round(size) : size.toFixed(1)) + ' ' + units[unit];
+}
+
+function renderDownloads() {
+  const container = $('download-list');
+  if (!container) return;
+  const jobs = state.downloads || [];
+
+  if (!jobs.length) {
+    container.innerHTML = '<p class="capture-note">No download yet. Paste a video link above to begin.</p>';
+    return;
+  }
+
+  container.innerHTML = jobs.map(job => {
+    const percent = job.size > 0 ? Math.min(100, Math.round(job.received / job.size * 100)) : null;
+    const progress = percent === null
+      ? '<div class="progress"><div class="progress-bar indeterminate"></div></div>'
+      : '<div class="progress"><div class="progress-bar" style="width:' + percent + '%"></div></div>';
+
+    const received = formatBytes(job.received);
+    const total = formatBytes(job.size);
+    const amount = received && total ? received + ' of ' + total
+      : received || (job.status === 'done' ? total : '');
+
+    let actions = '';
+    if (job.status === 'running' || job.status === 'merging') {
+      actions += '<button type="button" class="button secondary" data-download-action="pause" data-download-id="' + esc(job.id) + '">Pause</button>';
+      actions += '<button type="button" class="button secondary" data-download-action="stop" data-download-id="' + esc(job.id) + '">Stop</button>';
+    } else if (job.status === 'paused' || job.status === 'interrupted' || job.status === 'error') {
+      actions += '<button type="button" class="button primary" data-download-action="resume" data-download-id="' + esc(job.id) + '">Resume</button>';
+      if (job.status === 'error') {
+        actions += '<button type="button" class="button secondary" data-download-action="retry" data-download-id="' + esc(job.id) + '">Start over</button>';
+      }
+    } else if (job.status === 'cancelled') {
+      actions += '<button type="button" class="button secondary" data-download-action="retry" data-download-id="' + esc(job.id) + '">Try again</button>';
+    }
+    if (job.status === 'done') {
+      actions += '<button type="button" class="button secondary" data-download-action="reveal" data-download-id="' + esc(job.id) + '">Show in folder</button>';
+    }
+    actions += '<button type="button" class="button secondary" data-download-action="remove" data-download-id="' + esc(job.id) + '">Remove</button>';
+
+    const note = job.error ? '<p class="capture-note download-error">' + esc(job.error) + '</p>' : '';
+
+    return '<article class="download-card">'
+      + '<div class="download-head"><h3>' + esc(job.title || job.url) + '</h3>'
+      + '<span class="download-status">' + esc(downloadStatusLabels[job.status] || job.status) + '</span></div>'
+      + progress
+      + '<p class="capture-note">' + esc(amount) + (amount ? ' · ' : '') + esc(job.url) + '</p>'
+      + note
+      + '<div class="action-row">' + actions + '</div>'
+      + '</article>';
+  }).join('');
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-download-action]');
+  if (!button) return;
+  const action = button.dataset.downloadAction;
+  const id = button.dataset.downloadId;
+  button.disabled = true;
+  if (action === 'reveal') {
+    await invoke(window.omni.downloadReveal(id));
+  } else {
+    await invoke(window.omni.downloadChange(id, action));
+  }
+  button.disabled = false;
+});
+
+// The format picker.
+let downloadPick = null;
+
+// The folder the downloads are saved in.
+//
+// It is empty when nothing was chosen, and the manager then saves the file
+// in the folder of the system.
+let downloadDirectory = '';
+
+/**
+ * Show the folder the downloads are saved in.
+ *
+ * The full path is shown in the title of the field, and only the name of the
+ * folder is written on the page, so a long path does not break the layout.
+ */
+function showDownloadDestination() {
+  const field = $('download-folder');
+  if (downloadDirectory) {
+    const parts = downloadDirectory.split(/[\\/]/).filter(Boolean);
+    field.textContent = parts.at(-1) || downloadDirectory;
+    field.title = downloadDirectory;
+  } else {
+    field.textContent = 'Downloads folder';
+    field.title = '';
+  }
+}
+
+$('download-destination').onclick = async () => {
+  try {
+    const reply = await window.omni.downloadDestination();
+    if (!reply.ok) {
+      showNotice(reply.error, 'error');
+      return;
+    }
+    // Nothing was chosen: the folder that was in use stays.
+    if (!reply.result) return;
+    downloadDirectory = reply.result;
+    showDownloadDestination();
+  } catch (error) {
+    showNotice(error.message, 'error');
+  }
+};
+
+// The folder the recordings are saved in.
+//
+// It is empty when nothing was chosen, and the chooser is then asked for
+// every recording.
+let recordingDirectory = '';
+
+/**
+ * Show the folder the recordings are saved in.
+ *
+ * The full path is shown in the title of the field, and only the name of the
+ * folder is written on the page, so a long path does not break the layout.
+ */
+function showRecordingDestination() {
+  const field = $('recording-folder');
+  if (!field) return;
+  if (recordingDirectory) {
+    const parts = recordingDirectory.split(/[\\/]/).filter(Boolean);
+    field.textContent = 'Recordings go to ' + (parts.at(-1) || recordingDirectory);
+    field.title = recordingDirectory;
+  } else {
+    field.textContent = 'Choose where recordings are saved';
+    field.title = '';
+  }
+}
+
+document.addEventListener('click', async event => {
+  if (!event.target.closest('#recording-destination')) return;
+  try {
+    const reply = await window.omni.recordingDestination();
+    if (!reply.ok) {
+      showNotice(reply.error, 'error');
+      return;
+    }
+    // Nothing was chosen: the folder that was in use stays.
+    if (!reply.result) return;
+    recordingDirectory = reply.result;
+    showRecordingDestination();
+  } catch (error) {
+    showNotice(error.message, 'error');
+  }
+});
+
+function fillFormatSelect(select, formats, placeholder) {
+  select.innerHTML = '';
+  if (!formats.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = placeholder;
+    select.append(option);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  for (const format of formats) {
+    const option = document.createElement('option');
+    option.value = format.id;
+    option.textContent = format.label;
+    select.append(option);
+  }
+}
+
+$('download-form').onsubmit = async event => {
+  event.preventDefault();
+  const url = $('download-url').value.trim();
+  if (!url) return;
+  $('download-status').textContent = 'Looking at the link…';
+  $('download-add').disabled = true;
+  try {
+    const reply = await window.omni.downloadResolve(url);
+    if (!reply.ok) {
+      $('download-status').textContent = reply.error;
+      showNotice(reply.error, 'error');
+      return;
+    }
+    const resolved = reply.result;
+    downloadPick = { url, directory: downloadDirectory };
+
+    if (resolved.direct) {
+      // A direct media link has no quality to choose.
+      const added = await window.omni.downloadAdd({ url, directory: downloadPick.directory });
+      if (!added.ok) {
+        $('download-status').textContent = added.error;
+        showNotice(added.error, 'error');
+        return;
+      }
+      $('download-status').textContent = 'Added to the queue.';
+      $('download-url').value = '';
+      return;
+    }
+
+    $('download-format-title').textContent = resolved.title + ' · ' + resolved.videos.length + ' video qualities';
+    fillFormatSelect($('download-video-format'), resolved.videos, 'No video');
+    fillFormatSelect($('download-audio-format'), resolved.audios, 'No audio track');
+    $('download-video-format').value = resolved.suggested.video || '';
+    $('download-audio-format').value = resolved.suggested.audio || '';
+    $('download-merge').checked = resolved.suggested.needsMerge;
+    $('download-merge').disabled = !resolved.suggested.needsMerge;
+    $('download-format-status').textContent = '';
+    $('download-format-dialog').showModal();
+  } catch (error) {
+    $('download-status').textContent = error.message;
+  } finally {
+    $('download-add').disabled = false;
+  }
+};
+
+$('download-format-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!downloadPick) return;
+  const videoFormat = $('download-video-format').value || null;
+  const audioFormat = $('download-audio-format').value || null;
+  const merge = $('download-merge').checked && Boolean(audioFormat);
+  const reply = await window.omni.downloadAdd({
+    url: downloadPick.url,
+    directory: downloadPick.directory,
+    videoFormat,
+    audioFormat,
+    merge,
+  });
+  if (reply.ok) {
+    $('download-format-dialog').close();
+    $('download-status').textContent = 'Added to the queue.';
+    $('download-url').value = '';
+    downloadPick = null;
+  } else {
+    $('download-format-status').textContent = reply.error;
+  }
+};
+
+$('download-paste').onclick = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      $('download-url').value = text.trim();
+      $('download-url').focus();
+    }
+  } catch {
+    showNotice('The clipboard could not be read. Paste the link with the keyboard.', 'caution');
+  }
 };

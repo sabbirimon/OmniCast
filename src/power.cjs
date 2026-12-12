@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const { unsupported } = require('./unsupported.cjs');
 
 const labels = {
   wake: 'Wake screen', off: 'Power off', restart: 'Restart normally', normal: 'Return to normal boot', safeMenu: 'Safe mode…', recovery: 'Restart to recovery',
@@ -14,7 +15,7 @@ function actionsFor(mode) {
   return [];
 }
 function powerArgs(mode, action) {
-  if (!actionsFor(mode).includes(action)) throw new Error('This action is unavailable in the current device mode.');
+  if (!actionsFor(mode).includes(action)) throw unsupported('This action is unavailable in the current device mode.');
   if (action === 'safeMenu') return ['shell', 'input', 'keycombination', '-t', '500', 'KEYCODE_POWER', 'KEYCODE_VOLUME_UP'];
   if (action === 'wake') return ['shell','input','keyevent','KEYCODE_WAKEUP'];
   if (action === 'off') return ['shell','reboot','-p'];

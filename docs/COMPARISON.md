@@ -6,9 +6,9 @@ Compared against the projects’ published features on November 30, 2026. The Om
 | --- | --- | --- |
 | scrcpy | Native Android video, audio, recording, and input over USB or TCP. [Project](https://github.com/Genymobile/scrcpy) | The self-built OmniCast Mirror client extends the pinned native core with lead-window gesture reporting. Electron handles device selection and group membership. |
 | Escrcpy | Embedded mirroring, simultaneous control, batch screenshots and APK installation. Some advanced capabilities are distributed in EscrcpyX. [Project](https://github.com/viarotel-org/escrcpy) | Named groups, a live H.264 wall, synchronized touch and keyboard input, bulk APK installs, and screenshot exports. Each phone returns its own batch status. |
-| QtScrcpy | Native Qt interface, group control, and scriptable keyboard and mouse mappings for games. [Project](https://github.com/barry-ran/QtScrcpy) | Place letter and digit bindings on the lead preview and use them in the preview or live wall. They generate discrete taps. Per-game joystick, continuous pointer-look, and simultaneous held-key mappings remain gaps. |
-| Vysor | Android and iOS control, browser access, share links, and drag-and-drop transfer in both directions. [Product](https://www.vysor.io/) | Files & backup accepts desktop drops to Android Downloads and copies shared folders back to the desktop. The separate iOS target app uses ReplayKit for view-only mirroring. Interactive remote file browsing and browser sharing remain gaps. |
-| AirDroid Cast | Web viewing, cross-platform casting, and remote-network mirroring with a premium account. [Product and FAQ](https://www.airdroid.com/cast/) | Local USB and authorized Wi-Fi connections. Remote network discovery, signaling, and relays remain gaps. |
+| QtScrcpy | Native Qt interface, group control, and scriptable keyboard and mouse mappings for games. [Project](https://github.com/barry-ran/QtScrcpy) | Per-game profiles with a touch-mapping editor and a macro recorder, a physical gamepad forwarded as a USB HID pad with rumble, more than one pad at a time, and a clear message when the phone refuses a gamepad. Continuous pointer-look and simultaneous held-key mappings remain gaps. |
+| Vysor | Android and iOS control, browser access, share links, and drag-and-drop transfer in both directions. [Product](https://www.vysor.io/) | Files & backup accepts desktop drops to Android Downloads and copies shared folders back to the desktop. The clipboard travels in both directions between the computer and the phone. The separate iOS target app uses ReplayKit for view-only mirroring. Interactive remote file browsing and browser sharing remain gaps. |
+| AirDroid Cast | Web viewing, cross-platform casting, and remote-network mirroring with a premium account. [Product and FAQ](https://www.airdroid.com/cast/) | Local USB and authorized Wi-Fi connections. A session timer, a statistics panel, a recording destination folder and the advanced scrcpy flags are in the app. Remote network discovery, signaling, and relays remain gaps. |
 | RustDesk | Remote desktop clients and the option to self-host connection infrastructure. [Project](https://rustdesk.com/) | Local Android device management and an OTG/wireless controller app. OmniCast has no remote broker or relay service. |
 
 ## Phone-farm operator workflows
@@ -17,7 +17,7 @@ PF describes Plufina as a multi-device console for live monitoring, groups, and 
 
 ## Engine provenance
 
-The pinned commit is `a60891aea193d92e7e5c3942700eca63f9d19a5f`. It matches the signed upstream v5.0.1 tag. Desktop and Android companion each use their own matching client/server pair. [Upstream release](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1) · [Engine integration](SCRCPY.md)
+The pinned commit is `3d624f8bab1295f3e8afc104296024128f62189a`. It matches the signed upstream v5.1 tag. Desktop and Android companion each use their own matching client/server pair. [Upstream release](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) · [Engine integration](SCRCPY.md)
 
 ## Other gaps
 

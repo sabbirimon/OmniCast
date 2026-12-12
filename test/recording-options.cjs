@@ -9,11 +9,29 @@ const { hasAudioTrack } = require('../src/recording.cjs');
 const { mirrorArgs } = require('../src/devices.cjs');
 
 test('recording with an audio source cannot silently fall back to video only', () => {
-  for (const audio of ['output', 'mic']) {
-    const args = mirrorArgs('device', 'OmniCast', { audio, record: 'test.mp4' });
-    assert(args.includes('--require-audio'));
-    assert(args.includes('--audio-source=' + audio));
+  // The "output" source disables the playback on the device, so a route that
+  // keeps the sound on the phone has to use the "playback" source instead.
+  // The microphone is a microphone on every route.
+  const cases = [
+    { audio: 'output', source: 'playback', route: 'device' },
+    { audio: 'output', source: 'output', route: 'pc' },
+    { audio: 'mic', source: 'mic', route: 'device' },
+    { audio: 'mic', source: 'mic', route: 'pc' },
+  ];
+  for (const { audio, source, route } of cases) {
+    const args = mirrorArgs('device', 'OmniCast', { audio, audioRoute: route, record: 'test.mp4' });
+    assert(args.includes('--require-audio'), 'the recording does not require the audio: ' + route);
+    assert(args.includes('--audio-source=' + source), 'the wrong source for the route ' + route);
   }
+});
+
+test('the phone keeps playing while a recording takes the sound', () => {
+  // The "output" source would silence the phone, so the "playback" source
+  // captures the same mix and lets the phone keep playing.
+  const args = mirrorArgs('device', 'OmniCast', { audio: 'output', audioRoute: 'device', record: 'test.mp4' });
+  assert(args.includes('--audio-source=playback'));
+  assert(!args.includes('--audio-source=output'));
+  assert(!args.includes('--no-audio'));
 });
 
 test('a screen-only recording does not require audio', () => {

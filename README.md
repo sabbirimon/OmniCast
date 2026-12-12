@@ -6,7 +6,7 @@ Watch Android phones side by side on your desktop. Click a screen to control one
 
 ![With two Android phones selected, turning sync off sends a tap to Phone A alone. Turning it on sends the tap to both phones. The group toolbar always acts on the selection.](docs/images/group-control.svg)
 
-[Get Studio](#get-studio) · [Connect a phone](#connect-your-first-phone) · [Use the live wall](#use-the-live-wall) · [Install apps and restore a setup](#install-apps-and-restore-a-setup) · [Troubleshooting](#troubleshooting)
+[Get Studio](#get-studio) · [Connect a phone](#connect-your-first-phone) · [Use the live wall](#use-the-live-wall) · [Stream live](#stream-live) · [Download videos](#download-videos) · [Control a game](#control-a-game) · [Sound](#choose-where-the-sound-is-heard) · [Install apps and restore a setup](#install-apps-and-restore-a-setup) · [Troubleshooting](#troubleshooting)
 
 ## Get Studio
 
@@ -49,6 +49,93 @@ The macOS apps are locally signed and the Android APK is debug signed. [Download
 | **Close apps on this phone** beneath a live tile | Clears Recents on that phone alone, including in full screen with touch sync enabled. For the group, use **Close all apps on selected phones** above the wall. For a single device in **Devices**, use **Mirror & record → Close all apps**. |
 | **Keyboard tap shortcuts** | Choose a letter or digit, click **Set target**, then click the spot on the lead snapshot. Focus a live tile and press the key to tap that location. |
 | **Capture previews** / **Send text** | Capture still images on demand, or send text to the selection. The live wall supports Unicode paste. The ADB preview accepts printable ASCII. |
+
+## Stream live
+
+Studio can push a mirrored phone to a live platform the way OBS does. Pick the platform, paste the stream key, and start the mirror — the stream starts with it.
+
+| Platform | Ingest | Format |
+| --- | --- | --- |
+| YouTube | `rtmp://a.rtmp.youtube.com/live2` | FLV |
+| Twitch | `rtmp://live.twitch.tv/app` | FLV |
+| Facebook | `rtmp://live-fb.rtmd.facebook.com/rtmp` | FLV |
+| Kick | `rtmp://live.kick.com/app` | FLV |
+| Cloudflare Stream | your WHIP endpoint URL | WHIP |
+| Custom | any RTMP or WHIP URL | FLV |
+
+1. Open **Settings → Live streaming** and choose the platform.
+2. Paste the stream key into the password field. The key is **never written to disk** — it lives in memory and is handed to the mirror through the environment, so it does not appear in the process list either.
+3. Start the mirror as usual and confirm the live preview in the platform's own dashboard.
+
+The streaming is native: the client that already receives the phone's video and audio is the one that sends it out. The phone already encodes H.264 and the live containers carry H.264, so the normal path is a **remux** — the packets are copied into the container verbatim. No decode, no encode, no scale, no GPU work, and no added latency. A re-encode only happens when the destination cannot carry the phone's codec, and then the **hardware** encoder is chosen first (VideoToolbox on macOS, NVENC/QSV/D3D11VA on Windows, VAAPI on Linux). Software encoding is the last resort and logs a warning that names it. The decoder and the encoder get the same thread count, so a re-encode spreads over every core.
+
+Two log lines tell you which path was taken: `remuxing the h264 the device produced: no encoding, no latency` means the fast path, and `using the hardware encoder …` means a re-encode was unavoidable. If the CPU climbs while streaming, a re-encode was taken when it should not have been.
+
+[Live streaming details](docs/STREAMING.md)
+
+## Download videos
+
+Open the **Downloads** tab, paste the link of a video, and let it run in the background.
+
+1. Paste the link, or press **Paste** to take it from the clipboard, then press **Add download**. The link is resolved and the quality picker opens.
+2. Choose the video quality. If the video has no sound of its own, the separate audio track is listed on its own.
+3. Leave **Merge the audio track into the video** ticked to get one file with picture and sound. Untick it to keep the two files apart.
+4. Choose where the file is saved with the **Downloads folder** picker, then press **Download**.
+
+| Feature | What it does |
+| --- | --- |
+| **Queue** | Up to five downloads run at once and the rest wait for a free slot, in the order they were added. |
+| **Pause / Resume / Stop** | Pause keeps the parts on disk so the download continues from the same offset. Stop discards them. |
+| **Resuming correctly** | The manager remembers the server's `ETag`/`Last-Modified` and the byte ranges already on disk. If the file changed on the server, the resume is abandoned and restarted rather than splicing two different versions together. |
+| **Expired addresses** | When a signed media address dies with `401`, `403` or `410`, the address is asked for again and the missing part is fetched from the new one. The parts already on disk are kept. |
+| **The merge** | Video and audio are joined with FFmpeg in three steps — copy both, copy the video and re-encode the audio, then re-encode both. Each result is verified with `ffprobe` and must hold one video and one audio stream before it is accepted. The finished file is moved into place only after it passes. |
+| **Connection budget** | The machine's connections are shared among the running downloads, and each one ramps up from a single connection so a slow server is not hammered at the start. |
+
+`yt-dlp` and `ffmpeg` are bundled with the app, so nothing has to be installed; the system copies are used when they are not. A direct link to a media file (`.mp4`, `.m4a`, `.webm`) bypasses the resolver entirely. The design follows the patterns of gopeed, libreget and videodl, but none of their code was copied — those licences do not allow it. [Download manager details](docs/DOWNLOADS.md)
+
+## Control a game
+
+Studio mirrors a real phone; Android still runs and renders the game. The controls are forwarded as real input, so the game sees a real device rather than a remote desktop.
+
+| Setting | What it does |
+| --- | --- |
+| **Gaming preset** | **Settings → Use gaming defaults** fills the form with physical keyboard and mouse emulation through UHID, gamepad forwarding, and keep-awake. Start with USB, a 60 fps cap and H.264; 90 and 120 fps are offered when the phone supports them. |
+| **Gamepad mode** | **Off**, **Forward it as a USB gamepad** (UHID — the mode Android's own gamepads use, and the one that works without OTG), or **Forward it over the accessory protocol** (AOA). |
+| **Physical keyboard and mouse** | The phone receives a real USB HID keyboard and mouse, so games that expect a physical controller work without a keyboard mapper. The pointer-capture shortcut releases the mouse back to the computer. |
+| **Per-game profiles** | A profile is stored per Android package, with its own controls, frame rate and display preferences. It follows the game rather than the phone, so the same profile works on two phones. The export is versioned and carries no serial number, address or device name, so a profile is safe to share. |
+| **Controller mapping** | **Game control** holds a profile per game, and the mapping editor says what each controller button does on the phone screen instead of reaching the game. A button can **tap the screen** (place the tap on a picture of the screen), **swipe** (tap the start and the end), **send a key**, or **play a macro**. The mapping is applied by the mirror itself, so it works even when the controller is passed to Android as a real gamepad. |
+| **Macros** | The macro recorder remembers a series of taps and keys in order, with the time between them, and a macro can be bound to a controller button. A macro is a list of steps, so it can be edited, exported with the profile and replayed on every press of the button. |
+| **Rumble** | A game that asks the phone for a rumble gets one: the phone sends the force feedback report back and the rumble is played on the physical controller. The strong motor, the weak motor and the two triggers are all carried. |
+| **More than one pad** | Each controller gets its own report descriptor and its own product id, so Android keeps the pads apart and the rumble of one pad is not played on another. |
+| **When the phone refuses a gamepad** | The phone checks whether it may open the UHID device and reports the answer. If it may not, Studio says so plainly — *"This phone does not allow a USB gamepad, so the controller is not forwarded to it"* — and the rest of the mirror keeps working. |
+
+Mapped letter and digit shortcuts also work when a live wall tile has focus: the tile uses the lead phone's normalized target positions, and **Sync touch to group** decides whether the mapped tap goes to the tile or to the whole group. [Gaming controls plan](docs/GAMING.md)
+
+## Type, paste and watch a session
+
+Three things sit next to the mirror panel of a phone.
+
+**The virtual keyboard** opens from **Phone controls → Virtual keyboard**. It is a full QWERTY layout with a sticky shift and a symbol layer, and every key is sent as a real key event, so the text appears in the Android field as each key is pressed. The **Dial pad** button opens the number pad instead, which dials the number.
+
+**The clipboard** travels in both directions. **Send computer clipboard** puts the text you copied on this computer onto the phone, and **Read phone clipboard** brings what you copied on the phone back to this computer. A text box lets you send and paste something else. The clipboard is never written to a log or a file: it only travels between the computer and the paired phone.
+
+**Session statistics** sits under the transfer rate. It shows how long the session has been running, the rate in each direction, the resolution and frame rate the session negotiated, the encoder and decoder in use, and how long the recording has been going. The timer keeps counting while the session runs.
+
+**Where the recordings go** is chosen next to the record button. Set a folder once and every recording lands in it, named after the phone and the time, without a dialog each time. Without a folder, the usual save dialog asks.
+
+**Advanced capture** exposes the scrcpy flags that the engine understands but the form used to hide: always-on-top, the window position and size, a borderless window, the render driver, the codec options, the crop, the audio settings, the camera settings, and the shortcut that lifts the mouse. The choices are remembered with the rest of the settings.
+
+## Choose where the sound is heard
+
+The mirror can send the phone's sound to three places. The choice is in **Settings → Sound management**, and also next to the sound source in the **Mirror & record** panel.
+
+| Route | Where the sound is heard |
+| --- | --- |
+| **On the phone** | The phone keeps its own speaker and nothing is taken from it. This computer stays quiet. |
+| **On this computer** | The sound is played through the computer's speakers. This is the default. |
+| **On the other phones** | The sound is taken from the phone and played by the other phones that are mirrored, so a room of phones hears the same thing. This computer stays quiet. |
+
+The **source** says *what* is heard — muted, the phone's media sound, or the phone's microphone. The **route** says *where* it is heard. The two are separate: muting stays muting on every route, and the route selector is hidden while the sound is muted. The choice is remembered with the rest of the settings and is applied to the group wall as well, where the lead phone takes the sound and the follower phones make it on their own speakers.
 
 ## Install apps and restore a setup
 
@@ -158,6 +245,22 @@ Click a folder or a breadcrumb to navigate. The size blocks show the largest ent
 
 SocketSweep’s native source, GPL license and pinned revision are bundled with Studio. [SocketSweep](https://github.com/VishnuSrivatsava/SocketSweep) · [Build information](src/vendor/socketsweep/BUILD.md)
 
+## Pull files from the phone
+
+A file that arrives on the phone can be pulled to the computer on its own, without anyone watching the screen.
+
+Turn on **Pull new files from the phone** in the settings, choose the phone folder to watch — **Download**, **Documents**, **Movies**, **Music** or **Pictures** — and pick how often the phone is checked. Then choose the folder on the computer the files land in.
+
+| Feature | What it does |
+| --- | --- |
+| **One folder at a time** | Only the folder you chose is watched, so the arrivals stay easy to reason about. The camera folder is not offered: those files are usually wanted as a backup, not one by one. |
+| **Nothing is pulled twice** | The phone is asked for a listing of the folder, and only the files it has never seen before are pulled. A file that stays on the phone is not pulled again on the next check. |
+| **Files stay together** | The files of one arrival land in their own timestamped folder, so a file that arrives on its own does not mix with the others. Two files of the same name both arrive: the second one gets a number before its extension. |
+| **A half-written file waits** | A file that is still being written (`.partial`, `.tmp`) is left alone until it is finished. |
+| **A failed file is retried** | A file that could not be pulled is not marked as seen, so the next check tries it again. |
+| **The transfers wait their turn** | A phone that is busy with a transfer of its own is left alone until that transfer is done. |
+| **On demand** | **Pull new files now** on the phone panel runs a check straight away, and **Show pulled files** opens the folder on the computer. |
+
 ## Configure Studio
 
 **Settings** offers Balanced, Low bandwidth, High quality, and Gaming presets. A preset fills the form. Choose **Save settings** to apply it to new sessions. An unsaved-change indicator and a persistent save bar keep the status visible.
@@ -190,6 +293,8 @@ If the display or touch is broken, an already authorized connection can still mi
 
 Settings covers keep awake, screen-off mirroring, hardware or software decoding, clipboard, fullscreen, quality, physical keyboard and mouse, and gamepads. **Keep Android display awake** applies to controllable screen mirrors over USB and Wi-Fi. In **Advanced capture**, create a fixed or flex virtual display and optionally launch an Android package on it. On Linux, a configured V4L2 loopback device can receive the captured video.
 
+See [Control a game](#control-a-game) for the gamepad modes, the gaming preset and the per-game profiles.
+
 [Gaming controls plan](docs/GAMING.md) · [Mirror engine architecture and credits](docs/SCRCPY.md) · [Feature comparison](docs/COMPARISON.md)
 
 ## Recording
@@ -199,6 +304,8 @@ Choose the phone screen or camera, a resolution, and a sound source. **Record vi
 The **Media + mic** recording option needs FFmpeg on the desktop's PATH. You can also set the FFMPEG environment variable before starting OmniCast. OmniCast captures two tracks from the target and combines them when recording ends. Device policies may prevent concurrent capture. If the mix fails, the original tracks are retained in the temporary recording folder shown in the error.
 
 The microphone source is the **target phone's microphone**. OmniCast shows its own active mic or camera capture. Android's privacy indicators continue to show access by other apps.
+
+**Where the file goes.** Choose a folder next to the record button and every recording lands there, named after the phone and the time, without asking each time. Without a folder, the usual save dialog asks where to put the file.
 
 ## Support OmniCast
 
@@ -239,6 +346,10 @@ The other desktop targets are `win32` and `linux`. Run `bash scripts/build-andro
 For desktop development, install Node.js 22.12 or newer and local ADB plus a compatible mirror client. The packaging script downloads checksum-verified engines and produces Intel macOS, Apple Silicon macOS, Windows x64, and Linux x64 archives. Use `git submodule update --init` to get the pinned engine source. The packaging host needs curl, unzip, tar, zip, and Go for the Windows helper. macOS packaging uses Apple's codesign and ditto.
 
 On macOS and Linux, `bash scripts/build-mirror-engine.sh` builds the pinned native client with [OmniCast's source patch](scripts/omnicast-mirror.patch). The patch adds group gesture reporting, a capability probe, and OmniCast process identity. The build stages the client and matching Android server for development. Packaging automatically picks up the staged client for the target platform and CPU architecture. Set `OMNICAST_MIRROR_BINARY` for a host build or `OMNICAST_MIRROR_BINARY_DARWIN`, `_WIN32`, or `_LINUX` (with the same prefix) for a target-specific build. Packages made with the stock compatibility client support the group preview, device wall, and batch actions. Native lead-window broadcasting requires the patched client. Each distribution retains its upstream license.
+
+The engine is upstream scrcpy with the patch on it, not a fork. The pinned release, the two places the native code lives, and the steps for rebasing onto a newer upstream are in [UPSTREAM.md](UPSTREAM.md). A release gate checks that the patch still fits the newest upstream before anything is built: `node scripts/check-upstream.cjs`. If the new engine does not work at startup, the app falls back to the engine that worked before, with its matching server, and says so in the Logs page.
+
+The native client has its own tests, and they are part of the change check: `bash scripts/build-mirror-engine.sh --tests` builds the engine and then runs the native test suite, and a failing test fails the build. The test binaries are compiled with the assertions switched on even in a release build, because a release build would otherwise take them out. `bash scripts/test-mirror-native.sh` builds the same suite on its own, in a debug build, for when only the tests need running.
 
 The APK build needs JDK 17 or 21, Android SDK 36, NDK 28.2.13676358, and the SDK's CMake. See [mobile attribution](android/UPSTREAM.md) for the upstream project and native pairing dependency.
 

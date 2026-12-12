@@ -51,7 +51,7 @@
       document.querySelector('.call-details').open = true;
       $('call-package').value = response.result.package;
       if (!$('call-app').value) $('call-app').value = response.result.app;
-      if (!response.result.package) showNotice('Android did not report the foreground package.', 'error');
+      if (!response.result.package) showNotice('Android did not report the foreground package.', 'caution');
     }
   };
   form.onsubmit = async event => {
@@ -139,7 +139,7 @@
       }
       for (const file of entry.files) button('Play ' + file.name, async () => {
         const reply = await invoke(omni.callOpen(entry.id, file.name));
-        if (reply?.result) showNotice(reply.result, 'error');
+        if (reply?.result) showNotice(reply.result, 'caution');
       });
       button('Show folder & metadata', () => invoke(omni.callReveal(entry.id)));
       button(state.callTransfers?.includes(entry.id) ? 'Copying…' : 'Copy to selected phone', async () => {

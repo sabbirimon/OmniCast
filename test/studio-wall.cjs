@@ -54,6 +54,26 @@ test('native group tiles stay inside a second monitor and do not overlap', () =>
       );
   }
 });
+test('the size of a group tile is given in the pixels of the screen', () => {
+  const area = { x: 0, y: 0, width: 1000, height: 800 };
+  const plain = tileBounds(area, 2, 2, 1);
+  const retina = tileBounds(area, 2, 2, 2);
+  // The position stays in the logical points of the desktop.
+  assert.deepEqual(
+    retina.map((tile) => [tile.x, tile.y]),
+    plain.map((tile) => [tile.x, tile.y]),
+  );
+  // The size is scaled to the pixels of the screen.
+  assert.equal(retina[0].width, plain[0].width * 2);
+  assert.equal(retina[0].height, plain[0].height * 2);
+});
+test('a group tile keeps its size when the scale of the screen is not usable', () => {
+  const area = { x: 0, y: 0, width: 1000, height: 800 };
+  const plain = tileBounds(area, 2, 2, 1);
+  for (const scale of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.deepEqual(tileBounds(area, 2, 2, scale), plain);
+  }
+});
 test('Apple listener rejects a wrong pairing token then accepts one valid, fragmented screen frame', async (t) => {
   let completed;
   const result = new Promise((resolve) => {

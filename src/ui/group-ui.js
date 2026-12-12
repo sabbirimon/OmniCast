@@ -371,7 +371,7 @@
     clearTimeout(startTimer);
     if (live) return stopLive();
     if (!window.VideoDecoder || !(await VideoDecoder.isConfigSupported({ codec: 'avc1.42E01E' })).supported) {
-      return showNotice('H.264 decoding is unavailable. Use Open tiled windows.', 'error');
+      return showNotice('H.264 decoding is unavailable. Use Open tiled windows.', 'caution');
     }
     if (live || currentPage !== 'groups' || state.groupMirror || !selectedKeys.size) return;
     clearWall();
@@ -532,7 +532,7 @@
   };
   $('routine-save').onclick = () => {
     const name = $('routine-name').value.trim();
-    if (!name || !steps.length) return showNotice('Enter a sequence name.', 'error');
+    if (!name || !steps.length) return showNotice('Enter a sequence name.', 'caution');
     routines = [...routines.filter((r) => r.name !== name), { name, steps: [...steps] }];
     localStorage.setItem('group-routines', JSON.stringify(routines));
     listRoutines(name);
@@ -900,7 +900,7 @@
     if ([...selectedKeys.keys()].some((key) => !key.startsWith('serial:') && !key.startsWith('wireless:'))) {
       return showNotice(
         'This group contains a temporary connection. Select phones with stable device identities to save it.',
-        'error',
+        'caution',
       );
     }
     presets = [...presets.filter((item) => item.name !== name), { name, devices: [...selectedKeys], leader }];

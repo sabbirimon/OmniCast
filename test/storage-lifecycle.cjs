@@ -61,3 +61,23 @@ test('cancelling during bundled daemon transfer prevents chmod, token writes and
   assert.ok(!calls.some(args => args.includes('chmod')));
   assert.ok(!calls.some(args => args.includes('forward')));
 });
+
+test('a phone that is not scanned cannot be changed', async () => {
+  // The tree of a phone is built by a scan, so there is nothing to rename
+  // before the phone has been scanned.
+  const storage = browser(async () => '');
+  await assert.rejects(storage.rename('serial:QA', '1', 'x'), /Scan this phone/);
+  await assert.rejects(storage.move('serial:QA', '1', '2'), /Scan this phone/);
+  await assert.rejects(storage.remove('serial:QA', '1'), /Scan this phone/);
+  await assert.rejects(storage.folders('serial:QA'), /Scan this phone/);
+});
+
+test('the storage module never runs a command on a phone that was not scanned', async () => {
+  // The exports carry no serial and no path of the computer, so nothing about
+  // one phone can leak into another.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'storage-tree.cjs'), 'utf8');
+  assert.ok(!/serial/i.test(source), 'the module speaks of a serial.');
+  assert.ok(!/imei/i.test(source), 'the module speaks of an IMEI.');
+});

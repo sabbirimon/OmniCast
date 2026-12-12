@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
+const {
+  directoryFor, folderList, moveInTree, nodeFor, quote, removeFromTree, renameInTree,
+} = require('./storage-tree.cjs');
+const { unsupported } = require('./unsupported.cjs');
 
 function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
   const scans = new Map();
@@ -159,15 +163,91 @@ function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
     }).sort((a,b) => b.size - a.size || a.name.localeCompare(b.name));
     return { key, entry: { id, path: entry.path, parent: entry.parent }, children, breadcrumbs, stats: session.stats };
   }
+  // Every folder of a scan, as a tree.
+  //
+  // The page shows the folders on the left and the contents of the chosen
+  // folder on the right, and the move action needs the same list to offer a
+  // destination.
+  async function folders(key) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    return folderList(session.nodes);
+  }
   function fileFor(key, id) {
     const node = scans.get(key)?.nodes.get(id);
     if (!node || node.type !== 'file') throw new Error('Choose a scanned file.');
     return node;
   }
-  function directoryFor(key, id) {
-    const node = scans.get(key)?.nodes.get(id);
-    if (!node || node.type !== 'directory') throw new Error('Choose a scanned folder.');
-    return node;
+  function directoryOf(key, id) {
+    return directoryFor(scans.get(key)?.nodes || new Map(), id);
+  }
+  function nodeOf(key, id) {
+    return nodeFor(scans.get(key)?.nodes || new Map(), id);
+  }
+  // Rename a file or a folder on the phone.
+  //
+  // The phone is told to move the node, and the cached tree is told the same
+  // thing, so the list on the page is true without waiting for a rescan.
+  async function rename(key, id, name) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const before = session.nodes.get(String(id));
+    if (!before) throw new Error('Choose a scanned file.');
+    const planned = renameInTree(session.nodes, id, name);
+    if (planned.destination === before.path) return planned.path;
+    try {
+      await targetShell(key, ['mv', '--', quote(before.path), quote(planned.destination)]);
+    } catch (error) {
+      // The tree is put back, because the phone refused the change.
+      renameInTree(session.nodes, id, before.name);
+      throw error;
+    }
+    return planned.path;
+  }
+  // Move a file or a folder into another folder.
+  //
+  // The destination is a folder on the phone, and it is checked against the
+  // cached tree so a file cannot be moved into itself.
+  async function move(key, id, destinationId) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const before = session.nodes.get(String(id));
+    if (!before) throw new Error('Choose a scanned file.');
+    const planned = moveInTree(session.nodes, id, destinationId);
+    try {
+      await targetShell(key, ['mv', '--', quote(before.path), quote(planned.destination)]);
+    } catch (error) {
+      // The tree is put back, because the phone refused the change.
+      const old = session.nodes.get(before.parent);
+      if (old) old.children.push(before.id);
+      const folder = session.nodes.get(String(destinationId));
+      if (folder) folder.children = folder.children.filter(child => child !== before.id);
+      before.parent = before.parent;
+      throw error;
+    }
+    return planned.path;
+  }
+  // Delete a file or a folder on the phone.
+  //
+  // A folder is removed with its contents, so the phone is asked to remove it
+  // as a whole. The cached tree loses the same branch.
+  async function remove(key, id) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const node = session.nodes.get(String(id));
+    if (!node) throw new Error('Choose a scanned file.');
+    await targetShell(key, ['rm', '-rf', '--', quote(node.path)]);
+    removeFromTree(session.nodes, id);
+    return node.path;
+  }
+  // Run a command on the phone, with the same checks as every other command.
+  async function targetShell(key, args) {
+    const target = targetFor(key);
+    const answer = await adb([...adbTarget(target), 'shell', ...args], { timeout: 120000 });
+    if (/(?:^|\n)\s*(?:Error\b|Exception\b|Unknown command|Permission denied|Security exception)/i.test(answer || ''))
+      throw unsupported('The phone refused that change. Check its permissions and try again.',
+        String(answer || '').trim().slice(0, 400));
+    return answer;
   }
   async function cancel(key) {
     const current = scans.get(key);
@@ -184,6 +264,7 @@ function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
     }
     scans.clear();
   }
-  return { scan, browse, fileFor, directoryFor, cancel, close };
+  return { scan, browse, folders, fileFor, directoryFor: directoryOf, nodeFor: nodeOf,
+    rename, move, remove, cancel, close };
 }
 module.exports = { createStorageBrowser };

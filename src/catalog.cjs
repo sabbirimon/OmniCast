@@ -54,10 +54,41 @@ function profile(model, { manufacturer = '', form = '', retailBrand, device, mar
     catalogPhoto: Boolean(verifiedTitle && style !== 'tv') };
 }
 
-function logo(brand) {
-  if (brand === 'Sharp') return '/sharp-mark.png';
-  const slug = brands.find(([name]) => name === brand)?.[0].toLowerCase();
-  return slug ? '/brands/' + slug + '.png' : '';
+/**
+ * The logo of a phone.
+ *
+ * The name a phone is sold under decides the logo, because a phone sold as
+ * "Redmi" wears the mark of its maker. When the sold name has no mark of its
+ * own, the mark of the maker is used, and when the maker has none either,
+ * no logo is shown rather than the wrong one.
+ *
+ * @param {string} brand the name the phone is sold under
+ * @param {string} manufacturer the company that made the phone
+ * @return {string} the path of the logo
+ */
+function logo(brand, manufacturer = '') {
+  const direct = logoOf(brand);
+  if (direct) return direct;
+  return logoOf(manufacturer);
+}
+
+/**
+ * The mark of one name, when there is one.
+ *
+ * The name is matched against the makers, because a phone is often sold under
+ * a name of its own: a Xiaomi phone is sold as "Redmi" or "POCO", an OPPO
+ * phone as "realme", a Motorola phone as "moto", and a Sony phone as
+ * "Xperia". The mark that is shown is the mark of the maker.
+ *
+ * @param {string} name the name
+ * @return {string} the path of the mark
+ */
+function logoOf(name) {
+  const clean = (name || '').trim();
+  if (!clean) return '';
+  if (/^sharp$/i.test(clean)) return '/sharp-mark.png';
+  const maker = brands.find(([, pattern]) => pattern.test(clean))?.[0];
+  return maker ? '/brands/' + maker.toLowerCase() + '.png' : '';
 }
 
 module.exports = { logo, profile, modelGroups };
