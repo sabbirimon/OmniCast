@@ -38,6 +38,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import tech.devline.scropy_ui.adb.AdbConnection
+import tech.devline.scropy_ui.keymap.KeyboardModel
+import tech.devline.scropy_ui.keymap.KeyboardModel.Described
+import tech.devline.scropy_ui.keymap.VirtualKeyboard
 import tech.devline.scropy_ui.scrcpy.AudioPlayer
 import tech.devline.scropy_ui.scrcpy.ControlSender
 import tech.devline.scropy_ui.scrcpy.ScrcpySession
@@ -66,6 +69,9 @@ class StreamActivity : ComponentActivity() {
     private var appsOpen by mutableStateOf(false)
     private var videoAspect by mutableFloatStateOf(0f)
     private var pickerOpen by mutableStateOf(false)
+    // Whether the on-screen keyboard is open, and whether it is the dial pad.
+    private var keyboardOpen by mutableStateOf(false)
+    private var dialOpen by mutableStateOf(false)
     // Remembered connection params so we can offer Retry on failure
     private var pendingHost: String? = null
     private var pendingPort: Int = 5555
@@ -143,6 +149,7 @@ class StreamActivity : ComponentActivity() {
                     hasDisplayConnection = adbConn != null,
                     choosing = source == null && adbConn != null,
                     sourceLabel = source?.label.orEmpty(),
+                    keyboardOpen = keyboardOpen,
                     onDesktopApps = if (source?.desktop != null) ({ appsOpen = true }) else null,
                     onToggleScreen = {
                         val newOn = !screenOn.value
@@ -165,6 +172,22 @@ class StreamActivity : ComponentActivity() {
                     onScrollEvent       = { ev, w, h -> controlSender?.sendScrollEvent(ev, w, h) },
                     onDisconnect        = { disconnectAll(); finish() },
                     onRetry             = { retryConnection() },
+                    keyboardType        = if (dialOpen) KeyboardModel.Type.DIAL else KeyboardModel.Type.TEXT,
+                    onKeyboardKey      = { key ->
+                        // The key is sent to the device being mirrored, so the
+                        // typing goes into the app that is on screen.
+                        val sender = controlSender
+                        val meta = KeyboardModel.metaState(key.modifiers)
+                        lifecycleScope.launch(Dispatchers.IO) { sender?.pressKey(key.android, meta) }
+                    },
+                    onKeyboardToggle   = { dial ->
+                        dialOpen = dial
+                        keyboardOpen = true
+                    },
+                    onKeyboardClose    = {
+                        keyboardOpen = false
+                        dialOpen = false
+                    },
                 )
                 if (wirelessOpen && connection != null && wireless != null) {
                     UsbWirelessDialog(connection, wireless, request = { wirelessRequest++ },
@@ -330,6 +353,7 @@ private fun StreamScreen(
     hasDisplayConnection: Boolean,
     choosing: Boolean,
     sourceLabel: String,
+    keyboardOpen: Boolean,
     onDesktopApps: (() -> Unit)?,
     onDisplays: () -> Unit,
     onWireless: (() -> Unit)?,
@@ -343,6 +367,10 @@ private fun StreamScreen(
     onScrollEvent: (MotionEvent, Int, Int) -> Unit,
     onDisconnect: () -> Unit,
     onRetry: () -> Unit,
+    keyboardType: KeyboardModel.Type,
+    onKeyboardKey: (Described) -> Unit,
+    onKeyboardToggle: (Boolean) -> Unit,
+    onKeyboardClose: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
 
@@ -432,6 +460,20 @@ private fun StreamScreen(
                 onDesktopApps = onDesktopApps,
                 onToggleScreen = onToggleScreen,
                 onDisconnect   = onDisconnect,
+                onKeyboard     = onKeyboardToggle,
+            )
+        }
+
+        // ── The on-screen keyboard ──────────────────────────────────────────
+        //
+        // It is the last child of the box, so it draws over the picture and
+        // over the puck, and it does not resize the picture.
+        if (isConnected && keyboardOpen) {
+            VirtualKeyboard(
+                type = keyboardType,
+                onKey = onKeyboardKey,
+                onClose = onKeyboardClose,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
@@ -454,6 +496,7 @@ private fun BoxScope.FloatingControls(
     onSnapshot: () -> Unit,
     onToggleScreen: () -> Unit,
     onDisconnect: () -> Unit,
+    onKeyboard: (Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val config = LocalConfiguration.current
@@ -508,6 +551,9 @@ private fun BoxScope.FloatingControls(
                     TextButton(onClick = { expanded = false; onNavigate(key) }) { Text(title) }
                 }
             }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Keyboard") }, onClick = { expanded = false; onKeyboard(false) })
+            DropdownMenuItem(text = { Text("Dial pad") }, onClick = { expanded = false; onKeyboard(true) })
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Choose screen") }, onClick = { expanded = false; onDisplays() })
             if (onDesktopApps != null) DropdownMenuItem(text = { Text("Open app on desktop") },
