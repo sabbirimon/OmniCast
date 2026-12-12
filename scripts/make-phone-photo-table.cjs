@@ -38,7 +38,7 @@ const zlib = require('node:zlib');
 
 const { readCatalog } = require('../src/model-database.cjs');
 const { bundled } = require('../src/catalog-resource.cjs');
-const { findPhoto, tight } = require('../src/photo-search.cjs');
+const { findPhoto, nameRank, showableName, tight } = require('../src/photo-search.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -199,6 +199,23 @@ async function main() {
       console.log('the table that is already there:', Object.keys(table).length, 'names');
     } catch { table = {}; }
   }
+
+  // The names that are already in the table are looked at once more, and the
+  // ones that no longer pass the rules are dropped and looked for again.
+  //
+  // The rules are tightened from time to time, and a table that was built
+  // before the tightening holds pictures that the new rules refuse. Without
+  // this step those pictures would stay in the table for ever, because a
+  // name that is in the table is not looked for again.
+  let dropped = 0;
+  for (const entry of wanted) {
+    const photo = table[tight(entry.title)];
+    if (!photo) continue;
+    if (showableName(photo.file || '') && nameRank(photo.file || '', entry.title, entry.brand) < 9) continue;
+    delete table[tight(entry.title)];
+    dropped += 1;
+  }
+  if (dropped) console.log('dropped, because the rules now refuse them:', dropped);
 
   const pending = wanted.filter((entry) => !table[tight(entry.title)]);
   const list = settings.limit ? pending.slice(0, settings.limit) : pending;

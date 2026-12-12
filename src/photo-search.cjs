@@ -192,8 +192,12 @@ function showableName(name) {
   // that was taken apart.
   if (/\d{2}:\d{2}|\d{4}p|video|handson|impressions|unboxing|review|teardown|disassembl/.test(flat)) return false;
   // The mark of the maker, or a diagram, rather than the phone.
-  if (/(?:logo|icon|symbol|diagram|chart|map|box|packag|case|cover|screen|display|front|back|side)?$/.test(flat)
-    && /(?:logo|icon|symbol|diagram|chart|map|box|packag|case|cover)/.test(flat)) return false;
+  if (/(?:logo|icon|symbol|diagram|chart|map|box|packag|case|cover)/.test(flat)) return false;
+  // One side of the phone rather than the phone: "Galaxy A26 5G (Back)" and
+  // "Samsung Galaxy A30s (front)" show the back or the front of the phone
+  // and not the whole of it. The word is inside brackets at the end of the
+  // name, so it is looked for as a whole word there.
+  if (/\b(?:front|back|side|rear|top|bottom|face|display|screen)\b/.test(written)) return false;
   // A file of a phone that is not the phone itself.
   if (/(?:sim|simulator|emulator|concept|render|mockup|placeholder|wallpaper|battery|charger|headphone|earbud)/.test(flat)) return false;
   // A drawing rather than a photograph of the phone.
@@ -225,6 +229,24 @@ function showableName(name) {
   // A part of a car or of a machine, and not the phone: "Deutsche Telekom
   // Europa 10a - board 2" is a board of a machine.
   if (/\b(?:board|part|piece|component|module|panel|frame|chassis|casing)\b/.test(written)) return false;
+  // A part of the phone rather than the phone: "Samsung Galaxy A40 –
+  // Innenleben" is the phone taken apart, and "Samsung Galaxy A5 (2017)
+  // (Black Sky) - Bottom" is its lower half. A person wants to see the whole
+  // phone, so a part of it is not the picture of it.
+  if (/\b(?:innenleben|interior|inside|bottom|top|detail|closeup|close|zoom|macro|interior)\b/.test(written)) return false;
+  // A crop of the phone: "Bagian atas Samsung galaxy A04e" is the upper part
+  // of the phone. The words are in every language the photographs are made
+  // in, so the English ones are given and the common ones are added.
+  if (/\b(?:cropped|crop|portion|section|bagian|parte|piece)\b/.test(written)) return false;
+  // A person holding the phone, rather than the phone: "Updating Samsung
+  // Galaxy A20e, Winschoten (2019) 05" is a person in a street with the
+  // phone in their hand, and the name of the town is in the name of the
+  // file. The phone is there, but it is small, and the picture is of the
+  // person and the town.
+  if (/\b(?:updating|person|man|woman|hand|hands|holding|held|usage|in\s?use|daily|life|street|shop|store|secondhand|refurbished)\b/.test(written)) return false;
+  // A close look at one part of the phone: "Close angled view of a Samsung
+  // Galaxy A12's Camera" is the camera of the phone and not the phone.
+  if (/\b(?:angled|angle|view\s+of|view of|of\s+a)\b/.test(written)) return false;
   return true;
 }
 

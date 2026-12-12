@@ -114,6 +114,38 @@ test('a thing in the world is not a phone', () => {
   assert.equal(showableName('Samsung Galaxy S24'), true);
 });
 
+test('a part of the phone is not the phone', () => {
+  // A crop of the phone, a half of it, and the phone taken apart.
+  assert.equal(showableName('Bagian atas Samsung galaxy A04e'), false);
+  assert.equal(showableName('Samsung Galaxy A5 (2017) (Black Sky) - Bottom'), false);
+  assert.equal(showableName('Samsung Galaxy A40 – Innenleben 20240519'), false);
+  assert.equal(showableName('Samsung Galaxy A72 (cropped)'), false);
+  // One side of the phone rather than the whole of it.
+  assert.equal(showableName('Galaxy A26 5G (Back)'), false);
+  assert.equal(showableName('Samsung Galaxy A30s (front)'), false);
+  assert.equal(showableName('Back of the Samsung Galaxy A54 5G'), false);
+});
+
+test('a person with the phone is not the phone', () => {
+  // A person in a street, with the phone in their hand.
+  assert.equal(showableName('Updating Samsung Galaxy A20e, Winschoten (2019) 05'), false);
+  // A close look at the camera of the phone rather than at the phone.
+  assert.equal(showableName("Close angled view of a Samsung Galaxy A12's Camera"), false);
+  // A phone in a shop window.
+  assert.equal(showableName('Redmi Note 14 Pro Plus Xiaomi Store'), false);
+});
+
+test('the plain picture of the phone is kept', () => {
+  // The rules that refuse the parts of the phone must not refuse the whole
+  // of it, or the table would be empty.
+  assert.equal(showableName('Samsung Galaxy A03 2022'), true);
+  assert.equal(showableName('Samsung Galaxy A14 5G'), true);
+  assert.equal(showableName('Samsung Galaxy A54 5G'), true);
+  assert.equal(showableName('Galaxy A20e'), true);
+  assert.equal(showableName('Samsung Galaxy A5 2016'), true);
+  assert.equal(showableName('Samsung Galaxy A73 5G (09-11-2022)'), true);
+});
+
 test('the search finds the file of the phone and keeps the licence', async () => {
   const fetch = async () => Response.json({
     query: { pages: { 1: { title: 'File:Example 9.png', imageinfo: [commonsFile()] } } },
