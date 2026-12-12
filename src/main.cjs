@@ -52,6 +52,7 @@ const { createMeter } = require('./meter.cjs');
 const { logo, profile } = require('./catalog.cjs');
 const { catalogUrl, download, findImage, readCatalog } = require('./model-database.cjs');
 const { bundled: bundledCatalog } = require('./catalog-resource.cjs');
+const photoTable = require('./photo-table.cjs');
 const { detailCommand, parseDetails } = require('./device-info.cjs');
 const {
   clickArgs: tileClickArgs,
@@ -688,9 +689,16 @@ async function setPhoto(key, useCatalog, automatic = false) {
     const limit = 5 * 1024 * 1024;
     let product = model.photo && await download(catalogFetch, model.photo, limit).catch(() => null);
     if (!product || !/^image\/(?:png|jpeg|webp)\b/i.test(product.contentType)) {
-      attribution = await findImage(catalogFetch, model.title, model.retailBrand);
+      // The table that comes with the app is asked first, because it knows
+      // where the picture of most of the phones is and what the licence of
+      // that picture is. The search of the internet is the second road, and
+      // it is the one that finds a phone the table does not know.
+      const known = photoTable.lookup(model.title, model.retailBrand);
+      attribution = known ? { source: known.source, license: known.license, licenseUrl: known.licenseUrl, author: known.author }
+        : await findImage(catalogFetch, model.title, model.retailBrand);
       if (!attribution) throw new Error('No verified photo is available for this model. You can choose a photo in Device information.');
-      product = await download(catalogFetch, attribution.url, limit);
+      const address = known ? known.url : attribution.url;
+      product = await download(catalogFetch, address, limit);
     }
     if (!/^image\/(?:png|jpeg|webp)\b/i.test(product.contentType)) throw new Error('The catalog returned an unsupported image.');
     data = product.data;

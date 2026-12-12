@@ -1,0 +1,216 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+const { findPhoto, licensedPhoto, nameRank, searchTerms, aboutPhone, showableName } = require('../src/photo-search.cjs');
+const table = require('../src/photo-table.cjs');
+
+const root = path.resolve(__dirname, '..');
+const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
+const assets = path.join(root, 'assets');
+const tableFile = path.join(assets, 'phone-photos.json.gz');
+
+// The picture of a file on Commons.
+const commonsFile = (overrides = {}) => ({
+  thumburl: 'https://upload.wikimedia.org/example.jpg',
+  descriptionurl: 'https://commons.wikimedia.org/wiki/File:Example_9.png',
+  extmetadata: {
+    LicenseShortName: { value: 'CC BY-SA 4.0' },
+    LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0' },
+    Artist: { value: '<b>Photographer</b>' },
+  },
+  ...overrides,
+});
+
+test('a picture with a licence that allows it is kept', () => {
+  const photo = licensedPhoto(commonsFile());
+  assert.equal(photo.license, 'CC BY-SA 4.0');
+  assert.equal(photo.author, 'Photographer');
+});
+
+test('a picture whose licence does not allow it is refused', () => {
+  const licence = (value) => commonsFile({
+    extmetadata: { LicenseShortName: { value }, LicenseUrl: { value: '' }, Artist: { value: 'Photographer' } },
+  });
+  assert.equal(licensedPhoto(licence('CC BY-NC 4.0')), undefined);
+  assert.equal(licensedPhoto(licence('Fair use')), undefined);
+  assert.equal(licensedPhoto(licence('CC BY 4.0')), undefined, 'a credit with no author cannot be shown.');
+});
+
+test('a picture from another host is refused', () => {
+  assert.equal(licensedPhoto(commonsFile({ thumburl: 'https://example.org/example.jpg' })), undefined);
+  assert.equal(licensedPhoto(commonsFile({ descriptionurl: 'https://example.org/page' })), undefined);
+});
+
+test('a public domain picture is kept without an author', () => {
+  const photo = licensedPhoto(commonsFile({
+    extmetadata: { LicenseShortName: { value: 'Public domain' }, LicenseUrl: { value: '' }, Artist: { value: '' } },
+  }));
+  assert.equal(photo.license, 'Public domain');
+});
+
+test('the whole name of the phone has to be in the name of the file', () => {
+  assert.equal(nameRank('Samsung Galaxy S25 Ultra', 'Galaxy S25 Ultra'), 2,
+    'the name of the maker in front is not another phone, so the file is still the right one.');
+  assert.equal(nameRank('Galaxy S25 Ultra (front).png', 'Galaxy S25 Ultra'), 1);
+  assert.equal(nameRank('Galaxy S25 base', 'Galaxy S25 Ultra'), 9,
+    'the file of another phone is never the picture of this one.');
+});
+
+test('the file of a bigger phone is not the picture of the plain one', () => {
+  // The name of the bigger phone carries the name of the plain one, so
+  // without this rule the plain phone would wear the picture of the Ultra.
+  assert.equal(nameRank('Samsung Galaxy S24 Ultra', 'Galaxy S24'), 9);
+  assert.equal(nameRank('Samsung Galaxy A54 5G', 'Galaxy A54'), 9);
+  // The name of the maker in front is not another phone, so the file is
+  // still the right one.
+  assert.ok(nameRank('Samsung Galaxy S24', 'Galaxy S24') < 9);
+});
+
+test('the name is looked for with the maker in front of it', () => {
+  assert.deepEqual(searchTerms('Galaxy S24', 'Samsung'), ['Galaxy S24', 'Samsung Galaxy S24']);
+  assert.deepEqual(searchTerms('Samsung Galaxy S24', 'Samsung'), ['Samsung Galaxy S24']);
+});
+
+test('a short name needs the maker in the name of the file', () => {
+  // The name "G2" is inside the name of a photograph of a locomotive, so
+  // only a file that carries the maker as well can be the picture of the
+  // phone.
+  assert.equal(aboutPhone('Locomotive TEM2M-063 2006 G2', 'G2', 'Benco'), false);
+  assert.equal(aboutPhone('Benco G2', 'G2', 'Benco'), true);
+  assert.equal(aboutPhone('G2', 'G2', 'Benco'), false,
+    'the maker has to be in the file, not only in the name of the phone.');
+});
+
+test('a name that carries no number needs the maker as well', () => {
+  // Samsung sold a phone called "Absolute", and Commons has a photograph of
+  // a town called "Absolute Mississauga". Only a file that carries the maker
+  // can be the picture of the phone.
+  assert.equal(aboutPhone('Absolute Mississauga May 2012', 'Absolute', 'Samsung'), false);
+  assert.equal(aboutPhone('Samsung Absolute', 'Absolute', 'Samsung'), true);
+});
+
+test('a name that carries a number stands on its own', () => {
+  assert.equal(aboutPhone('Galaxy A03 Core', 'Galaxy A03 Core', 'Samsung'), true);
+  assert.equal(aboutPhone('Samsung Galaxy A05 2024', 'Galaxy A05', 'Samsung'), true);
+});
+
+test('a name that is only a part of the file is refused', () => {
+  // The name of the phone has to be a large part of the name of the file,
+  // so that a short name does not match every file on the server. The maker
+  // in front of the name does not count against it.
+  assert.equal(nameRank('A103 südlich der Friedenauer Brücke 20141001 1', 'A103'), 9);
+  assert.ok(nameRank('Samsung Galaxy A10', 'Galaxy A10', 'Samsung') < 9,
+    'the maker in front of the name does not count against the phone.');
+});
+
+test('a thing in the world is not a phone', () => {
+  assert.equal(showableName('Locomotive TEM2M-063 2006 G2'), false);
+  assert.equal(showableName('D cursiva'), false);
+  assert.equal(showableName('Samsung Galaxy S24'), true);
+});
+
+test('the search finds the file of the phone and keeps the licence', async () => {
+  const fetch = async () => Response.json({
+    query: { pages: { 1: { title: 'File:Example 9.png', imageinfo: [commonsFile()] } } },
+  });
+  const photo = await findPhoto(fetch, 'Example 9');
+  assert.equal(photo.file, 'Example 9');
+  assert.equal(photo.license, 'CC BY-SA 4.0');
+  assert.equal(photo.source, 'https://commons.wikimedia.org/wiki/File:Example_9.png');
+});
+
+test('the search refuses a file whose licence does not allow it', async () => {
+  const fetch = async () => Response.json({
+    query: { pages: { 1: { title: 'File:Example 9.png', imageinfo: [commonsFile({
+      extmetadata: { LicenseShortName: { value: 'CC BY-NC 4.0' }, LicenseUrl: { value: '' }, Artist: { value: 'Photographer' } },
+    })] } } },
+  });
+  assert.equal(await findPhoto(fetch, 'Example 9'), undefined);
+});
+
+test('the search refuses a file that is not a picture of the phone', async () => {
+  const fetch = async () => Response.json({
+    query: { pages: { 1: { title: 'File:Example 9 unboxing.jpg', imageinfo: [commonsFile()] } } },
+  });
+  assert.equal(await findPhoto(fetch, 'Example 9'), undefined);
+});
+
+test('the search gives up when the server does not answer', async () => {
+  // A request that never answers must not hold the run up. The wait is
+  // bounded, so the search gives the name up and moves on to the next one.
+  const fetch = () => new Promise(() => {});
+  const started = Date.now();
+  assert.equal(await findPhoto(fetch, 'Example 9', '', { limit: 200 }), undefined);
+  const waited = Date.now() - started;
+  assert.ok(waited < 5_000, 'the search waited ' + waited + ' ms for a server that said nothing.');
+});
+
+test('the search carries on when one of its requests hangs', async () => {
+  // The first request never answers and the second one does, so the search
+  // must still find the picture rather than give the whole name up. The name
+  // "Example9" is looked for twice: once as it is written and once with a
+  // space before the number, which is how the name is often written.
+  let calls = 0;
+  const fetch = async () => {
+    calls += 1;
+    if (calls === 1) return new Promise(() => {});
+    return Response.json({
+      query: { pages: { 1: { title: 'File:Example 9.png', imageinfo: [commonsFile()] } } },
+    });
+  };
+  const photo = await findPhoto(fetch, 'Example9', '', { limit: 200 });
+  assert.ok(calls >= 2, 'the search did not try again after the request that hung.');
+  assert.ok(photo, 'the search gave the name up even though the second request answered.');
+  assert.equal(photo.file, 'Example 9');
+});
+
+test('the table is a file of names and pictures', () => {
+  assert.ok(fs.existsSync(tableFile), 'the table of the pictures is not there.');
+  const rows = JSON.parse(zlib.gunzipSync(fs.readFileSync(tableFile)).toString('utf8'));
+  assert.ok(Object.keys(rows).length > 0, 'the table is empty.');
+  for (const [name, photo] of Object.entries(rows)) {
+    assert.ok(name, 'a row of the table has no name.');
+    assert.ok(photo.file, 'the picture of ' + name + ' has no file.');
+    assert.ok(photo.url.startsWith('https://'), 'the picture of ' + name + ' has no address.');
+    assert.ok(photo.source.startsWith('https://commons.wikimedia.org/'),
+      'the picture of ' + name + ' does not come from Commons.');
+    assert.ok(photo.license, 'the picture of ' + name + ' has no licence.');
+    assert.ok(/^(?:Public domain|CC0|CC BY(?:-SA)? [\d.]+)/i.test(photo.license),
+      'the licence of ' + name + ' is one that does not allow it to be shown: ' + photo.license);
+    if (/^CC BY/i.test(photo.license)) {
+      assert.ok(photo.author, 'the picture of ' + name + ' has no author to name.');
+      assert.ok(photo.licenseUrl.startsWith('https://creativecommons.org/'),
+        'the licence of ' + name + ' has no address.');
+    }
+  }
+});
+
+test('the table is looked up by the name of the phone', () => {
+  const rows = JSON.parse(zlib.gunzipSync(fs.readFileSync(tableFile)).toString('utf8'));
+  const name = Object.keys(rows)[0];
+  assert.ok(table.lookup(name), 'the table did not give the picture of ' + name + '.');
+  assert.equal(table.lookup(name).license, rows[name].license);
+  assert.equal(table.lookup('a phone that is not in the table at all'), undefined);
+});
+
+test('the table is looked up however the name is written', () => {
+  const rows = JSON.parse(zlib.gunzipSync(fs.readFileSync(tableFile)).toString('utf8'));
+  const name = Object.keys(rows)[0];
+  assert.ok(table.lookup(name.toUpperCase()), 'the name was not found in another case.');
+  assert.ok(table.lookup(name.replace(/ /g, '-')), 'the name was not found with a dash.');
+});
+
+test('the app asks the table before it goes to the internet', () => {
+  assert.ok(main.includes('photoTable.lookup'), 'the table of the pictures is never asked.');
+  assert.ok(main.includes("require('./photo-table.cjs')"), 'the table of the pictures is not loaded.');
+});
+
+test('the table comes with the app', () => {
+  const packager = fs.readFileSync(path.join(root, 'scripts', 'package.cjs'), 'utf8');
+  assert.ok(packager.includes('phone-photos.json.gz'), 'the table of the pictures is not carried by the app.');
+});

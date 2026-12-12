@@ -6,3 +6,5 @@
 /android/app/src/main/cpp/boringssl/
 # The pictures the shot scripts write.
 /shots/
+# The journal of the run that builds the table of the pictures of the phones.
+/assets/photo-table-build.log

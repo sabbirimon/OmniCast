@@ -18,6 +18,7 @@ const { app } = require('electron');
 const { bundled } = require('../src/catalog-resource.cjs');
 const { readCatalog } = require('../src/model-database.cjs');
 const { profile, logo } = require('../src/catalog.cjs');
+const photoTable = require('../src/photo-table.cjs');
 const { run } = require('../src/devices.cjs');
 
 app.setName('OmniCast');
@@ -37,6 +38,12 @@ async function main() {
   const index = readCatalog(data);
   console.log('models     :', index.size, 'in', (Date.now() - parsed) + ' ms');
 
+  // The table of the pictures of the phones.
+  const pictures = photoTable.bundled(resources);
+  const rows = photoTable.rows();
+  console.log('pictures   :', rows.length, 'names,',
+    pictures ? (pictures.length / 1024).toFixed(0) + ' KB packed' : 'NOT FOUND');
+
   // The phone that is connected.
   const adb = process.env.ADB || 'adb';
   const output = await run(adb, ['devices', '-l'], { env: process.env }).catch(() => '');
@@ -50,11 +57,14 @@ async function main() {
       { env: process.env }).catch(() => '');
     const name = String(model).trim();
     const info = profile(name, { manufacturer: String(maker).trim() }, index);
+    const picture = photoTable.lookup(info.title, info.retailBrand);
     console.log('\nphone      :', serial);
     console.log('  model    :', name, '(what the phone says)');
     console.log('  title    :', info.title, '(what the app shows)');
     console.log('  brand    :', info.brand);
     console.log('  logo     :', logo(info.brand, String(maker).trim()) || '(none)');
+    console.log('  picture  :', picture ? picture.file + ' (' + picture.license + ')'
+      : 'not in the table that comes with the app');
     console.log('  named    :', info.title !== name ? 'yes, from the list that comes with the app'
       : 'no, the list does not hold it');
   }
