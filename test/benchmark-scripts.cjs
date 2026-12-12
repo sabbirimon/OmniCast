@@ -90,3 +90,34 @@ test('the engine benchmark and the app benchmark are two different questions', (
   const engineText = fs.readFileSync(engine, 'utf8');
   assert.ok(!engineText.includes('benchmark-app'), 'the engine benchmark measures the app.');
 });
+
+test('the engine benchmark finds the first picture on every kind of decoder', () => {
+  // The engine prints "Texture: 326x720" when the software decoder is used,
+  // and "Texture (VideoToolbox): 326x720" when the hardware one is. Every
+  // hardware decoder puts its own name between the word and the colon.
+  //
+  // A Mac always uses the hardware decoder, so a marker that looks for
+  // "Texture:" never matches there, and the time to the first picture — the
+  // number the person actually waits for — goes unmeasured on every machine
+  // that matters.
+  const source = fs.readFileSync(path.join(root, 'scripts', 'benchmark-engine.cjs'), 'utf8');
+  const match = /const TEXTURE\s*=\s*(\/.*\/[a-z]*);/.exec(source);
+  assert.ok(match, 'The engine benchmark has no marker for the first picture.');
+  const marker = new RegExp(match[1].slice(1, -1));
+
+  for (const line of [
+    'INFO: Texture: 326x720',
+    'INFO: Texture (VideoToolbox): 326x720',
+    'INFO: Texture (VA-API): 1920x1080',
+    'INFO: Texture (D3D11VA): 800x600',
+  ]) {
+    assert.ok(marker.test(line), 'The marker does not match the line ' + line);
+  }
+  for (const line of [
+    'INFO: Renderer: metal',
+    'INFO: Video decoding: videotoolbox',
+    'INFO: Device: [HONOR] HONOR AAP-AN00 (Android 17)',
+  ]) {
+    assert.ok(!marker.test(line), 'The marker matches the wrong line: ' + line);
+  }
+});

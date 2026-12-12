@@ -50,6 +50,19 @@ const RUN_TIMEOUT = 25_000;
 // offers, so it is neither the smallest nor the largest.
 const QUALITY = { size: '720', fps: '30', bitRate: '2M' };
 
+// The line the engine prints when the first picture is on the screen.
+//
+// The line is "Texture: 326x720" when the software decoder is used, and
+// "Texture (VideoToolbox): 326x720" when the hardware one is. Every
+// hardware decoder puts its own name between the word and the colon:
+// VideoToolbox on a Mac, VA-API on Linux, D3D11VA on Windows.
+//
+// So the name is matched and not the whole line. A Mac always uses the
+// hardware decoder, and a marker that looks for "Texture:" never matches
+// there, which leaves the time to the first picture unmeasured on every
+// machine that matters.
+const TEXTURE = /Texture\s*(?:\([^)]*\))?:/;
+
 /**
  * Run a command and wait for it.
  *
@@ -218,7 +231,7 @@ async function measureRun(options) {
   try {
     // The run ends when the picture is on the screen, and a moment later
     // the engine is asked to stop, the way the app does it.
-    await waitFor(() => stamps.some(stamp => /Texture:/.test(stamp.line)), RUN_TIMEOUT);
+    await waitFor(() => stamps.some(stamp => TEXTURE.test(stamp.line)), RUN_TIMEOUT);
     await new Promise(done => setTimeout(done, 1500));
   } finally {
     child.kill('SIGTERM');
@@ -236,7 +249,7 @@ async function measureRun(options) {
   return {
     toServer: at(/Device: \[/),
     toDecoder: at(/Video decoding:/),
-    toPicture: at(/Texture:/),
+    toPicture: at(TEXTURE),
     renderer: (stamps.find(item => /Renderer:/.test(item.line)) || {}).line || '',
     cpu,
   };
