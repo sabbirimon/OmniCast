@@ -37,6 +37,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.io.IOException
 import tech.devline.scropy_ui.adb.AdbConnection
 import tech.devline.scropy_ui.keymap.KeyboardModel
 import tech.devline.scropy_ui.keymap.KeyboardModel.Described
@@ -114,7 +115,11 @@ class StreamActivity : ComponentActivity() {
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         if (savedInstanceState?.containsKey("displayId") == true) {
             val size = DesktopSize.entries.find { it.name == savedInstanceState.getString("desktopSize") }
-            source = CaptureSource(savedInstanceState.getInt("displayId"), size)
+            // The unique id of the display travels with the selection, so
+            // that a monitor which comes back with a different id is not
+            // mistaken for the one that was chosen.
+            source = CaptureSource(savedInstanceState.getInt("displayId"), size,
+                savedInstanceState.getString("displayUniqueId").orEmpty())
         }
         pendingHost = host
         pendingPort = port
@@ -238,6 +243,20 @@ class StreamActivity : ComponentActivity() {
                     pickerOpen = true
                     return@launch
                 }
+                // A wired display is matched on its id and its unique id, so
+                // that a monitor which has been unplugged and plugged in
+                // again is not mistaken for the one that was chosen. When
+                // the match fails, the picker is opened instead of the
+                // capture falling back to the phone's own screen.
+                if (target.desktop == null && target.displayId > 0) {
+                    val displays = try { discoverDisplays(connection) } catch (e: IOException) { emptyList() }
+                    if (selectedExternalDisplay(displays, target) == null) {
+                        statusText.value = "That display is not connected any more"
+                        errorText.value = "The chosen display is not connected. Attach it and pick it again."
+                        pickerOpen = true
+                        return@launch
+                    }
+                }
                 statusText.value = "Opening ${target.label}…"
                 val preferences = MobilePreferences.read(this@StreamActivity)
                 val stream = ScrcpySession.start(
@@ -323,6 +342,7 @@ class StreamActivity : ComponentActivity() {
         source?.let {
             outState.putInt("displayId", it.displayId)
             outState.putString("desktopSize", it.desktop?.name)
+            outState.putString("displayUniqueId", it.displayUniqueId)
         }
         super.onSaveInstanceState(outState)
     }
