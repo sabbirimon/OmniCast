@@ -52,6 +52,7 @@ const { createMeter } = require('./meter.cjs');
 const { logo, profile } = require('./catalog.cjs');
 const { catalogUrl, download, findImage, readCatalog } = require('./model-database.cjs');
 const { bundled: bundledCatalog } = require('./catalog-resource.cjs');
+const catalogExport = require('./catalog-export.cjs');
 const photoTable = require('./photo-table.cjs');
 const { detailCommand, parseDetails } = require('./device-info.cjs');
 const {
@@ -3561,6 +3562,26 @@ if (isTheOnlyInstance) {
       } else throw new Error('Unknown sequence file action.');
     });
     handle('group-batch', batchDevices);
+    handle('catalog-export', async () => {
+      // The catalogue of phone models, written out as a CSV that a person can
+      // read. The mark of OmniCast goes into the head of the file, so that a
+      // file that has travelled away from the app still says where it came
+      // from.
+      //
+      // The list that the app is reading at this moment is the one that is
+      // exported: the fetched one when it is there, and the one that comes
+      // with the app otherwise. The export is of the catalogue and of nothing
+      // else, so no phone and no person is in it.
+      if (!modelIndex || !modelIndex.size) throw new Error('The catalogue of phone models is not ready yet.');
+      const choice = await dialog.showSaveDialog(window, {
+        title: 'Export the catalogue of phone models',
+        defaultPath: 'omnicast-phone-catalog.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (choice.canceled || !choice.filePath) return { saved: false, models: modelIndex.size };
+      const written = await catalogExport.write(choice.filePath, modelIndex, { version: app.getVersion() });
+      return { saved: true, models: written.models, file: path.basename(choice.filePath) };
+    });
     handle('group-health', keys => forGroup(keys, async key => {
       const power = await adb([...adbTarget(groupTarget(key)),'shell','dumpsys battery']);
       const level = /^\s*level:\s*(\d+)/m.exec(power);

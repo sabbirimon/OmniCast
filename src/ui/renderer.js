@@ -2222,6 +2222,28 @@ function renderBuild() {
   }
 }
 
+// The export of the catalogue of phone models.
+//
+// The button asks the main process to write the file, and the status line
+// says what came of it. The file itself names OmniCast in its head, so it
+// carries its own mark wherever it goes.
+$('catalog-export')?.addEventListener('click', async () => {
+  const button = $('catalog-export');
+  const status = $('catalog-export-status');
+  button.disabled = true;
+  status.textContent = 'Writing the catalogue…';
+  const reply = await invoke(window.omni.catalogExport());
+  button.disabled = false;
+  if (!reply) {
+    status.textContent = 'The catalogue was not written.';
+    return;
+  }
+  const answer = reply.result || {};
+  status.textContent = answer.saved
+    ? 'Wrote ' + answer.models.toLocaleString() + ' models to ' + answer.file + '.'
+    : 'The catalogue was not written.';
+});
+
 let nativeGroupStamp;
 function renderNativeGroupHandoff() {
   const groupHandoff = $('group-native-handoff');

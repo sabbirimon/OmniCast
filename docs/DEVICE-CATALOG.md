@@ -13,3 +13,21 @@ OmniCast reads the Android model and manufacturer from authorized ADB connection
 The photos depict the stated model in a manufacturer-selected color. Brand marks identify the connected hardware. The Sharp wordmark is sourced from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Logo_of_the_Sharp_Corporation.svg). Additional logos are derived from [Simple Icons 16.38.0](https://github.com/simple-icons/simple-icons/tree/16.38.0), with its CC0 dedication included alongside the images. Manufacturer marks and product images remain subject to their respective rights.
 
 When adding a device to the catalog, verify the model code and product image against a manufacturer source. Avoid shared names that also identify a different physical handset.
+
+## Exporting the catalogue
+
+**Settings → Phone model catalogue → Export the catalogue** writes the whole table of models as a CSV. It is the same table the app reads, in the order the catalogue gives it.
+
+The file begins with lines that begin with a `#`, so a spreadsheet reads the file as a table and a person reads the head and knows at once what the file is:
+
+```
+# OmniCast — the catalogue of phone models
+# Made by OmniCast Studio 2.1.4 on 2026-12-12
+# It holds 55026 models.
+# The models are the ones the Google Play catalogue lists:
+# https://storage.googleapis.com/play_public/supported_devices.csv
+```
+
+The columns are **Brand**, **Model**, **Device** (the code the phone answers to) and **Marketing name** (the name a person recognises). The marketing name is left out when it says the same as the model.
+
+The export is of the catalogue and of nothing else. It carries no serial number, no IMEI, no MAC address, no path and no session id, so it can be shared freely.

@@ -21,7 +21,11 @@ function readCatalog(buffer) {
     const [brand, title, device, model] = cells;
     const key = normalize(model || device);
     if (!key) continue;
-    const entry = { brand, title: title.length > 128 ? '' : title, device: normalize(device) };
+    // The name of the model is kept as it is written, because the export
+    // writes it out and a person must be able to read it. The key of the
+    // table is the same name in lower case, and that is what the app looks
+    // a phone up by.
+    const entry = { brand, title: title.length > 128 ? '' : title, device: normalize(device), model: model || device };
     if (!index.has(key)) index.set(key, []);
     index.get(key).push(entry);
   }

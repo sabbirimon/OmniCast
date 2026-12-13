@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('omni', {
   autoPullReveal: key => ipcRenderer.invoke('auto-pull-reveal', key),
   sequenceFile: (mode,name,steps) => ipcRenderer.invoke('sequence-file',mode,name,steps),
   groupBatch: (keys,operation,pkg) => ipcRenderer.invoke('group-batch',keys,operation,pkg),
+  catalogExport: () => ipcRenderer.invoke('catalog-export'),
   groupHealth: keys => ipcRenderer.invoke('group-health',keys),
   groupAction: (keys, action) => ipcRenderer.invoke('group-action', keys, action),
   groupPreview: key => ipcRenderer.invoke('group-preview', key),

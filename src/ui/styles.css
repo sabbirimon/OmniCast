@@ -464,6 +464,8 @@ body{grid-template-rows:auto 1fr auto auto}
 .build-lines {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:12px}
 .build-lines dt {color:var(--muted,#9fb3c1)}
 .build-lines dd {margin:0;word-break:break-word}
+.catalog-export-row {margin:0 0 18px}
+.catalog-export-row span {font-size:12px;color:var(--muted,#9fb3c1)}
 
 .donate-toolbar,.donate-top {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#f5a6de,#ffdc83,#8aece1);background-size:220% 100%;animation:donate-gradient 5s linear infinite}
