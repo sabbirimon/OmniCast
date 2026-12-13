@@ -35,6 +35,11 @@ const OMNICAST_TYPE = {
 // which matches SC_CONTROL_MSG_MAX_SIZE: a paste can carry a long string.
 const MAX_FRAME = 256 * 1024;
 
+// The most frames that may be held while the native client is connecting.
+// The window is short and the traffic is small, so a small bound is enough;
+// it only stops a queue from growing for a client that never arrives.
+const MAX_QUEUED_FRAMES = 64;
+
 // A key event for the OmniCast virtual keyboard:
 //
 //   type(1) action(1) keyIdLen(1) modifiers(1) keyId(keyIdLen)
@@ -84,6 +89,11 @@ class RelayServer {
     this.socket = null;
     this.port = 0;
     this.pending = Buffer.alloc(0);
+    // Frames written before the native client has connected. The client
+    // connects out to us, so there is a short window in which the desktop
+    // can already have input to send. Holding the frames until the client
+    // arrives keeps the first key press from being dropped.
+    this.outbound = [];
     this.onDeviceBytes = null;
     this.onError = null;
     // Called with the milliseconds a write took, so the app can time its
@@ -110,6 +120,7 @@ class RelayServer {
         socket.on('data', (chunk) => this.#consume(chunk));
         socket.on('error', () => this.#drop());
         socket.on('close', () => this.#drop());
+        this.#flush();
       });
 
       server.on('error', reject);
@@ -125,6 +136,8 @@ class RelayServer {
     if (this.socket) {
       this.socket = null;
       this.pending = Buffer.alloc(0);
+      // The client is gone. Frames held for it are of no use, so they go.
+      this.outbound = [];
     }
   }
 
@@ -162,12 +175,29 @@ class RelayServer {
   /**
    * Send a payload to the native client.
    *
-   * Returns false when the client is not connected yet, so the caller can
-   * decide whether to retry or drop the message.
+   * Returns false when the client is not connected yet *and* the payload
+   * cannot be held for it. A payload sent before the client arrives is kept
+   * and written the moment it connects, so the caller does not have to
+   * decide whether to retry or drop it.
    */
   send(payload) {
-    if (!this.socket || this.socket.destroyed) return false;
     const buffer = frame(payload);
+    if (!this.socket || this.socket.destroyed) {
+      // The client has not arrived yet. Hold the frame, but only for a
+      // little while: a frame for a client that never connects is of no use
+      // to anybody, and a long queue would grow without bound.
+      if (this.outbound.length >= MAX_QUEUED_FRAMES) return false;
+      this.outbound.push(buffer);
+      return true;
+    }
+    this.#write(buffer);
+    return true;
+  }
+
+  /**
+   * Write a frame to the native client and time the write.
+   */
+  #write(buffer) {
     // The time is taken around the write and the wait for it to drain. That
     // wait is what the caller actually pays, so it is the number that goes
     // into the reading.
@@ -179,6 +209,24 @@ class RelayServer {
     };
     this.socket.write(buffer, done);
     return true;
+  }
+
+  /**
+   * Write the frames that were held while the client was connecting.
+   */
+  #flush() {
+    if (!this.outbound.length) return;
+    const queued = this.outbound;
+    this.outbound = [];
+    for (let index = 0; index < queued.length; index += 1) {
+      if (!this.socket || this.socket.destroyed) {
+        // The client went away again while the queue was being written. The
+        // frames that were not written go back on the queue.
+        this.outbound = queued.slice(index);
+        return;
+      }
+      this.#write(queued[index]);
+    }
   }
 
   /**
@@ -211,6 +259,7 @@ class RelayServer {
       this.server = null;
     }
     this.pending = Buffer.alloc(0);
+    this.outbound = [];
   }
 }
 

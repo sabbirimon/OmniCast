@@ -151,16 +151,25 @@ fi
 # new one takes its place, and it is put aside with the server that matches
 # it, because a client and a server of different versions cannot talk to
 # each other.
-if [[ -f "$tools/omnicast-mirror" ]]; then
+#
+# The engine is looked for in both places it can be. On macOS the client
+# lives inside a bundle of its own, at "OmniCast Mirror.app/Contents/MacOS",
+# so after the first build there is no bare "omnicast-mirror" to look at,
+# and the engine that is working now is inside the bundle.
+current_engine="$tools/omnicast-mirror"
+if [[ ! -f "$current_engine" && -f "$tools/OmniCast Mirror.app/Contents/MacOS/omnicast-mirror" ]]; then
+  current_engine="$tools/OmniCast Mirror.app/Contents/MacOS/omnicast-mirror"
+fi
+if [[ -f "$current_engine" ]]; then
   # The version is read from the engine itself, so the fallback is named
   # after the engine it holds and not after the build that made it.
-  version=$("$tools/omnicast-mirror" --omnicast-capabilities 2>/dev/null \
+  version=$("$current_engine" --omnicast-capabilities 2>/dev/null \
     | sed -n 's/^version://p' | tr -d '[:space:]')
   [[ -n "$version" ]] || version=unknown
   # The old engines are cleared first, so only the one being replaced is
   # kept, and it is the closest thing to the engine that failed.
   rm -f "$tools"/omnicast-mirror-[0-9]* "$tools"/scrcpy-server-[0-9]*
-  cp "$tools/omnicast-mirror" "$tools/omnicast-mirror-$version"
+  cp "$current_engine" "$tools/omnicast-mirror-$version"
   if [[ -f "$tools/scrcpy-server" ]]; then
     cp "$tools/scrcpy-server" "$tools/scrcpy-server-$version"
   fi

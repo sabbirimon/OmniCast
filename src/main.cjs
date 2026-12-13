@@ -2580,6 +2580,10 @@ async function startSession(key, kind, request) {
     // are written here. A phone that already has the desktop mode on opens
     // straight away; a phone that has it off needs a restart, and the page
     // is told so.
+    //
+    // The restart is a step the user has to take, not a failure. It is
+    // reported as a caution, because a caution is "the phone cannot do this
+    // yet", and an error would read as "the app broke".
     if (desktop) {
       session.options.desktopMode = true;
       const before = await desktopModeState(target);
@@ -2587,8 +2591,7 @@ async function startSession(key, kind, request) {
         for (const command of enableCommands()) {
           await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
         }
-        session.options.desktopReboot = true;
-        sendNotice('The desktop mode was turned on. Restart the phone for it to take effect, then open it again.', 'error', phoneOfTarget(target));
+        sendNotice('The desktop mode is now switched on, but the phone has to restart before it can show it. Restart the phone, then open the desktop mode again.', 'caution', phoneOfTarget(target));
       }
     }
     const primary = { ...session.options };

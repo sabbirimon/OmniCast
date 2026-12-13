@@ -1705,6 +1705,10 @@ function renderDetail() {
     + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
+    + (phone.photo ? '' : '<p class="capture-note">No picture of this phone is available to show, so it is drawn as a phone. '
+      + 'You can load the picture of the model, or choose one of your own.'
+      + (phone.catalogPhoto ? ' <button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
+      + ' <button type="button" class="link" data-action="localPhoto">Choose a device photo</button></p>')
     + '<section class="card power-card"><h2>Power &amp; boot modes</h2>'
     + '<div class="action-row">' + powerButtons(route?.powerActions.filter(action => ['wake','off','restart','normal'].includes(action))) + '</div>'
     + (route?.powerActions.some(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))

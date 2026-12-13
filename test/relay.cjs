@@ -14,6 +14,26 @@ const { MAX_FRAME, OMNICAST_TYPE, RelayServer, frame, keyEventPacket } = require
 const { TYPE } = require('../src/control-protocol.cjs');
 const { keycodePacket } = require('../src/control-protocol.cjs');
 
+// Wait until the relay has accepted the client.
+//
+// The client's own 'connect' event fires before the server has accepted the
+// connection, so waiting only for 'connect' leaves a window in which the
+// relay has no socket. Waiting for the relay to report the client removes
+// the race from the test.
+function connected(relay, client) {
+  return new Promise((resolve, reject) => {
+    client.once('error', reject);
+    const check = () => {
+      if (relay.connected) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 2);
+    };
+    check();
+  });
+}
+
 test('a frame carries a 4-byte big-endian length', () => {
   const payload = Buffer.from([1, 2, 3]);
   const framed = frame(payload);
@@ -78,10 +98,7 @@ test('the relay server receives framed device bytes', async () => {
   });
 
   const client = net.connect(relay.port, '127.0.0.1');
-  await new Promise((resolve, reject) => {
-    client.once('connect', resolve);
-    client.once('error', reject);
-  });
+  await connected(relay, client);
 
   // Two frames, the first split across two writes so the reader has to
   // reassemble it.
@@ -103,10 +120,7 @@ test('the relay server forwards a control message to the native client', async (
   await relay.listen();
 
   const client = net.connect(relay.port, '127.0.0.1');
-  await new Promise((resolve, reject) => {
-    client.once('connect', resolve);
-    client.once('error', reject);
-  });
+  await connected(relay, client);
 
   const chunks = [];
   client.on('data', chunk => chunks.push(chunk));
@@ -128,10 +142,7 @@ test('the relay server sends a key event', async () => {
   await relay.listen();
 
   const client = net.connect(relay.port, '127.0.0.1');
-  await new Promise((resolve, reject) => {
-    client.once('connect', resolve);
-    client.once('error', reject);
-  });
+  await connected(relay, client);
 
   const chunks = [];
   client.on('data', chunk => chunks.push(chunk));
@@ -147,10 +158,48 @@ test('the relay server sends a key event', async () => {
   assert.equal(received[4], OMNICAST_TYPE.KEY);
 });
 
-test('sending without a client fails quietly', async () => {
+test('a key event sent before the client connects is not lost', async () => {
+  // The native client connects out to us, so the desktop can already have
+  // input to send in the moment before the client arrives. That first key
+  // press used to be dropped, which showed up as a keyboard that swallowed
+  // the first key the person pressed.
   const relay = new RelayServer();
   await relay.listen();
-  assert.equal(relay.sendControl(keycodePacket({ keycode: 29 })), false);
+
+  assert.equal(relay.sendKey(false, 'a', 0x01), true);
+
+  const client = net.connect(relay.port, '127.0.0.1');
+  await connected(relay, client);
+
+  const chunks = [];
+  client.on('data', chunk => chunks.push(chunk));
+
+  await new Promise(resolve => setTimeout(resolve, 50));
+  client.destroy();
+  relay.close();
+
+  const received = Buffer.concat(chunks);
+  assert.equal(received.length, 9, 'the held key event was not written');
+  assert.equal(received.readUInt32BE(0), 5);
+  assert.equal(received[4], OMNICAST_TYPE.KEY);
+});
+
+test('held frames are dropped when the client never arrives', async () => {
+  // A queue that is never flushed must not grow without bound.
+  const relay = new RelayServer();
+  await relay.listen();
+
+  for (let i = 0; i < 200; i += 1) relay.sendControl(keycodePacket({ keycode: 29 }));
+
+  relay.close();
+  assert.equal(relay.outbound.length, 0, 'the held frames were not cleared');
+});
+
+test('sending without a client holds the frame instead of losing it', async () => {
+  const relay = new RelayServer();
+  await relay.listen();
+  assert.equal(relay.sendControl(keycodePacket({ keycode: 29 })), true);
+  assert.equal(relay.outbound.length, 1, 'the frame was not held for the client');
   relay.close();
 });
 
