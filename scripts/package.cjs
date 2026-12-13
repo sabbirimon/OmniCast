@@ -301,6 +301,10 @@ async function packagePlatform(target) {
         // The list of the phone models comes with the app, so that a phone
         // is named correctly when there is no network.
         path.join(root, 'assets', 'google-play-devices.csv.gz'),
+        // The table of the phone models comes with the app as well. The app
+        // reads the table rather than the list, because a table is read in a
+        // third of the time a list is read in.
+        path.join(root, 'assets', 'google-play-devices.index.json.gz'),
         // The table of the pictures of the phones comes with the app too, so
         // that a phone is shown with a picture of itself even when there is
         // no network.

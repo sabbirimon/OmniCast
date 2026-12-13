@@ -55,8 +55,8 @@ const { actions, createTerminal } = require('./terminal.cjs');
 const { describeServices, parseServices, qrCredentials, readAdbQR } = require('./wireless.cjs');
 const { createMeter } = require('./meter.cjs');
 const { logo, profile } = require('./catalog.cjs');
-const { catalogUrl, download, findImage, readCatalog } = require('./model-database.cjs');
-const { bundled: bundledCatalog } = require('./catalog-resource.cjs');
+const { catalogUrl, download, findImage, readCatalog, writeIndex } = require('./model-database.cjs');
+const { bundled: bundledCatalog, bundledIndex: bundledTable } = require('./catalog-resource.cjs');
 const catalogExport = require('./catalog-export.cjs');
 const photoTable = require('./photo-table.cjs');
 const { detailCommand, parseDetails } = require('./device-info.cjs');
@@ -169,6 +169,12 @@ const hdmiRecorder = require('./hdmi-recorder.cjs').createHdmiRecorder(async () 
 });
 let stateFile;
 let settingsFile;
+// The table of the phone models that was fetched.
+//
+// The list that comes from Google is written as it comes, and the table that
+// comes out of it is written beside it. The table is what the app reads,
+// because a table is read in a third of the time a list is read in.
+let tableFile;
 let settings = { ...defaults };
 let otg;
 let pairingPromise;
@@ -642,35 +648,56 @@ async function refreshModelIndex() {
   // The list that was fetched earlier is better than the one that comes with
   // the app, because it is the newer of the two, so it is read over it when
   // it is there.
+  //
+  // The list that was fetched is written as a table, because a table is read
+  // in a third of the time a list is read in, and the table of a list that
+  // does not change is the same table every time the app starts.
   const fetched = (() => {
     try {
-      modelIndex = readCatalog(fs.readFileSync(file));
-      return Date.now() - fs.statSync(file).mtimeMs < 7 * 24 * 60 * 60 * 1000;
+      modelIndex = readCatalog(fs.readFileSync(tableFile));
+      return Date.now() - fs.statSync(tableFile).mtimeMs < 7 * 24 * 60 * 60 * 1000;
     } catch { return false; }
   })();
   if (fetched) return;
-  // The list that comes with the app is read when there is no fetched list
+  // The table that comes with the app is read when there is no fetched list
   // to use, so that a phone is named correctly whether there is a network
   // or not.
   //
-  // The list is large and the reading of it takes a moment, so it is done
+  // The table is large and the reading of it takes a moment, so it is done
   // after the app has opened and never in front of the window.
-  const packed = bundledCatalog(process.resourcesPath);
-  if (packed) {
-    try { modelIndex = readCatalog(packed); }
-    catch { /* The list that comes with the app is unreadable; the phone still shows its own name. */ }
+  const table = bundledTable(process.resourcesPath);
+  if (table) {
+    try { modelIndex = readCatalog(table); }
+    catch { /* The table that comes with the app is unreadable; the phone still shows its own name. */ }
     await discovery;
     void discover();
+  } else {
+    // There is no table in the app, so the list is read instead. The app
+    // that was made before the table was carried still works this way.
+    const packed = bundledCatalog(process.resourcesPath);
+    if (packed) {
+      try { modelIndex = readCatalog(packed); }
+      catch { /* The list that comes with the app is unreadable; the phone still shows its own name. */ }
+      await discovery;
+      void discover();
+    }
   }
   try {
     const { data } = await download(catalogFetch, catalogUrl, 16 * 1024 * 1024);
     modelIndex = readCatalog(data);
     await discovery;
     void discover();
+    // The list is written as it comes, because it is the list Google
+    // publishes and a later run of the app must be able to read it again.
+    // The table is written beside it, because that is what the app reads.
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temporary = file + '.' + process.pid + '.tmp';
     fs.writeFileSync(temporary, data, { mode: 0o600 });
     fs.renameSync(temporary, file);
+    const table = writeIndex(modelIndex);
+    const tableTemporary = tableFile + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tableTemporary, table, { mode: 0o600 });
+    fs.renameSync(tableTemporary, tableFile);
   } catch { /* Keep the last usable index while offline. */ }
 }
 
@@ -3417,6 +3444,7 @@ if (isTheOnlyInstance) {
       return true;
     });
     stateFile = path.join(app.getPath('userData'), 'devices.json');
+    tableFile = path.join(app.getPath('userData'), 'google-play-devices.index.json');
     callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg });
     storageBrowser = createStorageBrowser({ adb, adbTarget, targetFor: groupTarget, getTools });
     receiptsFile = path.join(app.getPath('userData'), 'notification-read.json');

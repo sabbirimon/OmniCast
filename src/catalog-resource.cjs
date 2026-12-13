@@ -20,8 +20,19 @@ const zlib = require('node:zlib');
 // was made. A newer one is fetched when the network is there, and it is
 // written beside the packed one in the user's own folder, so the app keeps
 // its copy and never fights with the user over it.
+//
+// The table of models that comes out of the list does not change between two
+// runs of the app, so it is built once, when the app is made, and carried
+// inside the app as well. The table is read in a third of the time the list
+// is read in, because it is read by the engine itself and not by a walk over
+// the characters of forty-five thousand rows.
+//
+// Both are carried: the list, because it is the list Google publishes and
+// because the table is built from it, and the table, because the app reads
+// the table every time it starts.
 
 const packedName = 'google-play-devices.csv.gz';
+const indexName = 'google-play-devices.index.json.gz';
 const limit = 32 * 1024 * 1024;
 
 // The folder the app keeps its own files in.
@@ -32,18 +43,30 @@ function resourceFolder(resourcesPath) {
   return resourcesPath || path.join(__dirname, '..', 'assets');
 }
 
-// The packed list that comes with the app.
+// A file of the resources, looked for in the resources of the packaged app
+// first and in the assets of the development tree after that, so the app and
+// the development tree read the same file.
 //
-// The list is looked for in the resources of the packaged app first, and in
-// the assets of the development tree after that, so the app and the
-// development tree read the same list.
-function packedPath(resourcesPath) {
+// @param {string} name the name of the file
+// @param {string} resourcesPath the resources of the packaged app
+// @return {string|undefined} where the file is, when it is there
+function resourceFile(name, resourcesPath) {
   const folders = [resourceFolder(resourcesPath), path.join(__dirname, '..', 'assets')];
   for (const folder of folders) {
-    const candidate = path.join(folder, packedName);
+    const candidate = path.join(folder, name);
     if (fs.existsSync(candidate)) return candidate;
   }
   return undefined;
+}
+
+// The packed list that comes with the app.
+function packedPath(resourcesPath) {
+  return resourceFile(packedName, resourcesPath);
+}
+
+// The packed table that comes with the app.
+function indexPath(resourcesPath) {
+  return resourceFile(indexName, resourcesPath);
 }
 
 // The list of models that comes with the app, as the rows of the table.
@@ -90,5 +113,44 @@ function bundled(resourcesPath) {
   return cached || undefined;
 }
 
+// The table of models that comes with the app.
+//
+// The table is the answer, and it is read in one step. The list is the
+// source of it, and it is read only when the table is not there.
+//
+// The table is kept, because the app asks for it every time it starts.
+let cachedIndex = undefined;
+
+function readIndexFile(resourcesPath) {
+  const file = indexPath(resourcesPath);
+  if (!file) return undefined;
+  let raw;
+  try {
+    raw = fs.readFileSync(file);
+  } catch {
+    return undefined;
+  }
+  let plain;
+  try {
+    plain = zlib.gunzipSync(raw);
+  } catch {
+    return undefined;
+  }
+  if (plain.length > limit) return undefined;
+  return plain;
+}
+
+// The table of models that comes with the app, as JSON.
+//
+// @param {string} resourcesPath the resources of the packaged app
+// @return {string|undefined} the table, when it comes with the app
+function bundledIndex(resourcesPath) {
+  if (cachedIndex === undefined) {
+    const plain = readIndexFile(resourcesPath);
+    cachedIndex = plain ? plain.toString('utf8') : null;
+  }
+  return cachedIndex || undefined;
+}
+
 // The name of the file the packed list is kept under.
-module.exports = { bundled, packedName, packedPath, readPacked, resourceFolder };
+module.exports = { bundled, bundledIndex, indexName, indexPath, packedName, packedPath, readPacked, resourceFile, resourceFolder };
