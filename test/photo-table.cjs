@@ -155,6 +155,53 @@ test('a phone whose name is also the name of a car is still a phone', () => {
   assert.equal(showableName('SmartWatch 3'), true);
 });
 
+test('one side of the phone is not the phone, in any language', () => {
+  // The photographs on Commons are made in every language, and the words for
+  // the front and the back of the phone are in the name of the file. The
+  // Chinese words are written without a mark between them and the name, so
+  // they arrive joined to it: "XPERIA Z5正面" is the front of the phone.
+  assert.equal(showableName('XPERIA Z5正面'), false);
+  assert.equal(showableName('XPERIA Z5背面'), false);
+  assert.equal(showableName('Redmi Note 14 Pro+正面 - 2024-09-27'), false);
+  assert.equal(showableName('Redmi K20 Pro 正面息屏照'), false);
+  // And the phone itself is still the phone.
+  assert.equal(showableName('XPERIA Z5'), true);
+  assert.equal(showableName('Redmi Note 14 Pro'), true);
+});
+
+test('a camera is not the phone', () => {
+  // A camera is named after its series, and the catalogue has phones of the
+  // same names. "Alpha 100" and "Alpha 200" are phones of Starlight, and
+  // "Rebel 3" is a phone of LGE, but the files that were found for them
+  // were photographs of cameras: "Sony Alpha 100" and "Sony alpha 200" are
+  // Sony cameras, and "Jan Rebel-3" is a Canon camera.
+  //
+  // The maker in front of the name is what tells the two apart, so a file
+  // of a camera has to carry the maker of the phone.
+  assert.equal(nameRank('Sony Alpha 100 (20180918 085624)', 'Alpha 100', 'Starlight'), 9);
+  assert.equal(nameRank('Sony alpha 200', 'Alpha 200', 'Starlight'), 9);
+  assert.equal(nameRank('Jan Rebel-3', 'Rebel 3', 'LGE'), 9);
+  // The maker of the camera has to be the maker of the phone.
+  assert.ok(nameRank('Canon Rebel 3', 'Rebel 3', 'Canon') < 9,
+    'the file of a camera of the maker of the phone was refused.');
+  // And the phone itself is still the phone.
+  assert.ok(nameRank('Sony Xperia Z5', 'Xperia Z5', 'Sony') < 9,
+    'the picture of a Sony phone was refused.');
+  assert.ok(nameRank('Canon PowerShot G7 X Mark II', 'G7 X Mark II', 'Canon') < 9,
+    'the picture of a Canon camera was refused.');
+});
+
+test('a phone is not a camera because its maker makes cameras too', () => {
+  // Sony makes phones and cameras, so a file with "Sony" in it is not
+  // refused for that alone. Only the name of the series tells the two
+  // apart, and only when the maker of the phone is not in the file.
+  assert.ok(nameRank('Sony alpha 200', 'Alpha 200', 'Sony') < 9,
+    'the file of a Sony phone was refused for carrying "Sony" in it.');
+  // The maker of the phone has to be in the file when the name is the name
+  // of a series of cameras.
+  assert.equal(nameRank('Sony alpha 200', 'Alpha 200', 'Starlight'), 9);
+});
+
 test('a part of the phone is not the phone', () => {
   // A crop of the phone, a half of it, and the phone taken apart.
   assert.equal(showableName('Bagian atas Samsung galaxy A04e'), false);

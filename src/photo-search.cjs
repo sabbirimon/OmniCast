@@ -111,6 +111,51 @@ const shortestName = 6;
 // name, and is looked for as one.
 const onlyDigits = /^[0-9]+$/;
 
+// The names of the series of cameras.
+//
+// A camera is named after its series: Sony calls its cameras "Alpha", Canon
+// calls its cameras "Rebel" and "EOS", and Nikon calls them "D". The
+// catalogue has phones of the same names — "Alpha 200" is a phone of
+// Starlight and "Rebel 3" is a phone of LGE — so a file whose name carries
+// one of these words is a photograph of a camera, and not of the phone.
+//
+// The words are looked for as whole words, and only in a name of one or two
+// words: "Alpha" in "Alpha 200" is the series of a camera, and "Alpha" in
+// "Alphasmart" is nothing at all.
+const cameraSeries = /\b(?:alpha|rebel|eos|slr|ilce|dslr)\b/i;
+
+// The makers of cameras.
+//
+// The makers in this list are makers of cameras and are not makers of
+// phones, so a file that carries one of them in front of the name of a
+// phone is a photograph of a camera. "Canon" is here, and "Sony" is not:
+// Sony makes phones as well, and a file with "Sony" in it may very well be
+// a photograph of a Sony phone.
+const makersOfThings = new Set([
+  'canon', 'nikon', 'fujifilm', 'fuji', 'olympus', 'pentax', 'ricoh',
+  'leica', 'zeiss', 'hasselblad', 'gopro',
+]);
+
+// The maker of cameras that the name of a file carries, if it carries one.
+//
+// The file of a camera is filed under the name of the camera, and the name
+// of the camera is often the name of a phone as well: "Alpha 200" is a Sony
+// camera and a Starlight phone, and "Rebel 3" is an LGE phone and a Canon
+// camera. The maker in front of the name is what tells the two apart.
+//
+// The name of the maker is returned as it is written, in small letters, so
+// that it can be compared with the maker of the phone.
+//
+// @param {string} name the name of the file
+// @return {string} the maker of the camera, or nothing
+function makerOfCamera(name) {
+  const words = String(name || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  for (const word of words) {
+    if (makersOfThings.has(word)) return word;
+  }
+  return '';
+}
+
 // The words that tell two models of the same family apart.
 //
 // A maker puts the word at the end of the name: "Galaxy S24 Ultra", "Redmi
@@ -157,6 +202,19 @@ function nameRank(name, wanted, brand = '') {
   // and the number is the number of many other things on the server. It is
   // never the picture of the phone.
   if (onlyDigits.test(target)) return 9;
+  // The file names a maker of cameras, and the phone is not of that maker.
+  // The file "Canon Rebel 3" is a photograph of a camera, and the
+  // catalogue's "Rebel 3" is a phone of LGE. The name of the maker of the
+  // phone has to be in the file when the file names a maker of cameras, and
+  // the two are not the same here.
+  const camera = makerOfCamera(name);
+  if (camera && tight(brand) !== camera) return 9;
+  // The name of the phone is the name of a series of cameras, and the file
+  // does not name the maker of the phone. The file "Sony alpha 200" is a
+  // photograph of a camera, and the catalogue's "Alpha 200" is a phone of
+  // Starlight. The maker in front of the name is what tells the two apart,
+  // and the maker of the phone has to be in the file.
+  if (cameraSeries.test(String(wanted || '')) && !flat.includes(tight(brand))) return 9;
   if (flat === target) return 0;
   // The name of the phone must be a whole name and not the front of another
   // one. The file "Samsung Galaxy A50 screen" carries "Galaxy A50s" in the
@@ -225,6 +283,14 @@ function showableName(name) {
   // and not the whole of it. The word is inside brackets at the end of the
   // name, so it is looked for as a whole word there.
   if (/\b(?:front|back|side|rear|top|bottom|face|display|screen)\b/.test(written)) return false;
+  // The same in the other languages the photographs are made in. The
+  // Chinese word for the front of the phone and the word for the back of it
+  // are written without a mark between them and the name, so they arrive
+  // joined to it: "XPERIA Z5正面" is the front of the phone and not the
+  // whole of it. The German word for the front is written with the name in
+  // front of it: "Vorderseite Samsung Galaxy A52".
+  if (/正面|背面|侧面|前面|后面/.test(written)) return false;
+  if (/\b(?:vorderseite|rückseite|rueckseite|rueckansicht|vorn|hinten)\b/.test(written)) return false;
   // A file of a phone that is not the phone itself.
   if (/(?:sim|simulator|emulator|concept|render|mockup|placeholder|wallpaper|battery|charger|headphone|earbud)/.test(flat)) return false;
   // A picture of something the phone does rather than of the phone: "S

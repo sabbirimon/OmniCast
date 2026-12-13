@@ -193,13 +193,20 @@ function names() {
 }
 
 function options(argv) {
-  const out = { limit: 0, resume: false, workers: 4, out: path.join(root, 'assets', 'phone-photos.json.gz') };
+  const out = {
+    limit: 0,
+    resume: false,
+    workers: 4,
+    out: path.join(root, 'assets', 'phone-photos.json.gz'),
+    looked: path.join(root, 'assets', 'phone-photos-looked.json'),
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--limit') out.limit = Number(argv[++index]) || 0;
     else if (arg === '--resume') out.resume = true;
     else if (arg === '--workers') out.workers = Number(argv[++index]) || 4;
     else if (arg === '--out') out.out = path.resolve(argv[++index]);
+    else if (arg === '--looked') out.looked = path.resolve(argv[++index]);
   }
   return out;
 }
@@ -217,13 +224,26 @@ async function main() {
   // back into the tight form of the name, which is a different key, so a
   // run that was stopped and started again did not know what it had already
   // found and looked for every name a second time.
+  //
+  // The names that were looked for and found nothing are written down too,
+  // in a file of their own. The server refusing to answer is not the same
+  // thing as there being no picture, and so those names are kept apart from
+  // the ones that were really looked for.
   let table = {};
+  let looked = {};
   if (settings.resume && fs.existsSync(settings.out)) {
     try {
       const plain = JSON.parse(zlib.gunzipSync(fs.readFileSync(settings.out)).toString('utf8'));
       for (const [name, photo] of Object.entries(plain)) table[tight(name)] = photo;
       console.log('the table that is already there:', Object.keys(table).length, 'names');
     } catch { table = {}; }
+  }
+  if (settings.resume && fs.existsSync(settings.looked)) {
+    try {
+      looked = JSON.parse(fs.readFileSync(settings.looked, 'utf8'));
+      console.log('the names that were looked for and had no picture:',
+        Object.keys(looked).length, 'names');
+    } catch { looked = {}; }
   }
 
   // The names that are already in the table are looked at once more, and the
@@ -244,7 +264,15 @@ async function main() {
   }
   if (dropped) console.log('dropped, because the rules now refuse them:', dropped);
 
-  const pending = wanted.filter((entry) => !table[tight(entry.title)]);
+  // The names that are left are the ones that are not in the table yet and
+  // that were not looked for before either.
+  //
+  // A name that was looked for and that had no picture is not looked for a
+  // second time: the answer of the server does not change, and asking again
+  // for thirty-six thousand names is a burden on a server that is run by
+  // people. A name the server refused is looked for again, because that name
+  // was never really asked about.
+  const pending = wanted.filter((entry) => !table[tight(entry.title)] && !looked[tight(entry.title)]);
   const list = settings.limit ? pending.slice(0, settings.limit) : pending;
   console.log('the names to look at:', list.length);
 
@@ -260,6 +288,9 @@ async function main() {
     const packed = zlib.gzipSync(Buffer.from(JSON.stringify(plain), 'utf8'), { level: 9 });
     fs.mkdirSync(path.dirname(settings.out), { recursive: true });
     fs.writeFileSync(settings.out, packed);
+    // The names that were looked for and that had no picture are written
+    // down as well, so that a later run does not ask about them again.
+    fs.writeFileSync(settings.looked, JSON.stringify(looked, null, 0));
     return { count: Object.keys(plain).length, size: packed.length };
   };
 
@@ -323,9 +354,12 @@ async function main() {
       const answer = await look(entry);
       if (answer.photo) {
         table[tight(entry.title)] = answer.photo;
+        delete looked[tight(entry.title)];
         found += 1;
       } else if (answer.asked) {
-        // The name was looked for and the server had no picture of it.
+        // The name was looked for and the server had no picture of it. It is
+        // written down, so that a later run does not ask about it again.
+        looked[tight(entry.title)] = entry.title;
         missed += 1;
       } else {
         // The server would not answer for this name, so the name has not
@@ -354,6 +388,8 @@ async function main() {
   const saved = write();
   console.log('the table:', saved.count, 'names,', (saved.size / 1024).toFixed(0), 'KB packed');
   console.log('written to:', settings.out);
+  console.log('the names that were looked for and had no picture:',
+    Object.keys(looked).length, 'names, written to:', settings.looked);
   if (refused) {
     console.log(refused + ' names were not looked for, because the server would not answer.');
     console.log('They are not names without a picture. Run the script again with --resume to look for them.');
