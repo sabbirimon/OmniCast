@@ -5,7 +5,7 @@ on:
       targets:
         description: Platforms to build
         type: choice
-        options: [all, windows, unix]
+        options: [all, windows, windows-arm, unix]
         default: all
       windows_engine_run:
         description: Reuse a Windows x64 engine artifact from this repository
@@ -15,7 +15,7 @@ permissions:
   actions: read
 jobs:
   unix:
-    if: inputs.targets != 'windows'
+    if: inputs.targets == 'all' || inputs.targets == 'unix'
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +48,7 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
   windows-engine:
-    if: inputs.targets != 'unix'
+    if: inputs.targets == 'all' || inputs.targets == 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -107,7 +107,7 @@ jobs:
           msystem: CLANGARM64
           update: true
           install: >-
-            base-devel unzip wget autoconf automake libtool patch
+            base-devel git unzip wget autoconf automake libtool patch
             mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-gcc-compat
             mingw-w64-clang-aarch64-meson mingw-w64-clang-aarch64-ninja
             mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-zlib
