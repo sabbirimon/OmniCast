@@ -210,6 +210,13 @@ function stageMirror(tools, platform, arch) {
   }
   if (platform === 'darwin') execute('lipo', [build, '-verify_arch', arch === 'arm64' ? 'arm64' : 'x86_64']);
   fs.copyFileSync(build, original);
+  fs.copyFileSync(path.join(root, 'engine', 'android', 'omnicast-server'), path.join(tools, 'scrcpy-server'));
+  if (platform === 'win32') {
+    // The patched FFmpeg build supplies the networking protocols used by streaming.
+    const libraries = fs.readdirSync(path.dirname(build)).filter(name => /\.dll$/i.test(name));
+    if (!libraries.some(name => /^avformat-/i.test(name))) throw new Error('Place the matching FFmpeg DLLs beside the Windows engine.');
+    for (const name of libraries) fs.copyFileSync(path.join(path.dirname(build), name), path.join(tools, name));
+  }
   fs.copyFileSync(path.join(root, 'docs', 'SCRCPY.md'), path.join(tools, 'OmniCast-Mirror-credits.md'));
   fs.copyFileSync(path.join(root, 'src', 'ui', 'omnicast.png'), path.join(tools, 'scrcpy.png'));
   if (platform !== 'darwin') {
@@ -258,7 +265,7 @@ function verifyEngine(binary) {
   const output = String(result.stdout || '') + String(result.stderr || '');
   // The answer of our client is a list of the features it has. The stock one
   // refuses the question, so it says nothing at all.
-  const answered = result.status === 0 && /(^|\n)group-gestures-v1(\n|$)/.test(output);
+  const answered = result.status === 0 && /(^|\n)group-gestures-v1(\r?\n|$)/.test(output);
   if (!answered) {
     throw new Error(
       'The engine that would be shipped is not the OmniCast client. It does not answer '
@@ -381,7 +388,8 @@ async function packagePlatform(target) {
       execute('tar', ['-czf', archive, '-C', path.dirname(bundle), path.basename(bundle)]);
     } else {
       if (fs.existsSync(archive)) fs.unlinkSync(archive);
-      execute('zip', ['-qr', archive, path.basename(bundle)], { cwd: path.dirname(bundle) });
+      if (process.platform === 'win32') execute('tar', ['-a', '-cf', archive, '-C', path.dirname(bundle), path.basename(bundle)]);
+      else execute('zip', ['-qr', archive, path.basename(bundle)], { cwd: path.dirname(bundle) });
     }
     console.log(archive);
   } finally {

@@ -14,7 +14,7 @@ to a new upstream release.
 | Pinned release | **v5.1** |
 | Pinned revision | `3d624f8bab1295f3e8afc104296024128f62189a` |
 | Where it lives | `third_party/scrcpy` — a git submodule |
-| Server jar | `scrcpy-server-v5.1`, downloaded from the v5.1 release page |
+| Server jar | `engine/android/omnicast-server`, built from the pinned tree with the OmniCast device-message patch |
 
 The revision is read from the **git index**, not from `HEAD`:
 
@@ -177,15 +177,7 @@ python3 scripts/split-mirror-patch.py
 
 ### 5. Update the server pin
 
-A client and a server of different versions cannot talk, so the server jar
-must match the client. In `scripts/build-mirror-engine.sh`:
-
-```bash
-https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2
-```
-
-and the fallback jar naming follows the client automatically, because the
-version is read from the engine's own `--omnicast-capabilities` output.
+Build the phone-side server from the same revision and patch as the desktop client. With JDK 21, Android platform 37.0 and build-tools 37.0.0 installed, run `bash scripts/build-device-server.sh` and commit `engine/android/omnicast-server`. Update the SDK selections when the upstream server requires a newer API. The Android companion has its own client protocol and bundled server.
 
 ### 6. Build and test
 
@@ -243,5 +235,4 @@ the phone.
 - **The engine lives in a macOS bundle** at
   `tools/OmniCast Mirror.app/Contents/MacOS/omnicast-mirror`, so its resources
   folder is the one the bundle sits in, not `path.dirname(binary)`.
-- **The server jar is checked, not trusted.** The build verifies the jar
-  before shipping it, and downloads it again if it is missing or wrong.
+- **The device server ships with the client.** Packaging replaces the upstream server with the patched DEX archive from this checkout.

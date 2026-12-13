@@ -134,14 +134,6 @@ cp "$work/build/app/scrcpy" "$output/omnicast-mirror"
 platform=$(node -p "process.platform + '-' + process.arch")
 tools="$root/.cache/engines/$platform/tools"
 mkdir -p "$tools"
-server_sha=7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739
-verify_server() { node -e 'const fs=require("node:fs"), c=require("node:crypto"); process.exit(c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")===process.argv[2]?0:1)' "$1" "$server_sha"; }
-if [[ ! -f "$tools/scrcpy-server" ]] || ! verify_server "$tools/scrcpy-server"; then
-  curl --fail --silent --show-error --location --retry 3 -o "$work/server" \
-    https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-server-v5.1
-  verify_server "$work/server"
-  cp "$work/server" "$tools/scrcpy-server"
-fi
 # The engine that this build replaces is kept beside the new one, so the app
 # can fall back to it when the new one does not work.
 #
@@ -175,6 +167,7 @@ if [[ -f "$current_engine" ]]; then
   fi
   chmod +x "$tools/omnicast-mirror-$version"
 fi
+cp "$root/engine/android/omnicast-server" "$tools/scrcpy-server"
 cp "$output/omnicast-mirror" "$tools/omnicast-mirror"
 # The window wears the mark of the app, and the client looks for it in the
 # folder it lives in.
