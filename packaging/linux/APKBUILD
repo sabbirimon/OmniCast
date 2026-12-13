@@ -6,6 +6,8 @@ url="https://imon.com.bd/omnicast/"
 arch="x86_64 aarch64"
 license="custom"
 depends="electron android-tools ffmpeg yt-dlp sdl3 libusb"
+# Android SocketSweep payloads are executed by the phone and use Bionic.
+somask="libc.so libdl.so libm.so"
 options="!check !strip"
 package() {
     mkdir -p "$pkgdir"

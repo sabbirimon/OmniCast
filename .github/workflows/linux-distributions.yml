@@ -47,9 +47,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD/dist:/packages:ro" debian:trixie-slim sh -ec '
             apt-get update -qq
-            apt-get install -y --no-install-recommends /packages/*.deb xvfb xauth
+            apt-get install -y --no-install-recommends /packages/*.deb xvfb xauth xdotool
             /opt/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
-            xvfb-run -a omnicast --no-sandbox --version
+            ELECTRON_RUN_AS_NODE=1 omnicast -p "process.arch"
+            xvfb-run -a sh -ec "omnicast --no-sandbox >/tmp/omnicast.log 2>&1 & pid=\$!; trap \"kill \$pid 2>/dev/null || true\" EXIT; timeout 45 xdotool search --sync --onlyvisible --name OmniCast || { cat /tmp/omnicast.log; exit 1; }"
             dpkg -V omnicast'
       - name: Install and check RPM on Enterprise Linux
         run: |
