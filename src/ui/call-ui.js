@@ -105,6 +105,17 @@
         source: 'screen', callCapture: details, retry: false, viewOnly: true, size: $('call-resolution').value, fps: $('call-fps').value }));
     } finally { opening = false; updateControls(); }
   };
+  function editDetails(entry) {
+    const dialog = $('call-edit-dialog');
+    const keys = ['contact', 'number', 'direction', 'notes'];
+    for (const key of keys) $('call-edit-' + key).value = entry[key] || (key === 'direction' ? 'unspecified' : '');
+    $('call-edit-form').onsubmit = async event => {
+      event.preventDefault();
+      const fields = Object.fromEntries(keys.map(key => [key, $('call-edit-' + key).value]));
+      if (await invoke(omni.callEdit(entry.id, fields))) dialog.close();
+    };
+    dialog.showModal();
+  }
   function render() {
     if (currentPage !== 'calls') return;
     routes = state.phones.flatMap(phone => phone.connections.filter(c => c.state === 'device').map(c => ({
@@ -148,14 +159,18 @@
       const card = document.createElement('article');
       card.className = 'card';
       const title = document.createElement('h3');
-      title.textContent = entry.contact || entry.number || entry.app || 'Call capture';
+      title.textContent = entry.contact || entry.number || entry.sourceName || entry.app || 'Call capture';
       const details = document.createElement('p');
-      details.textContent = [entry.number, entry.app, entry.type, entry.status, new Date(entry.startedAt).toLocaleString(),
+      details.textContent = [entry.number, entry.sourceName || entry.app, entry.recordingSerial, entry.type, entry.status, new Date(entry.startedAt).toLocaleString(),
         Number.isFinite(entry.mediaDurationSeconds) ? Math.round(entry.mediaDurationSeconds) + ' sec media' : Number.isFinite(entry.durationSeconds) ? entry.durationSeconds + ' sec capture' : '', entry.device.name].filter(Boolean).join(' · ');
       const status = document.createElement('p');
       status.className = 'capture-note';
       status.textContent = (entry.warnings || []).join(' ') + (entry.phonePath ? ' Phone copy · ' + entry.phonePath : '') +
         (entry.phoneError ? ' Copy failed · ' + entry.phoneError : '');
+      if (entry.phoneCopy === 'outdated') status.textContent += ' An earlier version is on the phone. Copy again to send these changes.';
+      const notes = document.createElement('p');
+      notes.textContent = entry.notes || '';
+      notes.hidden = !entry.notes;
       const quality = document.createElement('p');
       quality.className = 'capture-note';
       const probes = [['Local microphone',entry.localAudioProbe],['Remote voice',entry.remoteAudioProbe]].filter(([,probe])=>probe?.peakDb!==undefined);
@@ -171,11 +186,22 @@
         b.disabled = disabled;
         b.onclick = run;
         buttons.append(b);
+        return b;
       }
-      for (const file of entry.files) button('Play ' + file.name, async () => {
-        const reply = await invoke(omni.callOpen(entry.id, file.name));
-        if (reply?.result) showNotice(reply.result, 'caution');
-      });
+      const busy = ['starting', 'recording'].includes(entry.status) || state.callTransfers?.includes(entry.id);
+      for (const file of entry.files) {
+        const label = file.label || file.role || file.name;
+        button('Play ' + label, async () => {
+          const reply = await invoke(omni.callOpen(entry.id, file.name));
+          if (reply?.result) showNotice(reply.result, 'caution');
+        }).title = file.name;
+        button('Rename ' + label, async () => {
+          const value = await requestValue('File label for ' + label, 'Rename file', label);
+          if (value) await invoke(omni.callRename(entry.id, file.name, value));
+        }, busy).title = file.name;
+      }
+      button('Edit details', () => editDetails(entry), busy);
+      button('Move recording to Trash', () => invoke(omni.callTrash(entry.id)), busy).className = 'button danger';
       button('Show folder & metadata', () => invoke(omni.callReveal(entry.id)));
       button(state.callTransfers?.includes(entry.id) ? 'Copying…' : 'Copy to selected phone', async () => {
         const r = target();
@@ -192,7 +218,7 @@
         diagnostic.append(summary, pre);
         card.append(diagnostic);
       }
-      card.prepend(title, details, status, quality, buttons);
+      card.prepend(title, details, notes, status, quality, buttons);
       $('call-library').append(card);
     }
   }

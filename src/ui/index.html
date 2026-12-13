@@ -373,6 +373,17 @@
     </form>
   </dialog>
 
+  <dialog id="call-edit-dialog" aria-labelledby="call-edit-title">
+    <form id="call-edit-form">
+      <h2 id="call-edit-title">Edit recording details</h2>
+      <label>Contact<input id="call-edit-contact" maxlength="100"></label>
+      <label>Number or account<input id="call-edit-number" maxlength="80"></label>
+      <label>Direction<select id="call-edit-direction"><option value="unspecified">Unspecified</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option></select></label>
+      <label>Notes<textarea id="call-edit-notes" maxlength="2000" rows="3"></textarea></label>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-close="call-edit-dialog">Cancel</button><button type="submit" class="button primary">Save changes</button></div>
+    </form>
+  </dialog>
+
   <dialog id="value-dialog" aria-labelledby="value-title">
     <form method="dialog">
       <h2 id="value-title"></h2>

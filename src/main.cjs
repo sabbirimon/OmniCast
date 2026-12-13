@@ -25,6 +25,7 @@ const { pathToFileURL } = require('node:url');
 const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress, engineFallbackState } = require('./devices.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
+const { trackName, trackTags } = require('./call-recordings.cjs');
 const { createCallManager, callDetails } = require('./call-manager.cjs');
 const { clearStaleLock } = require('./single-instance.cjs');
 const { tableDirectory, tableForSession } = require('./game-mapping-session.cjs');
@@ -2000,7 +2001,7 @@ function inputHelp(target) {
   return 'Android blocked simulated input. Try Physical mouse (UHID) in OmniCast’s input settings.';
 }
 
-function childMirror(args, { legacyReady, onStreamStatus, disconnect, onInputDenied, onRecordStart, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
+function childMirror(args, { recordingTags, legacyReady, onStreamStatus, disconnect, onInputDenied, onRecordStart, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
   const { scrcpy, env } = getTools();
   let command = scrcpy;
   if (process.platform === 'win32') {
@@ -2040,7 +2041,8 @@ function childMirror(args, { legacyReady, onStreamStatus, disconnect, onInputDen
   let child;
   try {
     child = spawn(command, args, {
-      env: { ...env, ...streamEnv, ...(directory && { SCRCPY_ICON_DIR: directory }),
+      env: { ...env, ...streamEnv,
+        ...(recordingTags && { OMNICAST_RECORD_TITLE: recordingTags.title, OMNICAST_RECORD_DATE: recordingTags.creation_time, OMNICAST_RECORD_SERIAL: recordingTags.comment }), ...(directory && { SCRCPY_ICON_DIR: directory }),
         ...(pendingMirrorPhotos.has(directory) && { OMNICAST_PENDING_PHOTO: path.join(directory, 'model-photo.png') }), OMNICAST_GROUP_TOKEN: gestureToken || '' },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -2706,7 +2708,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
       if (details) {
         session.callEntry = await callManager.prepare(details, { ...target, key }, name);
         session.clock = Date.now();
-        if (session.callEntry) session.options.record = path.join(session.callEntry.directory, audioOnly ? 'media.m4a' : 'screen.mp4');
+        if (session.callEntry) session.options.record = path.join(session.callEntry.directory, trackName(session.callEntry, audioOnly ? 'media.m4a' : 'screen.mp4'));
       } else if (previousPlan && request.recordDirectory) {
         session.options.record = path.join(request.recordDirectory, 'reconnected-' + randomUUID() + (audioOnly ? '.m4a' : '.mp4'));
       } else session.options.record = await chooseRecording(name, audioOnly || captureAudioOnly, captureSource?.id);
@@ -2781,20 +2783,20 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
     }
     if (recording) {
       session.recordDirectory = session.callEntry?.directory || fs.mkdtempSync(path.join(path.dirname(session.options.record), '.omnicast-recording-'));
-      session.recordOutput = path.join(session.recordDirectory, audioOnly ? 'media.m4a' : 'screen.mp4');
+      session.recordOutput = path.join(session.recordDirectory, trackName(session.callEntry, audioOnly ? 'media.m4a' : 'screen.mp4'));
       primary.record = session.recordOutput;
     }
     if (audio === 'both') {
       const directory = session.recordDirectory;
-      session.mix = { directory, ffmpeg, media: session.recordOutput, mic: path.join(directory, 'mic.m4a') };
+      session.mix = { directory, ffmpeg, media: session.recordOutput, mic: path.join(directory, trackName(session.callEntry, 'mic.m4a')) };
       primary.audio = 'output';
       primary.record = session.mix.media;
     }
     if (audio === 'voip') {
       primary.audio = 'mic';
-      const remoteAudio = path.join(session.recordDirectory, 'remote-voice.wav');
+      const remoteAudio = path.join(session.recordDirectory, trackName(session.callEntry, 'remote-voice.wav'));
       try {
-        session.far = await startVoipCapture({ adb, getTools, route: adbTarget(target), filename: remoteAudio });
+        session.far = await startVoipCapture({ adb, getTools, route: adbTarget(target), filename: remoteAudio, tags: trackTags(session.callEntry, 'remote-voice.wav') });
         session.farStartedAt = Date.now();
         session.far.done.then(result => {
           session.farResult = result;
@@ -2895,7 +2897,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
     session.mirror = childMirror([
       ...mirrorArgs(target.serial, name + (primary.externalDisplay ? ' · ' + primary.externalDisplay.name : '')
         + (desktop ? ' · Desktop mode' : '') + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
-    ], { legacyReady, disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
+    ], { recordingTags: trackTags(session.callEntry, audioOnly ? 'media.m4a' : 'screen.mp4'), legacyReady, disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
       displayTarget: external == null && !audioOnly && !camera && !virtualDisplay ? target : undefined,
       relay: session.relay,
       stream: streamSettings, onStreamStatus(index, status) {
@@ -2940,7 +2942,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
     if (audio === 'both') {
       session.mic = childMirror([...mirrorArgs(target.serial, name + ' microphone', {
         audio: 'mic', audioOnly: true, viewOnly: true, record: session.mix.mic, callCapture: Boolean(details),
-      }), ...micMeter.args], { legacyReady, disconnect: micMeter.close, onRecordStart: () => { session.micStartedAt = Date.now(); } });
+      }), ...micMeter.args], { recordingTags: trackTags(session.callEntry, 'mic.m4a'), legacyReady, disconnect: micMeter.close, onRecordStart: () => { session.micStartedAt = Date.now(); } });
     }
     session.mirror.done.then((result) => finishSession(session, result));
     await Promise.all([session.mirror.started, session.mic?.started]);
@@ -3844,7 +3846,7 @@ if (isTheOnlyInstance) {
       resources: studioResources, folder: app.getPath('userData'), packaged: app.isPackaged,
       downloadUpdate: async () => (await download(catalogFetch, catalogUrl, 16 * 1024 * 1024)).data,
     });
-    callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe });
+    callManager = createCallManager({ app, dialog, trashItem: file => shell.trashItem(file), getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe });
     storageBrowser = createStorageBrowser({ adb, adbTarget, targetFor: groupTarget, getTools });
     receiptsFile = path.join(app.getPath('userData'), 'notification-read.json');
     if (fs.existsSync(receiptsFile)) {
@@ -4073,6 +4075,9 @@ if (isTheOnlyInstance) {
       const pkg = /(?:topResumedActivity|mResumedActivity)[^\n]*?\s([a-zA-Z][a-zA-Z0-9_.]+)\//.exec(text)?.[1] || '';
       return { package: pkg, app: pkg };
     });
+    handle('call-edit', callManager.editDetails);
+    handle('call-rename', callManager.renameFile);
+    handle('call-trash', callManager.trash);
     handle('call-export', callManager.exportToPhone);
     handle('call-reveal', id => shell.showItemInFolder(path.join(callManager.entryFor(id).directory, 'call.json')));
     handle('call-open', (id, name) => {

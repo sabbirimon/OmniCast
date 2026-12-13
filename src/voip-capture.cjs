@@ -42,7 +42,24 @@ function limitPcm(onLimit, maximum = maxPcmBytes) {
   });
 }
 
-async function startVoipCapture({ adb, getTools, route, filename }) {
+function waveInfo(tags) {
+  if (!tags) return Buffer.alloc(0);
+  const fields = [['INAM', tags.title], ['ICRD', tags.creation_time], ['ICMT', tags.comment]];
+  const chunks = [Buffer.from('INFO')];
+  for (const [key, value] of fields) {
+    const data = Buffer.from(value + '\0', 'utf8');
+    const chunk = Buffer.alloc(8 + data.length + data.length % 2);
+    chunk.write(key);
+    chunk.writeUInt32LE(data.length, 4);
+    data.copy(chunk, 8);
+    chunks.push(chunk);
+  }
+  const content = Buffer.concat(chunks);
+  const header = Buffer.from('LIST    ');
+  header.writeUInt32LE(content.length, 4);
+  return Buffer.concat([header, content]);
+}
+async function startVoipCapture({ adb, getTools, route, filename, tags }) {
   const remote = '/data/local/tmp/omnicast-voip-' + randomUUID() + '.dex';
   // Electron can read packaged resources inside app.asar. The external ADB
   // executable receives those bytes through stdin instead of an archive path.
@@ -99,7 +116,13 @@ async function startVoipCapture({ adb, getTools, route, filename }) {
         const length = Math.max(0, Math.min(maxPcmBytes, size - size % 2));
         const file = await fs.promises.open(filename, 'r+');
         try {
-          await file.write(waveHeader(length), 0, 44, 0);
+          const header = waveHeader(length);
+          const info = waveInfo(tags);
+          if (info.length && length + 36 + info.length <= 0xffffffff) {
+            await file.write(info, 0, info.length, 44 + length);
+            header.writeUInt32LE(36 + length + info.length, 4);
+          }
+          await file.write(header, 0, 44, 0);
         } finally {
           await file.close();
         }
@@ -129,4 +152,4 @@ async function startVoipCapture({ adb, getTools, route, filename }) {
     throw e;
   }
 }
-module.exports = { startVoipCapture, waveHeader, limitPcm };
+module.exports = { startVoipCapture, waveHeader, waveInfo, limitPcm };
