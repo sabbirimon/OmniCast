@@ -5,8 +5,9 @@ stage=${1:?Provide an empty staging directory}
 engine=${2:?Provide the native OmniCast engine}
 runtime=${3:?Choose bundled or alpine}
 [[ "$runtime" == bundled || "$runtime" == alpine ]]
-[[ ! -e "$stage/opt" ]]
 base="$stage/opt/omnicast"
+if [[ "$runtime" == alpine ]]; then base="$stage/usr/lib/omnicast"; fi
+[[ ! -e "$base" ]]
 app="$base/resources/app"
 mkdir -p "$app" "$base/resources/tools" "$stage/usr/bin"
 if [[ "$runtime" == bundled ]]; then
@@ -24,7 +25,7 @@ if [[ "$runtime" == bundled ]]; then
   mv "$base/electron" "$base/omnicast"
   printf '%s\n' '#!/bin/sh' 'exec /opt/omnicast/omnicast "$@"' > "$stage/usr/bin/omnicast"
 else
-  printf '%s\n' '#!/bin/sh' 'exec /usr/bin/electron /opt/omnicast/resources/app "$@"' > "$stage/usr/bin/omnicast"
+  printf '%s\n' '#!/bin/sh' 'exec /usr/bin/electron /usr/lib/omnicast/resources/app "$@"' > "$stage/usr/bin/omnicast"
 fi
 chmod 755 "$stage/usr/bin/omnicast"
 cp -R "$root/src" "$app/"

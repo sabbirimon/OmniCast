@@ -22,6 +22,6 @@ abuild -F -r
 find /root/packages -name 'omnicast-*.apk' -exec cp {} /source/dist/alpine/ \;
 cp /root/.abuild/*.rsa.pub /source/dist/alpine/
 apk add /source/dist/alpine/*.apk
-/opt/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
+/usr/lib/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
 ELECTRON_RUN_AS_NODE=1 electron -p 'process.arch'
 apk info -L omnicast | grep 'resources/tools/scrcpy-server'
