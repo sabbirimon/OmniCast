@@ -102,6 +102,7 @@ const { createClipboard } = require('./clipboard.cjs');
 const { rows: sessionStatRows } = require('./session-stats.cjs');
 const { FLAGS: ADVANCED_FLAGS } = require('./advanced-flags.cjs');
 const { canRaise, frontmostScript, mirrorPid } = require('./mirror-focus.cjs');
+const { desktopCapability, shellNote } = require('./dext-mode.cjs');
 const { themeStyle, themeTable, themeVariables } = require('./theme.cjs');
 const { buildInfo } = require('./build-info.cjs');
 const {
@@ -2062,7 +2063,42 @@ async function desktopModeState(target) {
     'settings get global enable_freeform_support; settings get global development_enable_freeform_support'])
     .catch(() => '');
   const state = parseDesktopState(listing);
-  return { supported: true, enabled: state.enabled };
+  return { supported: true, enabled: state.enabled, ...await desktopShell(target) };
+}
+
+// What the phone has of the desktop.
+//
+// The windowing is Android's own and the app turns it on. The shell — the
+// taskbar and the launcher — is the maker's, and the phone either has one
+// or it does not, so the phone is asked.
+//
+// The three questions are asked together, and each of them is optional: a
+// phone that will not answer one of them is not broken, it is just not
+// known, and the answer says so.
+async function desktopShell(target) {
+  const base = [...adbTarget(target), 'shell'];
+  const [packages, overlays, settings] = await Promise.all([
+    adb([...base, 'pm', 'list', 'packages']).catch(() => ''),
+    adb([...base, 'cmd', 'overlay', 'list', 'android']).catch(() => ''),
+    adb([...base, 'settings', 'get', 'global', 'force_desktop_mode_on_external_displays;'
+      + ' settings get global enable_freeform_support']).catch(() => ''),
+  ]);
+  const values = String(settings).split(/\r?\n/).map(line => line.trim());
+  const capability = desktopCapability({
+    packages,
+    overlays,
+    externalDesktop: values[0],
+    freeform: values[1],
+  });
+  return {
+    // Whether the phone has a desktop shell of its own.
+    shell: capability.shell,
+    shells: capability.shells,
+    // Whether Android is told to show the shell on a secondary display.
+    externalDesktop: capability.externalDesktop,
+    // The words for the page, so the person knows what to expect.
+    note: shellNote(capability),
+  };
 }
 
 // Turn the desktop mode on.
@@ -2073,9 +2109,19 @@ async function desktopModeState(target) {
 // The phone reads them when the system starts, so the phone is restarted for
 // the change to take effect. The window manager decides at startup which
 // windows may float.
+//
+// A phone that has a desktop shell of its own is also told to show that
+// shell on a secondary display. That is the switch that makes the desktop
+// look the way DeX looks: a taskbar and a launcher, and windows that snap.
+// Without the shell the switch is worth nothing, so it is not written.
 async function enableDesktopMode(target) {
+  const shell = await desktopShell(target);
   for (const command of enableCommands()) {
     await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
+  }
+  if (shell.shell) {
+    await adb([...adbTarget(target), 'shell', 'settings', 'put', 'global',
+      'force_desktop_mode_on_external_displays', '1']).catch(() => {});
   }
   log('Desktop', 'The desktop mode was turned on. The phone restarts for it to take effect.');
   sendNotice('The desktop mode is on. The phone restarts now.', 'info', phoneOfTarget(target));
@@ -2086,9 +2132,17 @@ async function enableDesktopMode(target) {
 //
 // The setting is put back the way it was found, so a phone that had the
 // desktop mode on before OmniCast touched it keeps it.
+//
+// The switch for the desktop shell is put back too, and it is put back to
+// what it was, not to a fixed value.
 async function disableDesktopMode(target) {
+  const shell = await desktopShell(target);
   for (const command of disableCommands()) {
     await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
+  }
+  if (shell.shell) {
+    await adb([...adbTarget(target), 'shell', 'settings', 'put', 'global',
+      'force_desktop_mode_on_external_displays', shell.externalDesktop ? '1' : '0']).catch(() => {});
   }
   log('Desktop', 'The desktop mode was turned off. The phone restarts for it to take effect.');
   sendNotice('The desktop mode is off. The phone restarts now.', 'info', phoneOfTarget(target));

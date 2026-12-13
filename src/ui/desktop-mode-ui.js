@@ -13,6 +13,7 @@ const showDesktopMode = (() => {
   const sizePicker = $('desktop-mode-size');
   const appPicker = $('desktop-mode-app');
   const note = $('desktop-mode-note');
+  const shell = $('desktop-mode-shell');
   const openButton = $('desktop-mode-open');
   const toggleButton = $('desktop-mode-toggle');
   let target;
@@ -122,6 +123,17 @@ const showDesktopMode = (() => {
       : 'Opening the desktop mode turns it on if it is off, and restarts the phone so the change takes effect.';
     openButton.textContent = open ? 'Desktop mode is open' : 'Open desktop mode';
     if (main && !open) note.textContent += ' The phone screen stays mirrored while the desktop is open.';
+    // What the phone has of the desktop. The windowing is Android's own, and
+    // the app turns it on. The shell — the taskbar and the launcher — is the
+    // maker's, and the person is told plainly whether this phone has one,
+    // so the desktop is not opened with the hope of a taskbar that will not
+    // come.
+    if (mode.note) {
+      shell.textContent = mode.note;
+      shell.hidden = false;
+    } else {
+      shell.hidden = true;
+    }
   }
 
   async function perform(action) {
