@@ -101,6 +101,7 @@ const { RelayServer } = require('./relay.cjs');
 const { createClipboard } = require('./clipboard.cjs');
 const { rows: sessionStatRows } = require('./session-stats.cjs');
 const { FLAGS: ADVANCED_FLAGS } = require('./advanced-flags.cjs');
+const { canRaise, frontmostScript, mirrorPid } = require('./mirror-focus.cjs');
 const { themeStyle, themeTable, themeVariables } = require('./theme.cjs');
 const { buildInfo } = require('./build-info.cjs');
 const {
@@ -1781,6 +1782,10 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
   }
   return {
     started, done,
+    // The number of the process of the client. The client is a program of its
+    // own, so this is the only thing that can tell its window from the window
+    // of the desktop mode, which runs the very same program.
+    pid: child.pid,
     stop() {
       if (killTimer || child.exitCode !== null || child.signalCode !== null) return;
       if (process.platform === 'win32') child.stdin.end('stop\n');
@@ -2121,6 +2126,31 @@ async function launchDesktopApp(target, pkg, displayId) {
     throw new Error('The desktop mode could not find the app on this phone.');
   }
   log('Desktop', 'The app was opened as a window on the desktop screen.');
+}
+
+// Bring a mirror window to the front.
+//
+// A mirror is a window of the native client, which is a program of its own,
+// so the app cannot raise it the way it raises its own window. The client is
+// found by the number of its process, and on a Mac the program is told to
+// come to the front.
+//
+// The window of the phone screen and the window of the desktop mode run the
+// very same program, so the process is the only thing that tells them apart.
+//
+// On the systems that have no way of saying this, the window is left where
+// the system put it, and the app says so rather than pretending it worked.
+//
+// @param {object} session the session whose window is to be raised
+// @return {boolean} true when the window was raised
+function raiseMirror(session) {
+  const pid = mirrorPid(session);
+  if (!pid || !canRaise()) return false;
+  return new Promise((resolve) => {
+    execFile('/usr/bin/osascript', ['-e', frontmostScript(pid)], { timeout: 4000 }, (error) => {
+      resolve(!error);
+    });
+  });
 }
 
 async function startSession(key, kind, request) {
@@ -3547,6 +3577,29 @@ if (isTheOnlyInstance) {
       return true;
     });
     handle('start', (key, kind, options) => startSession(key, kind, options || {}));
+    // The mobile view: the phone screen in a window of its own.
+    //
+    // The desktop mode is a window of its own, and the phone screen is
+    // another one, and the two are open at the same time. So this is not a
+    // switch from one to the other: the desktop keeps running while the
+    // phone screen is opened or brought to the front.
+    handle('mobile-view', async (key, kind, options) => {
+      const target = requireDevice(key, kind);
+      // The phone screen is the session without the desktop slot, so the
+      // desktop mode is never mistaken for it.
+      const id = sessionID(key, kind, '');
+      const session = sessions.get(id);
+      if (session && session.mirror) {
+        // The window is already open, so it is brought to the front.
+        const raised = await raiseMirror(session);
+        if (window && !window.isDestroyed()) { window.restore(); window.focus(); }
+        return { opened: false, raised };
+      }
+      // The phone screen is not mirrored yet, so it is opened now, as a
+      // window of its own, and the desktop mode keeps running.
+      await startSession(key, kind, options || {});
+      return { opened: true, raised: true };
+    });
     handle('stop', (key, kind, slot) => {
       const id = sessionID(key, kind, slot);
       recoveries.delete(id);

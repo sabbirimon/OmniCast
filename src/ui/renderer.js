@@ -1748,6 +1748,14 @@ function renderDetail() {
     + '<button type="button" class="button secondary" data-action="desktopMode" data-feature="desktopMode"' + disabled
     + ' aria-pressed="' + (desktopSession ? 'true' : 'false') + '">'
     + (desktopSession ? 'Close desktop mode' : 'Desktop mode') + '</button>'
+    // The mobile view is a window of its own, and the desktop mode is
+    // another one. The two are open at the same time, so the button is only
+    // there when the desktop mode is on: that is when the phone screen has
+    // a window of its own to be opened in, or to be brought to the front.
+    + (desktopSession
+      ? '<button type="button" class="button secondary" data-action="mobileView"'
+        + (active ? '' : ' data-start="1"') + '>Mobile view</button>'
+      : '')
     + '<button type="button" class="button secondary" data-action="checkDisplay"' + disabled + '>Check screen</button>'
     + '<button type="button" class="button secondary" data-action="talkBack"' + disabled
     + ' aria-pressed="' + (talkBackOn ? 'true' : 'false') + '">'
@@ -2595,6 +2603,21 @@ document.addEventListener('click', async (event) => {
     const open = state.sessions.find(item => item.key === phone.key && item.kind === route.kind && item.desktop);
     if (open) return invoke(window.omni.stop(phone.key, route.kind, 'desktop'));
     return showDesktopMode(phone, route);
+  }
+  if (action === 'mobileView' && phone && route) {
+    // The phone screen is a window of its own, and so is the desktop mode,
+    // and the two are open at the same time. So this does not close the
+    // desktop: it opens the phone screen, or brings its window to the
+    // front when it is already open.
+    const reply = await invokeKind(window.omni.mobileView(phone.key, route.kind, {
+      ...config, ...advanced, record: '', viewOnly: false,
+    }));
+    if (reply?.result?.opened) showNotice('The phone screen is open in a window of its own.', 'success');
+    else if (reply?.result && reply.result.raised === false) {
+      showNotice('The phone screen is mirrored. Use the dock to bring its window to the front.', 'caution');
+    }
+    renderDetail();
+    return;
   }
   if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
   if (action === 'refreshMeters' && phone && route) return refreshMeters(phone.key, route.kind);

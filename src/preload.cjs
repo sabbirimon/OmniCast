@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('omni', {
   callReveal: id => ipcRenderer.invoke('call-reveal',id),
   callOpen: (id,name) => ipcRenderer.invoke('call-open',id,name),
   start: (key, kind, options) => ipcRenderer.invoke('start', key, kind, options),
+  mobileView: (key, kind, options) => ipcRenderer.invoke('mobile-view', key, kind, options),
   stop: (key, kind, slot) => ipcRenderer.invoke('stop', key, kind, slot),
   control: (key, kind, action, shade) => ipcRenderer.invoke('control', key, kind, action, shade),
   controlState: (key, kind) => ipcRenderer.invoke('control-state', key, kind),
