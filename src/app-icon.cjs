@@ -38,6 +38,7 @@ function iconCandidates(root, resourcesPath) {
       list.push(path.join(root, 'assets', name));
       list.push(path.join(root, '..', 'assets', name));
       list.push(path.join(root, 'ui', name));
+      list.push(path.join(root, 'src', 'ui', name));
     }
   }
   if (resourcesPath) {

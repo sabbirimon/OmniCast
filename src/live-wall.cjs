@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { forGroup, members } = require('./group-control.cjs');
 // The touch layout lives in one place: the live wall and the group mirror
 // both send touches, and a second copy is a second chance to be wrong.
+const { keycodePacket, textPacket, clipboardSetPacket, ACTION } = require('./control-protocol.cjs');
 const { touchPacket } = require('./touch-packet.cjs');
 
 // The server the live wall starts on the phone by itself, rather than
@@ -343,33 +344,14 @@ function createLiveWall({ getTools, targetFor, adbTarget, adb, send }) {
       throw new Error('Live screen unavailable.');
     let packet;
     if (action === 'text' && typeof text === 'string' && text.length > 0 && text.length <= 1024) {
-      // Single printable keys use Android text injection. Explicit Unicode paste uses the device clipboard.
-      const utf8 = Buffer.from(text);
-      if (/^[ -~]$/.test(text)) {
-        packet = Buffer.alloc(5 + utf8.length);
-        packet[0] = 1;
-        packet.writeUInt32BE(utf8.length, 1);
-        utf8.copy(packet, 5);
-      } else {
-        packet = Buffer.alloc(14 + utf8.length);
-        packet[0] = 9;
-        packet[9] = 1;
-        packet.writeUInt32BE(utf8.length, 10);
-        utf8.copy(packet, 14);
-      }
+      packet = /^[ -~]$/.test(text) ? textPacket(text) : clipboardSetPacket(text, { paste: true, seq: 0 });
     } else {
       const code = new Map(
         Object.entries({ delete: 67, enter: 66, back: 4, left: 21, right: 22, up: 19, down: 20, tab: 61 }),
       ).get(action);
       if (!code) throw new Error('Unsupported key.');
-      // INJECT_KEYCODE is 14 bytes: type(1) action(1) keycode(i32) repeat(i32)
-      // metaState(i32). See third_party/scrcpy/app/src/control_msg.c:107-112.
-      packet = Buffer.alloc(14);
-      packet[0] = 0;
-      packet[1] = 1;
-      packet.writeInt32BE(code, 2);
-      packet.writeInt32BE(0, 6);
-      packet.writeInt32BE(Number.isInteger(metaState) ? metaState : 0, 10);
+      const key = { keycode: code, metaState: Number.isInteger(metaState) ? metaState : 0 };
+      packet = Buffer.concat([keycodePacket({ ...key, action: ACTION.DOWN }), keycodePacket({ ...key, action: ACTION.UP })]);
     }
     return keys.map((key) => {
       const d = wall.devices.get(key);

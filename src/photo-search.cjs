@@ -220,6 +220,7 @@ function nameRank(name, wanted, brand = '') {
   // and the maker of the phone has to be in the file.
   if (cameraSeries.test(String(wanted || '')) && !flat.includes(tight(brand))) return 9;
   if (flat === target) return 0;
+  if (flat.includes(target, flat.indexOf(target) + target.length) || flat.split(target)[1]?.startsWith('+')) return 9;
   // The name of the phone must be a whole name and not the front of another
   // one. The file "Samsung Galaxy A50 screen" carries "Galaxy A50s" in the
   // middle of "A50 screen", but it is the file of the A50 and not of the
@@ -574,11 +575,50 @@ async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, lim
     // sound, so that a file that is refused for its name or its licence
     // costs no extra request.
     const name = fileName(page.title);
-    const categories = await categoriesOf(fetch, 'File:' + page.title, { limit });
+    const categories = await categoriesOf(fetch, page.title, { limit });
     if (!aboutThePhone(name, String(title || '').trim(), categories)) continue;
     return { file: name, ...photo };
   }
   return undefined;
 }
 
-module.exports = { aboutPhone, findPhoto, licensedPhoto, nameRank, queriesFor, searchTerms, showableName, tight };
+// A runtime lookup includes camera metadata and subject categories in the
+// same request. Try the catalogue's file first, then search by model.
+async function* modelPhotographs(fetch, title, brand, known) {
+  if (!title || onlyDigits.test(tight(title))) return;
+  const queries = [];
+  if (known?.source?.startsWith(commons + '/wiki/File:')) {
+    queries.push({ titles: decodeURIComponent(known.source.slice((commons + '/wiki/').length)).replace(/_/g, ' ') });
+  }
+  const terms = searchTerms(title, brand);
+  const filenameQuery = title.replace(/[^\p{L}\p{N} +.-]/gu, ' ').trim();
+  queries.push({ generator: 'search', gsrsearch: 'filetype:bitmap intitle:"' + filenameQuery + '"', gsrnamespace: '6', gsrlimit: '12' });
+  queries.push({ generator: 'search', gsrsearch: 'filetype:bitmap ' + terms.at(-1), gsrnamespace: '6', gsrlimit: '12' });
+  const seen = new Set();
+  for (const query of queries) {
+    const result = await api(fetch, {
+      ...query, action: 'query', prop: 'imageinfo|categories', cllimit: 'max',
+      iiprop: 'url|extmetadata|metadata', iiurlwidth: '500',
+      iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl',
+    }, 6000).catch(() => undefined);
+    const pages = Object.values(result?.query?.pages || {}).map(page => ({
+      page, name: fileName(page.title), rank: nameRank(fileName(page.title), title, brand),
+    })).sort((a, b) => a.rank - b.rank);
+    for (const { page, name, rank } of pages) {
+      if (seen.has(page.title)) continue;
+      seen.add(page.title);
+      if (rank >= 9 || !showableName(name) || !aboutPhone(name, title, brand)) continue;
+      const categories = (page.categories || []).map(category => category.title.replace(/^Category:/, ''));
+      if (!aboutThePhone(name, title, categories)) continue;
+      const takenWith = terms.map(term => tight('Taken with ' + term));
+      if (categories.some(category => /screenshots?|illustrations?|renders?|drawings?/i.test(category)
+        || takenWith.includes(tight(category)))) continue;
+      const info = page.imageinfo?.[0];
+      if (!info?.metadata?.some(tag => tag.name === 'Model' && typeof tag.value === 'string' && tag.value.trim())) continue;
+      const photo = licensedPhoto(info);
+      if (photo) yield photo;
+    }
+  }
+}
+
+module.exports = { aboutPhone, findPhoto, licensedPhoto, modelPhotographs, nameRank, queriesFor, searchTerms, showableName, tight };

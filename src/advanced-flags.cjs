@@ -61,7 +61,7 @@ const TOGGLES = [
     id: 'disableScreensaver',
     flag: 'disable-screensaver',
     label: 'Disable the screensaver',
-    help: 'Keeps the phone screen awake while the mirror runs.',
+    help: 'Keeps the computer screensaver from starting while the mirror runs.',
   },
   {
     id: 'noKeyRepeat',
@@ -82,6 +82,24 @@ const TOGGLES = [
 // The choices are the values the client accepts. A value that is not in the
 // list is refused, so the page can offer a picker instead of a free field.
 const CHOICES = [
+  {
+    id: 'videoBuffer', flag: 'video-buffer', label: 'Video playback buffer',
+    help: 'Add playback delay to smooth uneven frame delivery over Wi-Fi. Choose Default for interactive control.',
+    choices: [{ value: '', label: 'Default' }, ...[50, 100, 200].map(ms => ({ value: String(ms), label: ms + ' ms' }))],
+  },
+  {
+    id: 'audioBuffer', flag: 'audio-buffer', label: 'Audio playback buffer',
+    help: 'Increase the buffer if sound breaks up. Larger values delay playback.',
+    choices: [{ value: '', label: 'Default' }, ...[40, 100, 200].map(ms => ({ value: String(ms), label: ms + ' ms' }))],
+  },
+  {
+    id: 'captureOrientation', flag: 'capture-orientation', label: 'Capture orientation',
+    help: 'Follow phone rotation or lock the captured picture for a recording or stream.',
+    choices: [
+      { value: '', label: 'Follow phone' }, { value: '@', label: 'Lock starting orientation' },
+      ...[0, 90, 180, 270].map(angle => ({ value: '@' + angle, label: 'Lock at ' + angle + '°' })),
+    ],
+  },
   {
     id: 'renderDriver',
     flag: 'render-driver',

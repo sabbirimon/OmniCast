@@ -36,9 +36,7 @@
  * screen still lands on its edge instead of being lost.
  */
 static struct sc_point
-resolve(const struct sc_omnicast_gamepad_input *input, float x, float y) {
-    struct sc_size size = input->screen->frame_size;
-
+resolve(struct sc_size size, float x, float y) {
     float px = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
     float py = y < 0.f ? 0.f : (y > 1.f ? 1.f : y);
 
@@ -54,16 +52,16 @@ resolve(const struct sc_omnicast_gamepad_input *input, float x, float y) {
  */
 static bool
 push_touch(struct sc_omnicast_gamepad_input *input, uint32_t action,
-           struct sc_point point, float pressure) {
+           struct sc_size size, struct sc_point point, float pressure, uint64_t pointer_id) {
     struct sc_control_msg msg = {
         .type = SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT,
         .inject_touch_event = {
             .action = action,
             .position = {
-                .screen_size = input->screen->frame_size,
+                .screen_size = size,
                 .point = point,
             },
-            .pointer_id = SC_OMNICAST_GAMEPAD_POINTER_ID,
+            .pointer_id = pointer_id,
             .pressure = pressure,
             .action_button = 0,
             .buttons = 0,
@@ -81,11 +79,23 @@ push_touch(struct sc_omnicast_gamepad_input *input, uint32_t action,
  * Press and release a point on the screen.
  */
 static void
-tap(struct sc_omnicast_gamepad_input *input, float x, float y) {
-    struct sc_point point = resolve(input, x, y);
+tap(struct sc_omnicast_gamepad_input *input, struct sc_size size, float x, float y) {
+    struct sc_point point = resolve(size, x, y);
 
-    push_touch(input, AMOTION_EVENT_ACTION_DOWN, point, 1.f);
-    push_touch(input, AMOTION_EVENT_ACTION_UP, point, 0.f);
+    push_touch(input, AMOTION_EVENT_ACTION_DOWN, size, point, 1.f, SC_OMNICAST_GAMEPAD_POINTER_ID);
+    push_touch(input, AMOTION_EVENT_ACTION_UP, size, point, 0.f, SC_OMNICAST_GAMEPAD_POINTER_ID);
+}
+
+// The shutdown signal interrupts both macro waits and timed swipes.
+static bool
+wait_while_running(struct sc_omnicast_gamepad_input *input, uint32_t ms) {
+    sc_tick deadline = sc_tick_now() + SC_TICK_FROM_MS(ms);
+    sc_mutex_lock(&input->mutex);
+    while (!input->stopping && ms
+            && sc_cond_timedwait(&input->cond, &input->mutex, deadline)) {}
+    bool running = !input->stopping;
+    sc_mutex_unlock(&input->mutex);
+    return running;
 }
 
 /**
@@ -95,30 +105,32 @@ tap(struct sc_omnicast_gamepad_input *input, float x, float y) {
  * far as a game is concerned.
  */
 static void
-swipe(struct sc_omnicast_gamepad_input *input, const struct sc_omnicast_gamepad_rule *rule) {
-    struct sc_point from = resolve(input, rule->x, rule->y);
-    struct sc_point to = resolve(input, rule->to_x, rule->to_y);
+swipe(struct sc_omnicast_gamepad_input *input, struct sc_size size, const struct sc_omnicast_gamepad_rule *rule) {
+    struct sc_point from = resolve(size, rule->x, rule->y);
+    struct sc_point to = resolve(size, rule->to_x, rule->to_y);
 
     // The number of steps is fixed, so the duration only changes the delay
     // between them, not how many events are sent.
     const int steps = 12;
-    uint32_t delay = rule->duration_ms / (uint32_t) steps;
+    // A tap from the event thread may overlap the worker's swipe.
+    const uint64_t pointer_id = UINT64_C(-5);
 
-    push_touch(input, AMOTION_EVENT_ACTION_DOWN, from, 1.f);
+    push_touch(input, AMOTION_EVENT_ACTION_DOWN, size, from, 1.f, pointer_id);
 
+    struct sc_point last = from;
     for (int i = 1; i <= steps; ++i) {
+        uint32_t delay = (rule->duration_ms * i / steps)
+                       - (rule->duration_ms * (i - 1) / steps);
+        if (!wait_while_running(input, delay)) break;
         struct sc_point point = {
             .x = from.x + (to.x - from.x) * i / steps,
             .y = from.y + (to.y - from.y) * i / steps,
         };
-        push_touch(input, AMOTION_EVENT_ACTION_MOVE, point, 1.f);
-
-        if (delay) {
-            SDL_Delay(delay);
-        }
+        push_touch(input, AMOTION_EVENT_ACTION_MOVE, size, point, 1.f, pointer_id);
+        last = point;
     }
 
-    push_touch(input, AMOTION_EVENT_ACTION_UP, to, 0.f);
+    push_touch(input, AMOTION_EVENT_ACTION_UP, size, last, 0.f, pointer_id);
 }
 
 /**
@@ -156,20 +168,21 @@ press_key(struct sc_omnicast_gamepad_input *input, const char *key_id) {
 /**
  * Play one macro step.
  */
-static void
-play_step(struct sc_omnicast_gamepad_input *input,
+static bool
+play_step(struct sc_omnicast_gamepad_input *input, struct sc_size size,
            const struct sc_omnicast_gamepad_step *step) {
+    if (!wait_while_running(input, 0)) return false;
     switch (step->kind) {
         case SC_OMNICAST_GAMEPAD_STEP_TOUCH:
-            tap(input, step->x, step->y);
+            tap(input, size, step->x, step->y);
             break;
         case SC_OMNICAST_GAMEPAD_STEP_KEY:
             press_key(input, step->key);
             break;
         case SC_OMNICAST_GAMEPAD_STEP_WAIT:
-            SDL_Delay(step->wait_ms);
-            break;
+            return wait_while_running(input, step->wait_ms);
     }
+    return true;
 }
 
 /**
@@ -196,11 +209,16 @@ run_macro(void *userdata) {
 
         const struct sc_omnicast_gamepad_rule *rule = input->current;
         input->current = NULL;
+        struct sc_size size = input->action_size;
 
         sc_mutex_unlock(&input->mutex);
 
-        for (size_t i = 0; i < rule->steps_count; ++i) {
-            play_step(input, &rule->steps[i]);
+        if (rule->action == SC_OMNICAST_GAMEPAD_ACTION_SWIPE) {
+            swipe(input, size, rule);
+        } else {
+            for (size_t i = 0; i < rule->steps_count; ++i) {
+                if (!play_step(input, size, &rule->steps[i])) break;
+            }
         }
 
         sc_mutex_lock(&input->mutex);
@@ -265,14 +283,12 @@ sc_omnicast_gamepad_input_button(struct sc_omnicast_gamepad_input *input,
 
     switch (rule->action) {
         case SC_OMNICAST_GAMEPAD_ACTION_TOUCH:
-            tap(input, rule->x, rule->y);
-            return true;
-        case SC_OMNICAST_GAMEPAD_ACTION_SWIPE:
-            swipe(input, rule);
+            tap(input, input->screen->frame_size, rule->x, rule->y);
             return true;
         case SC_OMNICAST_GAMEPAD_ACTION_KEY:
             press_key(input, rule->key);
             return true;
+        case SC_OMNICAST_GAMEPAD_ACTION_SWIPE:
         case SC_OMNICAST_GAMEPAD_ACTION_MACRO:
             break;
     }
@@ -289,6 +305,7 @@ sc_omnicast_gamepad_input_button(struct sc_omnicast_gamepad_input *input,
 
     input->playing = (int) rule->button;
     input->current = rule;
+    input->action_size = input->screen->frame_size;
 
     if (!input->has_thread) {
         if (!sc_thread_create(&input->thread, run_macro, "omnicast-gamepad",

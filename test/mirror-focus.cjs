@@ -83,7 +83,9 @@ test('the mobile view opens the phone screen when it is not mirrored', () => {
   // The phone screen is not mirrored yet, so the button opens it, as a
   // window of its own, and the desktop mode keeps running.
   const handler = main.slice(main.indexOf("handle('mobile-view'"), main.indexOf("handle('stop'"));
-  assert.ok(handler.includes('startSession(key, kind, options || {})'));
+  assert.ok(handler.includes("startSession(key, kind, {"));
+  assert.ok(handler.includes("source: 'screen'"));
+  assert.ok(!handler.includes('window.focus()'));
 });
 
 test('the mobile view brings the window to the front when it is already open', () => {

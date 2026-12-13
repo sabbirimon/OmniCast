@@ -401,7 +401,7 @@ async function findImage(fetch, title, brand = '') {
   const exact = new Set(terms.map(normalize));
   const matches = await Promise.all(terms.map(async (search) => (await api(fetch, wikidata, {
     action: 'wbsearchentities', language: 'en', search, limit: '8', type: 'item',
-  })).search || []));
+  }).catch(() => ({}))).search || []));
   const ids = [...new Set(matches.flat().filter((item) => /^Q\d+$/.test(item.id)
     && [item.label, item.match?.text].filter(Boolean).some((text) => exact.has(normalize(text)))).map(({ id }) => id))];
   // More than one item can carry the name of the phone: "Samsung Galaxy S24"
@@ -409,7 +409,7 @@ async function findImage(fetch, title, brand = '') {
   // to. So every candidate is asked for its picture, and the first one that
   // has a picture of a phone is the answer.
   for (const id of ids) {
-    const { entities } = await api(fetch, wikidata, { action: 'wbgetentities', ids: id, props: 'claims' });
+    const { entities } = await api(fetch, wikidata, { action: 'wbgetentities', ids: id, props: 'claims' }).catch(() => ({}));
     const claims = entities?.[id]?.claims;
     const values = (property) => (claims?.[property] || []).filter((claim) => claim.rank !== 'deprecated')
       .map((claim) => claim.mainsnak?.datavalue?.value).filter(Boolean);
@@ -417,7 +417,7 @@ async function findImage(fetch, title, brand = '') {
     const files = values('P18').filter((file) => typeof file === 'string' && !/[|\n]/.test(file) && /\.(?:jpe?g|png|webp)$/i.test(file));
     if (!files.length) continue;
     const result = await api(fetch, commons, { action: 'query', prop: 'imageinfo', titles: 'File:' + files[0],
-      iiprop: 'url|extmetadata', iiurlwidth: '500', iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl' });
+      iiprop: 'url|extmetadata', iiurlwidth: '500', iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl' }).catch(() => ({}));
     const photo = licensedPhoto(Object.values(result.query?.pages || {})[0]?.imageinfo?.[0]);
     if (photo) return photo;
   }

@@ -73,6 +73,13 @@ function groupDevices(devices, saved) {
     // The maker of the phone is the same on every connection, and the logo of
     // the phone falls back to the mark of the maker, so it is carried up.
     if (device.manufacturer && !phone.manufacturer) phone.manufacturer = device.manufacturer;
+    const active = phone.connections.find(link => link.state === 'device' && link.catalogPhoto)
+      || phone.connections.find(link => link.state === 'device');
+    if (active && active.model !== 'Android device') {
+      phone.model = active.model;
+      phone.title = active.title || active.model;
+      phone.style = active.style;
+    }
     phones.set(device.key, phone);
   }
   return [...phones.values()].sort((a, b) => Number(b.saved) - Number(a.saved)
@@ -90,7 +97,7 @@ function validateAddress(value) {
   return address;
 }
 
-function findTools(resources) {
+function findTools(resources, { adbOnly = false } = {}) {
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const home = process.env.HOME || process.env.USERPROFILE || '';
   const bundled = path.join(resources, 'tools');
@@ -121,11 +128,15 @@ function findTools(resources) {
     });
   }
   const adb = firstExecutable('adb', [...base, bundled, developmentBundle, gui], process.env.ADB);
+  if (!adb) throw new Error('OmniCast could not find ADB. Install Android SDK Platform-Tools or re-extract the full app.');
+  const platformTools = { adb, env: { ...process.env, ADB: adb },
+    fastboot: firstExecutable('fastboot', [path.dirname(adb), ...base, bundled], process.env.FASTBOOT) };
+  if (adbOnly) return platformTools;
   const custom = firstExecutable('omnicast-mirror', [], process.env.OMNICAST_MIRROR_BINARY)
     || firstExecutable('omnicast-mirror', [], bundledMirror)
     || firstExecutable('omnicast-mirror', [], developmentMirror);
   let scrcpy = firstExecutable('scrcpy', [bundled, developmentBundle, ...base, gui], process.env.OMNICAST_MIRROR_BINARY || process.env.SCRCPY || custom);
-  if (!adb || !scrcpy) throw new Error('OmniCast could not find ADB and its mirror engine. Re-extract the full app or configure the development tools.');
+  if (!scrcpy) throw new Error('OmniCast could not find its mirror engine. Re-extract the full app or configure the development tools.');
   // The resources are the folder that holds the marks and the server.
   //
   // On macOS the client lives inside a bundle of its own, at
@@ -144,7 +155,7 @@ function findTools(resources) {
   // that is set twice cannot be changed afterwards, so the client would log
   // that it could not set the name it already had. The bundle on macOS
   // carries both, and the client sets them for itself on the other systems.
-  const env = { ...process.env, ADB: adb };
+  const { env } = platformTools;
   // The window wears the mark of the app, and the mark is next to the
   // engine. The icon directory is named, because on macOS the engine lives
   // inside the app bundle, where the mark is one folder above it.
@@ -179,7 +190,7 @@ function findTools(resources) {
       engineFallback = { binary: scrcpy, reason: choice.reason, version: choice.version };
     }
   }
-  return { adb, scrcpy, env, fastboot: firstExecutable('fastboot', [path.dirname(adb), ...base, bundled], process.env.FASTBOOT) };
+  return { ...platformTools, scrcpy };
 }
 
 // The engine the app fell back to, and why.
@@ -239,9 +250,9 @@ function findFallbackEngine(bundle) {
   return '';
 }
 
-function run(file, args, { env, input, timeout = 6_000, maxOutput = 128_000 } = {}) {
+function run(file, args, { env, input, timeout = 6_000, maxOutput = 128_000, signal, onStdout, stdoutOnly = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env, windowsHide: true, timeout, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { env, windowsHide: true, timeout, signal, stdio: ['pipe', 'pipe', 'pipe'] });
     // The standard output and the standard error are collected apart, and
     // they are joined again before the result is handed back.
     //
@@ -253,19 +264,22 @@ function run(file, args, { env, input, timeout = 6_000, maxOutput = 128_000 } = 
     // part that is capped, because that is where the noise is.
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { if (onStdout) onStdout(chunk); else stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-maxOutput); });
     child.stdin.on('error', () => {});
-    child.once('error', reject);
+    let spawnError;
+    child.once('error', error => { spawnError = error; });
     child.once('close', (code, signal) => {
-      if (signal) reject(new Error('The device did not respond in time. Try again.'));
+      if (spawnError) reject(spawnError);
+      else if (signal) reject(new Error('The device did not respond in time. Try again.'));
       else if (code !== 0) {
         const message = stderr.trim().slice(-360) || stdout.trim().slice(-360);
         const error = new Error(message || 'The device command failed.');
         error.output = stderr.trim();
         reject(error);
       }
-      else resolve((stdout + stderr).trim());
+      else resolve((stdoutOnly ? stdout : stdout + stderr).trim());
     });
     child.stdin.end(input);
   });
@@ -310,9 +324,10 @@ function mirrorArgs(serial, title, options) {
     // keep the capture alive asks for no audio at all.
     if (!computerPlayback({ source: audio, route })) {
       args.push('--no-audio-playback');
-      if (!records) args.push('--no-audio');
+      if (!records && !options.liveAudioCodec) args.push('--no-audio');
     }
   }
+  if (['aac', 'opus'].includes(options.liveAudioCodec) && audio !== 'off') args.push('--audio-codec=' + options.liveAudioCodec);
   if (!options.audioOnly) {
     if (settings.size !== '0') args.push('--max-size=' + settings.size);
     if (settings.fps !== '0') args.push('--max-fps=' + settings.fps);
@@ -365,7 +380,7 @@ function mirrorArgs(serial, title, options) {
   if (options.record) {
     args.push('--record=' + options.record);
     if (audio !== 'off') {
-      args.push('--audio-codec=aac');
+      if (!options.liveAudioCodec) args.push('--audio-codec=aac');
       if (!options.callCapture) args.push('--require-audio');
     }
     if (options.callCapture) args.push('--no-audio-playback');

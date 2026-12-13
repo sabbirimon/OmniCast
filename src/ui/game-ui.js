@@ -36,6 +36,7 @@
   let current = null;
   // The mapping being edited, and the macro being recorded.
   let editing = null;
+  let originalSource;
   let recording = null;
 
   const page = $('games');
@@ -222,6 +223,7 @@
   // The mapping editor.
   function openMapping(rule) {
     if (!current) return;
+    originalSource = rule?.source;
     editing = rule ? { ...rule } : { source: BUTTONS[0][0], action: 'touch', x: 0.5, y: 0.5 };
 
     const buttons = $('game-map-button');
@@ -410,7 +412,7 @@
       rule.macro = macro.steps;
     }
 
-    const mapping = rules().filter(entry => entry.source !== rule.source);
+    const mapping = rules().filter(entry => entry.source !== rule.source && entry.source !== originalSource);
     mapping.push(rule);
 
     try {
@@ -501,18 +503,20 @@
     paintSteps();
   });
 
-  $('game-macro-delete').addEventListener('click', async () => {
-    if (!current || !recording) return;
-    const macros = (current.macros || []).filter(entry => entry.id !== recording.id);
+  async function removeMacro(macro) {
+    if (!current || !macro) return;
+    const macros = (current.macros || []).filter(entry => entry.id !== macro.id);
     try {
       await window.omni.gameProfileChange(current.package, { macros });
       await load();
       say('The macro is deleted.');
-      $('game-macro-dialog').close();
+      if ($('game-macro-dialog').open) $('game-macro-dialog').close();
     } catch (error) {
-      macroStatus(error.message, true);
+      if ($('game-macro-dialog').open) macroStatus(error.message, true);
+      else say(error.message, true);
     }
-  });
+  }
+  $('game-macro-delete').addEventListener('click', () => removeMacro(recording));
 
   $('game-macro-save').addEventListener('click', async () => {
     if (!current || !recording) return;
@@ -608,6 +612,7 @@
 
   // The page itself.
   $('game-package').addEventListener('change', render);
+  $('game-hid').onclick = () => window.omniHid.open(null, current?.package);
   $('game-map-open').addEventListener('click', () => openMapping(null));
   $('game-macro-open').addEventListener('click', () => openMacro(null));
 
@@ -634,7 +639,7 @@
   });
 
   $('game-add').addEventListener('click', async () => {
-    const name = prompt('The Android package name of the game, such as com.example.game:');
+    const name = await requestValue('Android package name', 'Add game');
     if (!name) return;
     const packageName = name.trim();
     if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(packageName)) {
@@ -698,8 +703,10 @@
     input.click();
   });
 
-  // The page is shown, so the profiles are read.
+  let visible = false;
+  // Reload when the tab opens. Device polls must not reset an edit.
   document.addEventListener('omni-selection', () => {
-    if (currentPage === 'games') void load();
+    if (currentPage === 'games' && !visible) void load().catch(error => say(error.message, true));
+    visible = currentPage === 'games';
   });
 })();

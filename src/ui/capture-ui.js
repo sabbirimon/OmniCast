@@ -88,6 +88,7 @@
     $('capture-cameras').disabled = !route;
     $('capture-status').textContent = opening ? 'Starting the capture…'
       : active ? (active.finalizing ? 'Saving the capture…' : active.recordingReady ? 'Capture active · use Stop & save above.' : 'Starting the recorder…')
+      : !route ? 'Connect an authorized Android phone to record.'
       : nothing ? 'Choose a sound source, or record a picture.'
       : reasons.length ? reasons[0]
       : 'Ready to record.';
@@ -137,7 +138,7 @@
 
   $('capture-destination').onclick = async () => {
     const reply = await invoke(omni.recordingDestination());
-    if (reply?.result) showNotice(reply.result, 'caution');
+    if (reply?.result) $('capture-folder').textContent = reply.result;
   };
 
   form.onsubmit = async (event) => {
@@ -224,8 +225,8 @@
       text.textContent = (name ? nameOf(name) : session.key)
         + ' · ' + (session.options?.capture?.source || 'capture')
         + (session.captureWarning ? ' · ' + session.captureWarning : '')
-        + ' · ' + (session.finalizing ? 'Saving…' : (session.recordingReady ? '● Recording · ' : 'Starting recorder · ')
-          + Math.floor((Date.now() - session.clock) / 1000) + ' sec');
+        + (session.finalizing ? ' · Saving…' : !session.recordingReady ? ' · Starting recorder…' : '');
+      if (session.recordingReady && !session.finalizing) text.insertAdjacentHTML('beforeend', sessionClock(session));
       const button = document.createElement('button');
       button.className = 'button danger';
       button.textContent = 'Stop & save';

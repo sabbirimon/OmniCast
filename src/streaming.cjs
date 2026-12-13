@@ -178,6 +178,8 @@ const PLATFORMS = [
     ],
     note: 'Use the stream URL and the stream key from the Vimeo live event.',
   },
+  { id: 'linkedin', label: 'LinkedIn Live', url: '', format: 'flv', credential: 'key', servers: [],
+    note: 'Copy the event URL and stream key from Manage streams in LinkedIn Live Studio.' },
   {
     id: 'cloudflare',
     label: 'Cloudflare Stream (WHIP)',
@@ -296,7 +298,7 @@ function guessFormat(url) {
   if (/^rtmps?:\/\//i.test(text)) return 'flv';
   if (text.includes('/whip')) return 'whip';
   if (text.includes('.m3u8')) return 'hls';
-  if (text.includes('.srt')) return 'srt';
+  if (/^srt:\/\//i.test(text) || text.includes('.srt')) return 'srt';
   return 'mpegts';
 }
 
@@ -316,7 +318,7 @@ function normalizeStreamSettings(settings = {}) {
   const preset = findPlatform(platform);
   const format = FORMATS.includes(String(settings.format))
     ? String(settings.format)
-    : (preset ? preset.format : base.format);
+    : (platform === 'custom' && settings.url ? guessFormat(settings.url) : preset ? preset.format : base.format);
 
   const threads = Number.parseInt(settings.threads, 10);
 
@@ -326,6 +328,8 @@ function normalizeStreamSettings(settings = {}) {
     key: typeof settings.key === 'string' ? settings.key : base.key,
     video: typeof settings.video === 'boolean' ? settings.video : base.video,
     audio: typeof settings.audio === 'boolean' ? settings.audio : base.audio,
+    autoRetry: settings.autoRetry === true,
+    localCopy: settings.localCopy === true,
     threads: Number.isInteger(threads) && threads >= 0 && threads <= 64
       ? threads
       : base.threads,
@@ -371,7 +375,7 @@ function credentialFor(settings) {
  */
 function streamEnvironment(settings, baseEnv = process.env) {
   const normalized = normalizeStreamSettings(settings);
-  const env = { ...baseEnv };
+  const env = { ...baseEnv, OMNICAST_STREAM_URL: streamUrl(normalized) };
 
   const key = normalized.key.trim();
   if (key) {
@@ -396,7 +400,7 @@ function streamArguments(settings) {
     throw new Error('No stream destination URL.');
   }
 
-  const args = [`--stream=${url}`];
+  const args = ['--stream=@env'];
 
   if (!normalized.video) {
     args.push('--no-video');
@@ -434,6 +438,11 @@ function canStream(settings) {
   if (!streamUrl(normalized)) {
     return false;
   }
+  let dest;
+  try { dest = new URL(streamUrl(normalized)); } catch { return false; }
+  if (!['rtmp:', 'rtmps:', 'https:', 'http:', 'udp:', 'srt:'].includes(dest.protocol)) return false;
+  if (normalized.platform === 'cloudflare') return dest.protocol === 'https:';
+  if (normalized.platform === 'custom' && ['udp:', 'srt:'].includes(dest.protocol)) return true;
   return Boolean(normalized.key.trim());
 }
 

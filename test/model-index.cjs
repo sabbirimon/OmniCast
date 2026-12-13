@@ -93,7 +93,7 @@ test('the packager carries the table into the app', () => {
 });
 
 test('the app reads the table and not the list', () => {
-  const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
-  assert.match(main, /bundledTable\(process\.resourcesPath\)/,
+  const main = fs.readFileSync(path.join(root, 'src', 'catalog-worker.cjs'), 'utf8');
+  assert.match(main, /\[bundledIndex, bundled\]/,
     'the app does not read the table that comes with it.');
 });

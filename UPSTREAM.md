@@ -38,11 +38,12 @@ The native code is in **two places**, on purpose.
 
 ### 1. `native/` — the files we wrote
 
-Sixteen files (16) that upstream has no opinion about:
+Eighteen files (18) that upstream has no opinion about:
 
 ```
 app/src/omnicast_encoder.c        app/src/omnicast_encoder.h
 app/src/omnicast_keyboard.c       app/src/omnicast_keyboard.h
+app/src/omnicast_usb_panel.c      app/src/omnicast_usb_panel.h
 app/src/omnicast_keymap.c         app/src/omnicast_keymap.h
 app/src/omnicast_relay.c          app/src/omnicast_relay.h
 app/src/omnicast_stream.c         app/src/omnicast_stream.h
@@ -57,11 +58,11 @@ new upstream release can never conflict with them.
 
 ### 2. `scripts/omnicast-mirror.patch` — the edits to upstream's own files
 
-Thirty-five upstream files, edited in place: `app/src/main.c`,
+The patch edits 38 upstream files, including `app/src/main.c`,
 `app/src/cli.c`, `app/src/options.c`, `app/src/receiver.c`,
 `app/src/input_manager.c`, `app/src/screen.c`, `app/src/util/net.c`, the
 `meson.build` files, the server's `Controller.java`, `DeviceMessage.java`,
-`DeviceMessageWriter.java` and `UhidManager.java`, and the upstream tests.
+`DeviceMessageWriter.java` and `UhidManager.java`, and the recorder, FFmpeg configuration and upstream tests.
 
 The build **applies** this patch with `patch -p1`.
 
@@ -230,10 +231,13 @@ the phone.
   group-gestures-v1
   relay-v1
   stream-v1
+  stream-av-v2
+  usb-input-v1
   gamepad-rumble-v1
   uhid-permission-v1
   version:5.1
   ```
+  The linked FFmpeg build also lists each available output format as `stream-mux:<format>` and transport as `stream-protocol:<protocol>`.
 - **The relay forwards anything that is not a video frame.** A standard scrcpy
   `INJECT_TOUCH_EVENT` packet passes through unchanged.
 - **The engine lives in a macOS bundle** at

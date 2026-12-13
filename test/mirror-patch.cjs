@@ -25,6 +25,7 @@ const nativeDir = path.join(root, 'native');
 const NATIVE_MODULES = [
   'app/src/omnicast_encoder.c', 'app/src/omnicast_encoder.h',
   'app/src/omnicast_keyboard.c', 'app/src/omnicast_keyboard.h',
+  'app/src/omnicast_usb_panel.c', 'app/src/omnicast_usb_panel.h',
   'app/src/omnicast_keymap.c', 'app/src/omnicast_keymap.h',
   'app/src/omnicast_relay.c', 'app/src/omnicast_relay.h',
   'app/src/omnicast_stream.c', 'app/src/omnicast_stream.h',

@@ -34,7 +34,7 @@ function readStore(file) {
     if (!data || typeof data !== 'object' || !Array.isArray(data.jobs)) {
       return { jobs: [] };
     }
-    return { jobs: data.jobs };
+    return { jobs: data.jobs, parallel: data.parallel };
   } catch {
     return { jobs: [] };
   }

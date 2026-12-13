@@ -191,7 +191,7 @@ test('a stream without video and without audio cannot be started', () => {
 
 test('the native arguments carry the destination and the format', () => {
   const args = streamArguments({ platform: 'youtube' });
-  assert.ok(args.includes('--stream=rtmp://a.rtmp.youtube.com/live2'));
+  assert.ok(args.includes('--stream=@env'));
   assert.ok(args.includes('--stream-format=flv'));
 });
 

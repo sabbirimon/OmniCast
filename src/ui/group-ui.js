@@ -267,7 +267,7 @@
     }
     canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = release;
     canvas.onkeydown = (event) => {
-      if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
+      if (busy || playing || !tile.count || event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
           (event.key === 'Escape' && document.fullscreenElement)) return;
       const keys = $('wall-sync').checked ? [...selectedKeys.keys()] : [key];
       const pos = mapping()[event.key.toUpperCase()];
@@ -286,13 +286,15 @@
         ArrowUp: 'up',
         Tab: 'tab',
       }[event.key];
-      if (action || event.key.length === 1) {
+      if (event.key === 'Tab' && event.shiftKey) return;
+      if (action || Array.from(event.key).length === 1) {
         event.preventDefault();
         invoke(window.omni.wallKeyboard(session.id, keys, action || 'text', action ? '' : event.key));
       }
     };
     canvas.onwheel = (event) => {
       event.preventDefault();
+      if (busy || playing || !tile.count) return;
       window.omni.wallScroll(
         session.id,
         key,
@@ -822,6 +824,7 @@
       : '<p>Connect a phone and approve Android debugging.</p>';
     $('group-leader').replaceChildren(...online.map((key) => new Option(label(key), key)));
     $('group-leader').value = leader;
+    $('group-hid').disabled = !online.length;
     $('group-count').textContent = online.length + ' online / ' + selectedKeys.size + ' selected';
     for (const id of ['group-presets', 'group-name', 'group-all', 'group-leader']) $(id).disabled = locked;
     if (active) {
@@ -949,6 +952,7 @@
         screen.focus({ preventScroll: true });
     }
   }
+  $('group-hid').onclick = () => window.omniHid.open([...selectedKeys.keys()]);
   $('group-customize').onclick = () => editControls('studio-group');
   document.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-group-key]');

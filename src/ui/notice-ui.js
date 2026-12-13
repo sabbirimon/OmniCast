@@ -29,7 +29,7 @@
     info: 'info',
   };
   const TITLES = {
-    caution: 'Not supported',
+    caution: 'Warning',
     error: 'Something went wrong',
     success: 'Done',
     info: 'Note',
@@ -79,7 +79,16 @@
       const more = document.createElement('p');
       more.className = 'popup-detail';
       more.textContent = String(detail);
-      body.append(more);
+      if (String(detail).length > 160 || String(detail).includes('\n')) {
+        const disclosure = document.createElement('details');
+        const label = document.createElement('summary');
+        label.textContent = 'Technical details';
+        disclosure.className = 'popup-diagnostics';
+        disclosure.append(label, more);
+        body.append(disclosure);
+      } else {
+        body.append(more);
+      }
     }
 
     const close = document.createElement('button');
@@ -104,6 +113,8 @@
       if (!oldest) break;
       container.removeChild(oldest);
     }
+
+    container.scrollTop = container.scrollHeight;
 
     // A success fades on its own, because it does not need reading twice.
     // A failure stays until it is closed.

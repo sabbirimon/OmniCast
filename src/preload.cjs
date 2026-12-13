@@ -1,6 +1,12 @@
 'use strict';
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+async function gameRequest(channel, ...args) {
+  const reply = await ipcRenderer.invoke(channel, ...args);
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.result;
+}
+
 contextBridge.exposeInMainWorld('omni', {
   issueReport: (action, title, body) => ipcRenderer.invoke('issue-report', action, title, body),
   crashReports: () => ipcRenderer.invoke('crash-reports'),
@@ -29,6 +35,8 @@ contextBridge.exposeInMainWorld('omni', {
   taskAdd: job => ipcRenderer.invoke('task-add',job),
   taskChange: (id,action) => ipcRenderer.invoke('task-change',id,action),
   downloadResolve: url => ipcRenderer.invoke('download-resolve',url),
+  downloadBatch: urls => ipcRenderer.invoke('download-batch', urls),
+  downloadQueue: (action, value) => ipcRenderer.invoke('download-queue', action, value),
   downloadAdd: job => ipcRenderer.invoke('download-add',job),
   downloadChange: (id,action) => ipcRenderer.invoke('download-change',id,action),
   downloadReveal: id => ipcRenderer.invoke('download-reveal',id),
@@ -85,6 +93,11 @@ contextBridge.exposeInMainWorld('omni', {
   control: (key, kind, action, shade) => ipcRenderer.invoke('control', key, kind, action, shade),
   controlState: (key, kind) => ipcRenderer.invoke('control-state', key, kind),
   virtualInput: (key, kind, type, text) => ipcRenderer.invoke('virtual-input', key, kind, type, text),
+  hidUsbList: () => ipcRenderer.invoke('hid-usb-list'),
+  phoneRescan: () => ipcRenderer.invoke('phone-rescan'),
+  hidOpen: (id, keys, transport) => ipcRenderer.invoke('hid-open', id, keys, transport),
+  hidReport: (id, event) => ipcRenderer.invoke('hid-report', id, event),
+  hidClose: id => ipcRenderer.invoke('hid-close', id),
   virtualKey: (key, kind, keyId, modifiers) => ipcRenderer.invoke('virtual-key', key, kind, keyId, modifiers),
   virtualKeyboardLayout: (type, options) => ipcRenderer.invoke('virtual-keyboard-layout', type, options),
   clipboardSet: (key, kind, text) => ipcRenderer.invoke('clipboard-set', key, kind, text),
@@ -102,6 +115,7 @@ contextBridge.exposeInMainWorld('omni', {
   fileTransfer: (key, kind, mode, folders) => ipcRenderer.invoke('file-transfer', key, kind, mode, folders),
   revealBackup: (key) => ipcRenderer.invoke('reveal-backup', key),
   photo: (key, useCatalog) => ipcRenderer.invoke('photo', key, useCatalog),
+  phoneDB: key => ipcRenderer.invoke('phone-db', key),
   photoCredit: (key, license) => ipcRenderer.invoke('photo-credit', key, license),
   pair: (address, code) => ipcRenderer.invoke('pair', address, code),
   connect: (address) => ipcRenderer.invoke('connect', address),
@@ -119,14 +133,17 @@ contextBridge.exposeInMainWorld('omni', {
   appLockBiometricEnable: () => ipcRenderer.invoke('app-lock-biometric-enable'),
   appLockBiometricDisable: () => ipcRenderer.invoke('app-lock-biometric-disable'),
   appLockBiometricUnlock: () => ipcRenderer.invoke('app-lock-biometric-unlock'),
+  broadcastSite: (action, value) => ipcRenderer.invoke('broadcast-site', action, value),
+  broadcastStart: () => ipcRenderer.invoke('broadcast-start'),
+  broadcastCancelRetry: id => ipcRenderer.invoke('broadcast-cancel-retry', id),
   streamKey: (key) => ipcRenderer.invoke('stream-key', key),
   captureCameras: (key, kind) => ipcRenderer.invoke('capture-cameras', key, kind),
-  gameProfiles: () => ipcRenderer.invoke('game-profiles'),
-  gameProfile: (packageName) => ipcRenderer.invoke('game-profile', packageName),
-  gameProfileChange: (packageName, changes) => ipcRenderer.invoke('game-profile-change', packageName, changes),
-  gameProfileRemove: (packageName) => ipcRenderer.invoke('game-profile-remove', packageName),
-  gameProfileExport: (packageName) => ipcRenderer.invoke('game-profile-export', packageName),
-  gameProfileImport: (data) => ipcRenderer.invoke('game-profile-import', data),
+  gameProfiles: () => gameRequest('game-profiles'),
+  gameProfile: (packageName) => gameRequest('game-profile', packageName),
+  gameProfileChange: (packageName, changes) => gameRequest('game-profile-change', packageName, changes),
+  gameProfileRemove: (packageName) => gameRequest('game-profile-remove', packageName),
+  gameProfileExport: (packageName) => gameRequest('game-profile-export', packageName),
+  gameProfileImport: (data) => gameRequest('game-profile-import', data),
   otg: (key) => ipcRenderer.invoke('otg', key),
   stopOtg: () => ipcRenderer.invoke('otg-stop'),
   usbWireless: (key, transport, action, address) => ipcRenderer.invoke('usb-wireless', key, transport, action, address),
@@ -144,5 +161,9 @@ contextBridge.exposeInMainWorld('omni', {
   onState: (callback) => ipcRenderer.on('state', (_event, data) => callback(data)),
   onNotice: (callback) => ipcRenderer.on('notice', (_event, data) => callback(data)),
   // Clear the list of recent notices. The person asked for them to go.
+  dismissConnection: id => ipcRenderer.invoke('connection-dismiss',id),
+  logsExport: () => ipcRenderer.invoke('logs-export'),
+  logsImport: () => ipcRenderer.invoke('logs-import'),
+  logsDelete: (section,record) => ipcRenderer.invoke('logs-delete',section,record),
   clearNotices: () => ipcRenderer.invoke('notices-clear'),
 });

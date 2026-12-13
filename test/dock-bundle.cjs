@@ -52,7 +52,7 @@ test('a bundle is not removed while another window of the same phone is using it
   const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
   assert.ok(main.includes('removeDockBundle(bundle, deviceKey)'),
     'the bundle is removed without knowing whether another window is using it.');
-  assert.ok(main.includes('stillRunning'), 'the other window of the phone is not looked for.');
+  assert.ok(main.includes('--bundle.users > 0'), 'the other window of the phone is not looked for.');
 });
 
 test('the bundle of a phone is the same for its phone screen and its desktop mode', () => {

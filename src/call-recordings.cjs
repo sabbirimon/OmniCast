@@ -43,10 +43,21 @@ async function prepareCall(parent, details, device, name) {
   await writeMetadata(entry);
   return entry;
 }
-async function inspectMedia(filename) {
+async function inspectMedia(filename, { run, ffprobe } = {}) {
   try {
     const size = (await fs.stat(filename)).size;
     if (!size) return;
+    if (ffprobe && run) {
+      const report = JSON.parse(await run(ffprobe, ['-v','error','-show_entries',
+        'stream=codec_type,codec_name,width,height,channels,sample_rate:format=duration','-of','json',filename], { timeout: 15000, stdoutOnly: true }));
+      const video = report.streams?.find(track => track.codec_type === 'video');
+      const audio = report.streams?.find(track => track.codec_type === 'audio');
+      const durationSeconds = Number(report.format?.duration);
+      if ((!video && !audio) || !(durationSeconds > 0)) return;
+      return { name: path.basename(filename), bytes: size, audio: Boolean(audio), video: Boolean(video),
+        durationSeconds, videoCodec: video?.codec_name, width: video?.width, height: video?.height,
+        audioCodec: audio?.codec_name, channels: audio?.channels, sampleRate: Number(audio?.sample_rate) || undefined };
+    }
     let audio, video;
     if (filename.endsWith('.wav')) {
       const handle = await fs.open(filename, 'r');

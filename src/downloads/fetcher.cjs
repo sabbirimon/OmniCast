@@ -5,6 +5,8 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const { URL } = require('node:url');
+const { pipeline } = require('node:stream/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 
 /**
  * OmniCast media fetcher.
@@ -173,6 +175,7 @@ function request(url, { headers = {}, method = 'GET', signal } = {}) {
       resolve(res);
     });
 
+    req.setTimeout(45_000, () => req.destroy(new Error('The media server stopped responding.')));
     req.once('error', reject);
     req.end();
   });
@@ -215,6 +218,9 @@ async function probe(url, { signal } = {}) {
     const status = res.statusCode;
     const range = res.headers['content-range'];
     const length = Number(res.headers['content-length']);
+    if (status >= 200 && status < 300 && /^text\/html\b/i.test(res.headers['content-type'] || '')) {
+      throw new Error('The media link returned a web page. Paste the original video page link.');
+    }
 
     if (status === 206 && typeof range === 'string') {
       const match = /bytes\s+\d+-\d+\/(\d+|\*)/i.exec(range);
@@ -253,8 +259,8 @@ async function probe(url, { signal } = {}) {
 /**
  * Download one part into its own file.
  */
-async function fetchPart(url, part, target, { signal, onProgress, onSuccess } = {}) {
-  const headers = { Range: 'bytes=' + part.start + '-' + part.end };
+async function fetchPart(url, part, target, { signal, onProgress, onSuccess, ranged = true } = {}) {
+  const headers = ranged ? { Range: 'bytes=' + part.start + '-' + part.end } : {};
   const { res } = await requestFollowingRedirects(url, { headers, signal });
 
   if (res.statusCode !== 206 && res.statusCode !== 200) {
@@ -267,29 +273,24 @@ async function fetchPart(url, part, target, { signal, onProgress, onSuccess } = 
     throw error;
   }
 
-  const handle = fs.openSync(target, 'w');
-  let written = 0;
-
-  try {
-    await new Promise((resolve, reject) => {
-      res.on('data', (chunk) => {
-        try {
-          fs.writeSync(handle, chunk);
-        } catch (error) {
-          res.destroy();
-          reject(error);
-          return;
-        }
-        written += chunk.length;
-        onProgress?.(chunk.length);
-      });
-      res.once('error', reject);
-      res.once('end', resolve);
-    });
-  } finally {
-    fs.closeSync(handle);
+  if (ranged) {
+    const range = /^bytes (\d+)-(\d+)\/(?:\d+|\*)$/i.exec(res.headers['content-range'] || '');
+    if (res.statusCode !== 206 || Number(range?.[1]) !== part.start || Number(range?.[2]) !== part.end) {
+      res.destroy();
+      throw new Error('The server returned a different byte range than requested.');
+    }
   }
 
+  let written = 0;
+  await pipeline(res, async function* countBytes(chunks) {
+    for await (const chunk of chunks) {
+      written += chunk.length;
+      onProgress?.(chunk.length);
+      yield chunk;
+    }
+  }, fs.createWriteStream(target), { signal });
+
+  if (ranged && written !== part.end - part.start + 1) throw new Error('The media transfer was incomplete.');
   onSuccess?.();
 
   return written;
@@ -298,21 +299,18 @@ async function fetchPart(url, part, target, { signal, onProgress, onSuccess } = 
 /**
  * Concatenate the parts into the output file.
  */
-function joinParts(directory, parts, output) {
+async function joinParts(directory, parts, output, signal) {
   const temporary = output + '.tmp';
-  const handle = fs.openSync(temporary, 'w');
-
   try {
     for (let index = 0; index < parts.length; ++index) {
-      const source = partPath(directory, index);
-      const data = fs.readFileSync(source);
-      fs.writeSync(handle, data);
+      await pipeline(fs.createReadStream(partPath(directory, index)),
+        fs.createWriteStream(temporary, { flags: index ? 'a' : 'w' }), { signal });
     }
+    signal?.throwIfAborted();
+    await fs.promises.rename(temporary, output);
   } finally {
-    fs.closeSync(handle);
+    await fs.promises.rm(temporary, { force: true });
   }
-
-  fs.renameSync(temporary, output);
 }
 
 /**
@@ -450,7 +448,7 @@ async function download(url, {
   const outstanding = missingParts(parts, done);
 
   if (!outstanding.length) {
-    joinParts(directory, parts, output);
+    await joinParts(directory, parts, output, signal);
     writeSidecar(sidecarFile, makeSidecar({
       url: current, size: info.size, etag: info.etag, lastModified: info.lastModified,
       parts, done: parts,
@@ -473,6 +471,7 @@ async function download(url, {
   let allowance = retries;
   const queue = [...outstanding];
   let bytes = downloadedBytes(parts, done);
+  if (bytes) onProgress?.(bytes);
 
   const save = () => {
     writeSidecar(sidecarFile, makeSidecar({
@@ -490,10 +489,12 @@ async function download(url, {
       if (signal?.aborted) {
         throw new Error('The download was stopped.');
       }
+      let attemptBytes = 0;
       try {
         await fetchPart(current, part, target, {
-          signal,
+          signal, ranged: info.resumable,
           onProgress: (count) => {
+            attemptBytes += count;
             bytes += count;
             onProgress?.(count);
           },
@@ -504,6 +505,8 @@ async function download(url, {
         save();
         return;
       } catch (error) {
+        bytes -= attemptBytes;
+        if (attemptBytes) onProgress?.(-attemptBytes);
         if (signal?.aborted) {
           throw error;
         }
@@ -516,14 +519,14 @@ async function download(url, {
             current = fresh;
             onState?.({ phase: 'renewing', reason: 'The address of the media had expired.' });
             // The renewal does not count as a failed attempt.
-            --attempt;
-            continue;
+            if (attempt < allowance) continue;
+            throw error;
           }
         }
         if (attempt >= allowance) {
           throw error;
         }
-        await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
+        await delay(retryDelay(attempt), undefined, { signal });
       }
     }
   }
@@ -531,41 +534,14 @@ async function download(url, {
   /**
    * Run the parts, opening the connections by ramp.
    */
-  async function pump() {
-    let open = 0;
-
-    const start = (part) => {
-      const index = parts.findIndex((p) => p.start === part.start && p.end === part.end);
-      ++open;
-      runPart(part, index).catch((error) => {
-        open = -1e9; // the error is reported by the caller
-        throw error;
-      }).finally(() => { --open; });
-    };
-
-    for (const count of ramp) {
-      for (let i = 0; i < count && queue.length; ++i) {
-        start(queue.shift());
-      }
-      // The ramp waits for the current wave to settle before opening more.
-      while (open > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      if (open < 0) {
-        throw new Error('The download failed.');
-      }
-    }
-
-    // The remaining parts run at full width.
-    await Promise.all(queue.map((part) => {
-      const index = parts.findIndex((p) => p.start === part.start && p.end === part.end);
-      return runPart(part, index);
-    }));
+  for (const count of ramp) {
+    const batch = queue.splice(0, count);
+    const results = await Promise.allSettled(batch.map(part => runPart(part, parts.indexOf(part))));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
-  await pump();
-
-  joinParts(directory, parts, output);
+  await joinParts(directory, parts, output, signal);
   writeSidecar(sidecarFile, makeSidecar({
     url: current, size: info.size, etag: info.etag, lastModified: info.lastModified,
     parts, done: parts,

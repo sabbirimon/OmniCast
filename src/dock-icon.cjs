@@ -68,15 +68,16 @@ function phoneMark(appMark, photo) {
   const size = 512;
   const canvas = appMark.resize({ width: size, height: size, quality: 'best' });
   if (canvas.isEmpty()) return null;
-  const phone = photo.resize({
-    width: Math.round(size * 0.62), height: Math.round(size * 0.62), quality: 'best',
-  });
+  const { width, height } = photo.getSize();
+  const scale = size * 0.62 / Math.max(width, height);
+  const phone = photo.resize({ width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)), quality: 'best' });
   if (phone.isEmpty()) return null;
   const fitted = phone.getSize();
   const pixels = phone.toBitmap();
   const base = canvas.toBitmap();
   const left = Math.round((size - fitted.width) / 2);
-  const top = Math.round(size * 0.2);
+  const top = Math.round((size - fitted.height) / 2);
   const stride = fitted.width * 4;
   for (let row = 0; row < fitted.height; row++) {
     const from = row * stride;

@@ -6,6 +6,7 @@
 #include "common.h"
 
 #include "controller.h"
+#include "coords.h"
 #include "omnicast_gamepad.h"
 
 // The screen is only used through a pointer here, so it is declared rather
@@ -47,7 +48,10 @@ struct sc_omnicast_gamepad_input {
     // woken, and read by the thread.
     const struct sc_omnicast_gamepad_rule *current;
 
-    // The thread that plays the macros.
+    // Captured on the SDL thread before dispatch to the worker.
+    struct sc_size action_size;
+
+    // The thread that plays the macros and swipes.
     sc_thread thread;
 
     // Whether the thread has been started. The thread handle itself is a

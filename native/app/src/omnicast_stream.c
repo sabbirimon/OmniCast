@@ -22,6 +22,7 @@
 #include "omnicast_stream.h"
 
 #include <assert.h>
+#include <libavutil/time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -88,7 +89,7 @@ build_url(const char *url, const char *key) {
     // string. The key itself may already contain a query string, so the
     // separator depends on the URL.
     size_t len = strlen(url);
-    const char *separator = strchr(url, '?') ? "&" : "/";
+    const char *separator = strchr(url, '?') ? "&" : len && url[len - 1] == '/' ? "" : "/";
 
     size_t total = len + strlen(separator) + strlen(key) + 1;
     char *result = malloc(total);
@@ -105,13 +106,14 @@ build_url(const char *url, const char *key) {
  */
 static bool
 set_extradata(AVStream *ostream, const AVPacket *packet) {
-    uint8_t *extradata = av_malloc((size_t) packet->size);
+    uint8_t *extradata = av_mallocz((size_t) packet->size + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!extradata) {
         LOG_OOM();
         return false;
     }
 
     memcpy(extradata, packet->data, (size_t) packet->size);
+    av_freep(&ostream->codecpar->extradata);
     ostream->codecpar->extradata = extradata;
     ostream->codecpar->extradata_size = packet->size;
 
@@ -142,6 +144,29 @@ push_packet(struct sc_omnicast_stream *stream,
 
     sc_mutex_lock(&stream->mutex);
 
+    bool video = queue == &stream->video_queue;
+    if (packet->pts == AV_NOPTS_VALUE) {
+        AVPacket **config = video ? &stream->video_config : &stream->audio_config;
+        av_packet_free(config);
+        *config = av_packet_clone(packet);
+        if (stream->header_written) {
+            sc_mutex_unlock(&stream->mutex);
+            av_packet_free(&copy);
+            return;
+        }
+    } else if (stream->wait_keyframe) {
+        if (video && (packet->flags & AV_PKT_FLAG_KEY)) stream->wait_keyframe = false;
+        else {
+            sc_mutex_unlock(&stream->mutex);
+            av_packet_free(&copy);
+            return;
+        }
+    }
+    if (stream->stopped || (!stream->header_written && sc_vecdeque_size(queue) >= SC_OMNICAST_STREAM_QUEUE_LIMIT)) {
+        sc_mutex_unlock(&stream->mutex);
+        av_packet_free(&copy);
+        return;
+    }
     while (sc_vecdeque_size(queue) >= SC_OMNICAST_STREAM_QUEUE_LIMIT) {
         AVPacket *oldest = sc_vecdeque_pop(queue);
         if (oldest) {
@@ -150,7 +175,7 @@ push_packet(struct sc_omnicast_stream *stream,
         ++stream->dropped;
     }
 
-    sc_vecdeque_push(queue, copy);
+    if (!sc_vecdeque_push(queue, copy)) av_packet_free(&copy);
 
     sc_cond_signal(&stream->cond);
     sc_mutex_unlock(&stream->mutex);
@@ -193,6 +218,15 @@ guess_format(const char *url) {
 /**
  * Open the output.
  */
+static int
+interrupt_output(void *data) {
+    struct sc_omnicast_stream *stream = data;
+    sc_mutex_lock(&stream->mutex);
+    bool stopped = stream->stopped && av_gettime_relative() >= stream->interrupt_at;
+    sc_mutex_unlock(&stream->mutex);
+    return stopped;
+}
+
 static AVFormatContext *
 open_output(struct sc_omnicast_stream *stream, const char *url) {
     const char *format = stream->format ? stream->format
@@ -205,23 +239,20 @@ open_output(struct sc_omnicast_stream *stream, const char *url) {
         return NULL;
     }
 
-    ctx->url = av_strdup(url);
-    if (!ctx->url) {
-        avformat_free_context(ctx);
-        return NULL;
+    ctx->flush_packets = 1;
+    ctx->interrupt_callback.callback = interrupt_output;
+    ctx->interrupt_callback.opaque = stream;
+    if (!(ctx->oformat->flags & AVFMT_NOFILE)) {
+        AVDictionary *options = NULL;
+        av_dict_set(&options, "rw_timeout", "5000000", 0);
+        ret = avio_open2(&ctx->pb, url, AVIO_FLAG_WRITE, &ctx->interrupt_callback, &options);
+        av_dict_free(&options);
+        if (ret < 0) {
+            LOGE("Could not connect to the stream destination (%d)", ret);
+            avformat_free_context(ctx);
+            return NULL;
+        }
     }
-
-    // The output is not seekable, and it must not block for a long time on a
-    // slow network: a stalled write would grow the queue.
-    ret = avio_open(&ctx->pb, url, AVIO_FLAG_WRITE);
-    if (ret < 0) {
-        char message[AV_ERROR_MAX_STRING_SIZE];
-        av_strerror(ret, message, sizeof(message));
-        LOGE("Could not open the stream destination %s: %s", url, message);
-        avformat_free_context(ctx);
-        return NULL;
-    }
-
     return ctx;
 }
 
@@ -290,7 +321,7 @@ write_encoded_packet(AVPacket *packet, void *userdata) {
  *     hardware encoder when one is available.
  */
 static int
-run_stream(void *data) {
+run_stream_once(void *data) {
     struct sc_omnicast_stream *stream = data;
 
     bool error = false;
@@ -323,8 +354,10 @@ run_stream(void *data) {
         sc_mutex_lock(&stream->mutex);
 
         while (!stream->stopped
-                && sc_vecdeque_is_empty(&stream->video_queue)
-                && sc_vecdeque_is_empty(&stream->audio_queue)) {
+                && ((sc_vecdeque_is_empty(&stream->video_queue)
+                     && sc_vecdeque_is_empty(&stream->audio_queue))
+                    || (!header_written && ((stream->video && sc_vecdeque_is_empty(&stream->video_queue))
+                        || (stream->audio && sc_vecdeque_is_empty(&stream->audio_queue)))))) {
             sc_cond_wait(&stream->cond, &stream->mutex);
         }
 
@@ -348,27 +381,10 @@ run_stream(void *data) {
             // The output streams are created from the input parameters. The
             // codec parameters are the ones the device announced, so the
             // packets can be copied verbatim: this is a remux.
-            if (!stream->video_init) {
-                if (video_pkt) {
-                    av_packet_free(&video_pkt);
-                }
-                if (audio_pkt) {
-                    av_packet_free(&audio_pkt);
-                }
-                continue;
-            }
-
-            // Does the destination take the codec the device produced? If
-            // it does, the packets are copied verbatim and no encoder is
-            // used at all.
-            const char *format = stream->format ? stream->format : "flv";
-            bool remux = destination_takes_codec(format,
-                                                 stream->video_params->codec_id);
-
+            const char *format = ctx->oformat->name;
+            bool remux = !stream->video || destination_takes_codec(format, stream->video_params->codec_id);
             if (remux) {
-                LOGI("Streaming to %s by remuxing the %s the device "
-                     "produced: no encoding, no latency", url,
-                     avcodec_get_name(stream->video_params->codec_id));
+                LOGI("Streaming with encoded device packets (%s)", format);
             } else {
                 // A re-encode is unavoidable. The hardware encoder is
                 // preferred, and every core is used.
@@ -439,14 +455,14 @@ run_stream(void *data) {
             }
 
             if (!stream->encoder && stream->video_expects_config_packet
-                    && video_pkt) {
+                    && video_pkt && video_pkt->pts == AV_NOPTS_VALUE) {
                 if (!set_extradata(ctx->streams[stream->video_stream_index],
                                    video_pkt)) {
                     error = true;
                     goto end;
                 }
             }
-            if (stream->audio_expects_config_packet && audio_pkt) {
+            if (stream->audio_expects_config_packet && audio_pkt && audio_pkt->pts == AV_NOPTS_VALUE) {
                 if (!set_extradata(ctx->streams[stream->audio_stream_index],
                                    audio_pkt)) {
                     error = true;
@@ -464,15 +480,19 @@ run_stream(void *data) {
             }
 
             header_written = true;
+            sc_mutex_lock(&stream->mutex);
+            stream->header_written = true;
+            sc_mutex_unlock(&stream->mutex);
+            LOGI("OmniCast output %u live", stream->output_number);
 
             // The config packet is consumed by the header, so it is not
             // written as a frame.
             if (!stream->encoder && video_pkt
-                    && stream->video_expects_config_packet) {
+                    && stream->video_expects_config_packet && video_pkt->pts == AV_NOPTS_VALUE) {
                 av_packet_free(&video_pkt);
                 video_pkt = NULL;
             }
-            if (audio_pkt && stream->audio_expects_config_packet) {
+            if (audio_pkt && stream->audio_expects_config_packet && audio_pkt->pts == AV_NOPTS_VALUE) {
                 av_packet_free(&audio_pkt);
                 audio_pkt = NULL;
             }
@@ -498,17 +518,10 @@ run_stream(void *data) {
                 // The device's time base is not known here, so the
                 // timestamps are rescaled into the microsecond base of the
                 // output stream, exactly like the recorder does.
-                av_packet_rescale_ts(video_pkt, SC_OMNICAST_STREAM_TIME_BASE,
-                                     ostream->time_base);
-
-                if (pts_origin == AV_NOPTS_VALUE
-                        && video_pkt->pts != AV_NOPTS_VALUE) {
-                    pts_origin = video_pkt->pts;
-                }
-                if (video_pkt->pts != AV_NOPTS_VALUE) {
-                    video_pkt->pts -= pts_origin;
-                }
+                if (pts_origin == AV_NOPTS_VALUE) pts_origin = video_pkt->pts;
+                video_pkt->pts = FFMAX(0, video_pkt->pts - pts_origin);
                 video_pkt->dts = video_pkt->pts;
+                av_packet_rescale_ts(video_pkt, SC_OMNICAST_STREAM_TIME_BASE, ostream->time_base);
                 video_pkt->stream_index = stream->video_stream_index;
                 video_pkt->duration = 0;
 
@@ -531,16 +544,10 @@ run_stream(void *data) {
         if (audio_pkt) {
             AVStream *ostream = ctx->streams[stream->audio_stream_index];
 
-            av_packet_rescale_ts(audio_pkt, SC_OMNICAST_STREAM_TIME_BASE,
-                                 ostream->time_base);
-
-            if (pts_origin == AV_NOPTS_VALUE && audio_pkt->pts != AV_NOPTS_VALUE) {
-                pts_origin = audio_pkt->pts;
-            }
-            if (audio_pkt->pts != AV_NOPTS_VALUE) {
-                audio_pkt->pts -= pts_origin;
-            }
+            if (pts_origin == AV_NOPTS_VALUE) pts_origin = audio_pkt->pts;
+            audio_pkt->pts = FFMAX(0, audio_pkt->pts - pts_origin);
             audio_pkt->dts = audio_pkt->pts;
+            av_packet_rescale_ts(audio_pkt, SC_OMNICAST_STREAM_TIME_BASE, ostream->time_base);
             audio_pkt->stream_index = stream->audio_stream_index;
             audio_pkt->duration = 0;
 
@@ -571,21 +578,65 @@ run_stream(void *data) {
 
 end:
     if (ctx) {
+        if (!(ctx->oformat->flags & AVFMT_NOFILE)) avio_closep(&ctx->pb);
         // The avio context is closed by avformat_free_context() when it was
         // opened by avio_open().
         avformat_free_context(ctx);
     }
     free(url);
 
-    if (stream->dropped) {
-        LOGW("The stream dropped %lu frames because the destination was too "
-             "slow", stream->dropped);
-    }
+    return error ? -1 : 0;
+}
 
-    if (stream->cbs && stream->cbs->on_ended) {
-        stream->cbs->on_ended(stream, !error, stream->cbs_userdata);
+static void
+restart_queue(struct sc_omnicast_stream_queue *queue, const AVPacket *config) {
+    while (!sc_vecdeque_is_empty(queue)) {
+        AVPacket *packet = sc_vecdeque_pop(queue);
+        av_packet_free(&packet);
     }
+    if (config) {
+        AVPacket *copy = av_packet_clone(config);
+        if (copy && !sc_vecdeque_push(queue, copy)) av_packet_free(&copy);
+    }
+}
 
+static int
+run_stream(void *data) {
+    struct sc_omnicast_stream *stream = data;
+    const char *retry = getenv("OMNICAST_STREAM_RETRY");
+    int attempts = retry && !strcmp(retry, "1") ? 5 : 0;
+    bool success;
+    for (int i = 0; ; ++i) {
+        success = run_stream_once(stream) == 0;
+        sc_mutex_lock(&stream->mutex);
+        if (success || stream->stopped || i >= attempts) {
+            if (stream->stopped) success = true;
+            stream->stopped = true;
+            sc_mutex_unlock(&stream->mutex);
+            break;
+        }
+        LOGW("OmniCast output %u retrying (attempt %d of %d)", stream->output_number, i + 1, attempts);
+        sc_tick deadline = sc_tick_now() + SC_TICK_FROM_SEC(1 << i);
+        while (!stream->stopped && sc_tick_now() < deadline)
+            sc_cond_timedwait(&stream->cond, &stream->mutex, deadline);
+        if (stream->stopped) {
+            sc_mutex_unlock(&stream->mutex);
+            success = true;
+            break;
+        }
+        restart_queue(&stream->video_queue, stream->video_config);
+        restart_queue(&stream->audio_queue, stream->audio_config);
+        stream->wait_keyframe = stream->video;
+        stream->header_written = false;
+        sc_mutex_unlock(&stream->mutex);
+        if (stream->encoder) {
+            sc_omnicast_encoder_destroy(stream->encoder);
+            free(stream->encoder);
+            stream->encoder = NULL;
+        }
+    }
+    if (stream->cbs && stream->cbs->on_ended)
+        stream->cbs->on_ended(stream, success, stream->cbs_userdata);
     return 0;
 }
 
@@ -597,7 +648,7 @@ sc_omnicast_stream_packet_sink_open(struct sc_packet_sink *sink,
                                      const AVCodecParameters *params,
                                      const struct sc_stream_session *session) {
     struct sc_omnicast_stream *stream =
-        container_of(sink, struct sc_omnicast_stream, packet_sink);
+        container_of(sink, struct sc_omnicast_track_sink, base)->owner;
 
     AVCodecParameters **target;
     if (params->codec_type == AVMEDIA_TYPE_VIDEO) {
@@ -613,10 +664,7 @@ sc_omnicast_stream_packet_sink_open(struct sc_packet_sink *sink,
     }
 
     // The parameters are copied because the caller owns the original.
-    if (*target) {
-        avcodec_parameters_free(target);
-        *target = NULL;
-    }
+    if (*target) return true;
 
     *target = avcodec_parameters_alloc();
     if (!*target) {
@@ -650,9 +698,9 @@ static enum sc_sink_result
 sc_omnicast_stream_packet_sink_push(struct sc_packet_sink *sink,
                                      const AVPacket *packet) {
     struct sc_omnicast_stream *stream =
-        container_of(sink, struct sc_omnicast_stream, packet_sink);
+        container_of(sink, struct sc_omnicast_track_sink, base)->owner;
 
-    if (packet->stream_index == 0) {
+    if (!container_of(sink, struct sc_omnicast_track_sink, base)->audio) {
         push_packet(stream, &stream->video_queue, packet);
     } else {
         push_packet(stream, &stream->audio_queue, packet);
@@ -672,7 +720,10 @@ sc_omnicast_stream_packet_sink_push_session(
 
 static void
 sc_omnicast_stream_packet_sink_disable(struct sc_packet_sink *sink) {
-    (void) sink;
+    struct sc_omnicast_stream *stream = container_of(sink, struct sc_omnicast_track_sink, base)->owner;
+    // A requested track was refused. Report the failure instead of publishing a different mix.
+    sc_omnicast_stream_stop(stream);
+    LOGW("OmniCast output %u failed (device track unavailable)", stream->output_number);
 }
 
 bool
@@ -719,7 +770,8 @@ sc_omnicast_stream_init(struct sc_omnicast_stream *stream, const char *url,
         .disable = sc_omnicast_stream_packet_sink_disable,
     };
 
-    stream->packet_sink.ops = &ops;
+    stream->video_sink = (struct sc_omnicast_track_sink) { .base.ops = &ops, .owner = stream };
+    stream->audio_sink = (struct sc_omnicast_track_sink) { .base.ops = &ops, .owner = stream, .audio = true };
 
     return true;
 }
@@ -755,6 +807,7 @@ sc_omnicast_stream_stop(struct sc_omnicast_stream *stream) {
     assert(stream);
 
     sc_mutex_lock(&stream->mutex);
+    stream->interrupt_at = av_gettime_relative() + 700000;
     stream->stopped = true;
     sc_cond_signal(&stream->cond);
     sc_mutex_unlock(&stream->mutex);
@@ -779,6 +832,16 @@ sc_omnicast_stream_destroy(struct sc_omnicast_stream *stream) {
         sc_mutex_destroy(&stream->mutex);
     }
 
+    while (!sc_vecdeque_is_empty(&stream->video_queue)) {
+        AVPacket *packet = sc_vecdeque_pop(&stream->video_queue);
+        av_packet_free(&packet);
+    }
+    while (!sc_vecdeque_is_empty(&stream->audio_queue)) {
+        AVPacket *packet = sc_vecdeque_pop(&stream->audio_queue);
+        av_packet_free(&packet);
+    }
+    sc_vecdeque_destroy(&stream->video_queue);
+    sc_vecdeque_destroy(&stream->audio_queue);
     if (stream->encoder) {
         sc_omnicast_encoder_destroy(stream->encoder);
         free(stream->encoder);
@@ -793,6 +856,8 @@ sc_omnicast_stream_destroy(struct sc_omnicast_stream *stream) {
         avcodec_parameters_free(&stream->audio_params);
     }
 
+    av_packet_free(&stream->video_config);
+    av_packet_free(&stream->audio_config);
     free(stream->url);
     free(stream->key);
 }

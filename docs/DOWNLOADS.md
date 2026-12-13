@@ -9,25 +9,22 @@ separate streams, both are fetched and **merged into one file**.
 1. Open the **Downloads** tab.
 2. Paste the link in the field, or press **Paste** to take it from the
    clipboard.
-3. Press **Add download**. The link is resolved and the quality picker opens.
+3. Press **Add to queue**. A video page opens the quality picker. A direct media file starts immediately.
 4. Choose the video quality and, if the video has no sound of its own, the
    audio track.
 5. Leave **Merge the audio track into the video** ticked to get one file with
-   picture and sound. Untick it to keep the two files apart.
+   picture and sound. Untick it to save only the video.
 6. Press **Download**.
 
-The job appears in the queue with a progress bar, the speed and the estimated
-time left. Each job has **Pause**, **Resume**, **Stop** and **Reveal** buttons.
+For a batch, paste one link per line. OmniCast picks the best available video and adds a separate audio track when the source offers one. HLS and DASH links use the bundled extractor to assemble media fragments.
 
 ## The queue
 
-- Up to **five** downloads run at once. The sixth waits and starts when a slot
-  frees. The jobs start in the order they were added.
+- Choose **1**, **2**, **3**, or **5** parallel downloads. Additional jobs wait in the order they were added. **Pause all** and **Resume paused** apply to the queue.
 - The queue survives a restart of the app. A job that was running when the app
   closed comes back as **interrupted** and is resumable from the byte it
   reached.
-- **Stop** removes the job and its parts. **Pause** keeps the parts, so the
-  download continues from the same offset when it is resumed.
+- **Stop** discards partial data and leaves a history entry. **Pause** keeps completed parts for sources that support resuming. **Show in folder** reveals a finished file.
 
 ## Resuming correctly
 

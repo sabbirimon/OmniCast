@@ -9,6 +9,9 @@
   // The folders the phone really has, so the tree on the left and the move
   // sheet both offer a real destination.
   let folderTree = [];
+  let folderVersion = 0;
+  let folderLimit = 200;
+  const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   // Where the user has been, so Back and Forward mean something.
   const history = { stack: [], at: -1 };
   const cache = new Map();
@@ -68,8 +71,11 @@
     await go(String(view.entry.parent));
   }
   async function loadFolders(key) {
+    const version = ++folderVersion;
     const reply = await invoke(omni.storageFolders(key));
+    if (version !== folderVersion || key !== $('storage-device').value) return;
     folderTree = reply?.result || [];
+    renderFolders();
   }
   // The folder tree on the left.
   function renderFolders() {
@@ -83,7 +89,10 @@
       return;
     }
     const currentId = view?.entry.id;
-    for (const folder of folderTree) {
+    const search = $('storage-folder-filter').value.trim().toLocaleLowerCase();
+    const folders = folderTree.filter(folder => !search || folder.path.toLocaleLowerCase().includes(search));
+    if (!folders.length) box.textContent = 'No matching folders.';
+    for (const folder of folders.slice(0, folderLimit)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = folder.name;
@@ -93,10 +102,12 @@
       button.onclick = () => void go(folder.id);
       box.append(button);
     }
+    if (folders.length > folderLimit) box.append(rowButton('Show more folders', () => { folderLimit += 200; renderFolders(); }));
   }
   // The sheet of actions a file offers.
   function openActions(entry) {
     const dialog = $('storage-actions');
+    const owner = view;
     const title = $('storage-actions-title');
     const list = $('storage-actions-list');
     title.textContent = entry.name + ' — ' + entry.path;
@@ -106,7 +117,7 @@
       button.type = 'button';
       button.className = style;
       button.textContent = text;
-      button.onclick = () => { dialog.close(); void action(); };
+      button.onclick = () => { dialog.close(); if (owner === view && !mutating) void action(); };
       list.append(button);
     };
     if (entry.type === 'directory') add('Open this folder', () => go(entry.id), 'button primary');
@@ -129,11 +140,6 @@
     add('Delete from the phone', () => remove(entry));
     dialog.showModal();
   }
-  // The name of a file or a folder, asked for on the phone's behalf.
-  function askName(title, current) {
-    const name = window.prompt(title, current || '');
-    return name === null ? null : name;
-  }
   async function download(entry) {
     const reply = await invoke(omni.storageDownload(view.key, entry.id));
     if (reply?.result) showNotice('Saved ' + reply.result);
@@ -143,32 +149,33 @@
     if (reply) showNotice('Opened on the phone.');
   }
   async function rename(entry) {
-    const name = askName('New name for ' + entry.name, entry.name);
-    if (name === null) return;
+    const key = view.key;
+    const name = await requestValue('New name for ' + entry.name, 'Rename', entry.name);
+    if (name === null || view?.key !== key) return;
     mutating = true;
     renderFiles();
     try {
-      const reply = await invoke(omni.storageRename(view.key, entry.id, name));
+      const reply = await invoke(omni.storageRename(key, entry.id, name));
       if (!reply) return;
       showNotice('Renamed to ' + reply.result.split('/').pop() + '.');
-      await loadFolders(view.key);
-      await go(view.entry.id, false);
+      if (view?.key !== key) return;
+      await loadFolders(key);
+      if (view?.key === key) await go(view.entry.id, false);
     } finally { mutating = false; renderFiles(); }
   }
   // Move a file into another folder, chosen from the folders the phone has.
   async function move(entry) {
     const key = view.key;
     const reply = await invoke(omni.storageFolders(key));
-    if (!reply) return;
+    if (!reply || view?.key !== key) return;
     const folders = (reply.result || []).filter(folder => folder.id !== entry.id
       && !folder.path.startsWith(entry.path + '/') && folder.path !== entry.path);
     if (!folders.length) {
       showNotice('There is no other folder to move it into.', 'caution');
       return;
     }
-    const choice = window.prompt('Move ' + entry.name + ' into which folder?\n\n'
-      + folders.map(folder => folder.path).join('\n'));
-    if (!choice) return;
+    const choice = await requestValue('Move ' + entry.name + ' to folder', 'Move', '', folders.map(folder => folder.path));
+    if (!choice || key !== view?.key) return;
     const wanted = folders.find(folder => folder.path === choice.trim());
     if (!wanted) {
       showNotice('That folder is not one of the phone\'s folders.', 'caution');
@@ -181,11 +188,12 @@
       if (!moved) return;
       showNotice('Moved to ' + moved.result.split('/').slice(0, -1).join('/') + '.');
       await loadFolders(key);
-      await go(view.entry.id, false);
+      if (view?.key === key) await go(view.entry.id, false);
     } finally { mutating = false; renderFiles(); }
   }
   async function remove(entry) {
     // Deleting a folder takes everything inside it, so the user is asked.
+    const key = view.key;
     const question = entry.type === 'directory'
       ? 'Delete the folder ' + entry.name + ' and everything in it from the phone?'
       : 'Delete ' + entry.name + ' from the phone?';
@@ -193,12 +201,14 @@
     mutating = true;
     renderFiles();
     try {
-      const reply = await invoke(omni.storageDelete(view.key, entry.id));
+      const reply = await invoke(omni.storageDelete(key, entry.id));
       if (!reply) return;
       showNotice('Deleted ' + entry.name + '.');
-      await loadFolders(view.key);
+      if (view?.key !== key) return;
+      await loadFolders(key);
       // The folder that was deleted may have been the one on screen.
-      if (view && !folderTree.some(folder => folder.id === view.entry.id)) await go('0', false);
+      if (view?.key !== key) return;
+      if (!folderTree.some(folder => folder.id === view.entry.id)) await go('0', false);
       else await go(view.entry.id, false);
     } finally { mutating = false; renderFiles(); }
   }
@@ -220,8 +230,13 @@
     for (const crumb of view.breadcrumbs) $('storage-breadcrumbs').append(rowButton(crumb.name, () => go(crumb.id)));
     const search = $('storage-filter').value.toLocaleLowerCase();
     const children = view.children.filter(e => e.name.toLocaleLowerCase().includes(search));
+    const bySize = (a, b) => b.size - a.size || names.compare(a.name, b.name);
+    const largest = children.slice().sort(bySize).slice(0, 12);
+    const sort = $('storage-sort').value;
+    children.sort(sort === 'size' ? bySize : (a, b) =>
+      (sort === 'type' ? Number(b.type === 'directory') - Number(a.type === 'directory') : 0) || names.compare(a.name, b.name));
     const total = children.reduce((sum,e) => sum + e.size, 0);
-    for (const entry of children.slice(0,12)) {
+    for (const entry of largest) {
       const item = rowButton(entry.name + ' · ' + size(entry.size), () => {
         if (entry.type === 'directory') void go(entry.id);
       }, 'storage-block');
@@ -284,12 +299,19 @@
       $('storage-folder-name').value = '';
       showNotice('Created ' + reply.result);
       await loadFolders(key);
-      await go(parentId, false);
+      if (view?.key === key) await go(parentId, false);
     }
   };
   $('storage-more').onclick = () => { limit += 200; renderFiles(); };
   $('storage-filter').oninput = () => { limit = 200; renderFiles(); };
-  $('storage-device').onchange = async () => {
+  $('storage-sort').onchange = () => { limit = 200; renderFiles(); };
+  $('storage-folder-filter').oninput = () => { folderLimit = 200; renderFolders(); };
+  async function switchDevice() {
+    if ($('storage-actions').open) $('storage-actions').close();
+    folderVersion++;
+    folderLimit = limit = 200;
+    $('storage-folder-filter').value = '';
+    $('storage-filter').value = '';
     browseVersion++;
     const key = $('storage-device').value;
     history.stack = [];
@@ -298,12 +320,14 @@
     folderTree = [];
     renderFiles();
     if (view) {
+      remember(view.entry.id);
       $('storage-status').textContent = 'Cached scan. Rescan for changes.';
       await loadFolders(key);
     } else {
       $('storage-status').textContent = 'Choose a scan folder.';
     }
-  };
+  }
+  $('storage-device').onchange = switchDevice;
   $('storage-scan').onclick = async () => {
     const key = $('storage-device').value;
     if (!key || busyKey || mutating) return;
@@ -351,8 +375,7 @@
       $('storage-device').replaceChildren(...phones.map(p => new Option(nameOf(p),p.key)));
       if (phones.some(p => p.key === previous)) $('storage-device').value = previous;
       phonesStamp = stamp;
-      view = cache.get($('storage-device').value);
-      renderFiles();
+      if ($('storage-device').value !== previous || !previous) void switchDevice();
     }
     if (!busyKey) $('storage-scan').disabled = !phones.length;
   });

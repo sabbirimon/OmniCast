@@ -152,6 +152,10 @@
           if (closing && dialog.open) dialog.close();
         }
       };
+      recorder.onstart = () => {
+        status('Recording video');
+        el('status').insertAdjacentHTML('beforeend', sessionClock({ recordingReady: true, recordingStartedAt: Date.now() }));
+      };
       recorder.start(500);
       recording = clip;
       status('Recording video…');

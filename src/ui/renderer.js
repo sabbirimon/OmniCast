@@ -70,6 +70,19 @@ let detailReport = null;
 let displayTarget;
 // The readings of the meters and the capabilities, per phone.
 const performanceState = {};
+const meterRequests = new Set();
+const manualMeters = new Set();
+function paintPerformance(key) {
+  const {phone,route} = current();
+  const panel = $('performance');
+  if (panel && phone?.key === key) {
+    const open = [...panel.querySelectorAll('details[open]')].map(d=>d.dataset.metric);
+    const focus = panel.contains(document.activeElement) && document.activeElement?.dataset.action;
+    panel.outerHTML = renderPerformance(phone, route);
+    for (const d of $('performance').querySelectorAll('details')) d.open=open.includes(d.dataset.metric);
+    if (focus) $('performance').querySelector('[data-action="'+focus+'"]')?.focus({preventScroll:true});
+  }
+}
 let expandedInfo = false;
 let saveTarget = '';
 let backupTarget;
@@ -292,6 +305,34 @@ $('display-check-talkback').onclick = () => {
 };
 $('display-check').addEventListener('close', () => { if (!$('display-check').open) displayTarget = undefined; });
 
+function requestValue(title, submit, value = '', choices) {
+  const dialog = $('value-dialog');
+  if (dialog.open) return Promise.resolve(null);
+  const text = $('value-text'), select = $('value-choice');
+  $('value-title').textContent = title;
+  $('value-submit').textContent = submit;
+  text.value = value;
+  text.hidden = text.disabled = Boolean(choices);
+  select.hidden = select.disabled = !choices;
+  select.replaceChildren(...(choices || []).map(choice => new Option(choice)));
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    const form = dialog.querySelector('form');
+    form.onsubmit = event => {
+      event.preventDefault();
+      const answer = choices ? select.value : text.value;
+      dialog.close();
+      resolve(answer);
+    };
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) form.onsubmit = null;
+      resolve(null);
+    }, { once: true });
+    dialog.showModal();
+    if (choices) select.focus(); else { text.focus(); text.select(); }
+  });
+}
+
 function ensureSelection() {
   if (!state.phones.some((item) => item.key === selected) && state.phones.length) {
     selected = state.phones.find((item) => item.connections.some((link) => link.state === 'device'))?.key || state.phones[0].key;
@@ -308,9 +349,9 @@ function ensureSelection() {
 function silhouette(phone, large = false) {
   const fallback = '<span class="profile ' + (silhouettes.has(phone.style) ? phone.style : '') +
     (large ? ' large' : '') + '" aria-hidden="true"></span>';
-  if (!phone.photo) return fallback;
-  return '<span class="device-portrait">' + fallback + '<img class="product-photo' + (large ? ' large' : '') +
-    '" data-device-photo src="' + esc(phone.photo) + '" alt="" loading="lazy"></span>';
+  const image = phone.photo ? '<img class="product-photo' + (large ? ' large' : '') +
+    '" data-device-photo src="' + esc(phone.photo) + '" alt="">' : '';
+  return '<span class="device-portrait' + (large ? ' large' : '') + '">' + fallback + image + '</span>';
 }
 
 function brandMark(phone) {
@@ -443,7 +484,20 @@ function powerButtons(actions, serial) {
     + (serial ? ' data-loader="' + esc(serial) + '"' : '') + '>' + esc(state.powerLabels[action]) + '</button>').join('');
 }
 
+function limitedUsbRows() {
+  return (state.usbPhones || []).filter(p=>!p.authorized).map(p=>'<div class="guide-card"><strong>'+esc(p.label)+'</strong><p>'
+    +(p.kind === 'apple' ? 'Apple USB device detected. Screen sharing uses Wi-Fi.</p><button type="button" class="link" data-apple-setup>Open screen sharing' :
+      'USB detected. Enable debugging and approve this computer for mirroring and file access.</p><button type="button" class="link" data-usb-input="'+esc(p.id)+'">Open USB input')
+    +'</button></div>').join('');
+}
+function paintPhoneSetup() {
+  if (!$('add-phone-dialog').open) return;
+  const phones=state.phones.filter(p=>p.connections.some(c=>c.kind==='usb'));
+  $('add-phone-results').innerHTML=phones.map(p=>'<p>'+esc(nameOf(p))+' · '+(p.connections.some(c=>c.kind==='usb' && c.state==='device')?'Ready':'Awaiting authorization or connection')+'</p>').join('')+limitedUsbRows();
+  $('add-phone-status').textContent=$('add-phone-results').children.length?'Detected over USB':'No phone detected over USB. Check the cable and scan again.';
+}
 function renderList() {
+  paintPhoneSetup();
   const connected = state.phones.filter((phone) => phone.connections.some((link) => link.state === 'device')).length;
   $('device-summary').textContent = connected + ' connected · ' + state.phones.filter((phone) => phone.saved).length + ' saved';
   const renderRow = (phone, index, kind) => {
@@ -485,7 +539,7 @@ function renderList() {
   const wireless = rows('wifi');
   const emulators = rows('emulator');
   const saved = rows('');
-  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || (loaders || passive ? '' : usbEmpty)) + loaders + passive + toolHint
+  $('device-list').innerHTML = '<section class="device-group"><h2>USB</h2>' + (usb || (loaders || passive || limitedUsbRows() ? '' : usbEmpty)) + loaders + passive + limitedUsbRows() + toolHint
     + '</section><section class="device-group"><div class="card-head"><h2>Wireless debugging</h2>'
     + '<button type="button" class="link" data-action="pair">Manage</button></div>'
     + (wireless || '') + available + (!wireless && !available ? '<p class="empty-side">No nearby devices advertising ADB</p>' : '')
@@ -502,7 +556,9 @@ function renderList() {
 function renderConnectionBanner() {
   const banner = $('connection-banner');
   if (!banner) return;
-  const count = (state.connectionProblems || []).length;
+  const pending = (state.connectionProblems || []).filter(row=>row.id > (state.dismissedProblem || 0));
+  const count = pending.length;
+  $('dismiss-connection').dataset.through = pending[0]?.id || 0;
   banner.hidden = count === 0;
   const label = $('connection-banner-count');
   if (label) {
@@ -535,8 +591,8 @@ function renderNotifications() {
     const title = entry.title ? '<b>' + esc(entry.title) + '</b>' : '';
     const detail = entry.detail ? '<small>' + esc(entry.detail) + '</small>' : '';
     return '<div class="notice-row notice-row-' + esc(entry.kind) + '">'
-      + '<time>' + esc(new Date(entry.time).toLocaleTimeString()) + '</time>'
-      + phone + '<span class="notice-row-body">' + title
+      + '<div class="notice-meta"><time>' + esc(new Date(entry.time).toLocaleTimeString()) + '</time>'
+      + phone + '</div><span class="notice-row-body">' + title
       + '<span>' + esc(entry.message) + '</span>' + detail + '</span></div>';
   }).join('');
 }
@@ -564,13 +620,13 @@ function renderSessions() {
   $('active-mirrors').hidden = state.sessions.length === 0;
   $('active-mirror-list').innerHTML = state.sessions.map((session, index) => {
     const phone = state.phones.find((item) => item.key === session.key);
-    const status = session.finalizing ? 'Saving' : session.protectedScreen ? 'Use phone screen' : session.recording ? 'Recording' : session.state === 'opening' ? 'Opening' : 'Live';
+    const status = session.finalizing ? 'Saving' : session.protectedScreen ? 'Use phone screen' : session.streamStatus ? ({ live: 'Streaming', failed: 'Stream failed', connecting: 'Connecting stream', retrying: 'Reconnecting stream' }[session.streamStatus]) : session.recording ? (session.recordingReady ? 'Recording' : 'Starting recorder') : session.state === 'opening' ? 'Opening' : 'Live';
     const label = phone ? nameOf(phone) : 'Android device';
     // The desktop mode is a session of its own, so it says so, and it is
     // closed on its own.
     const kind = session.desktop ? 'Desktop mode' : routes[session.kind];
     return '<div class="session-row"><button type="button" class="link" data-inspect-session="' + index + '"><strong>'
-      + esc(label) + '</strong><span>' + esc(kind + ' · ' + status) + '</span></button>'
+      + esc(label) + '</strong><span>' + esc(kind + ' · ' + status) + '</span>' + sessionClock(session) + '</button>'
       + '<button type="button" class="icon-button" data-stop-session="' + index + '" aria-label="Stop ' + esc(label + ' ' + kind)
       + '"' + (session.finalizing ? ' disabled' : '') + '>×</button></div>';
   }).join('');
@@ -580,6 +636,11 @@ function selectElement(label, key, values, disabled = false) {
   return '<label>' + label + '<select data-config="' + key + '"' + (disabled ? ' disabled' : '') + '>'
     + values.map(([value, title]) => '<option value="' + value + '"' + (String(config[key]) === value ? ' selected' : '') + '>'
       + title + '</option>').join('') + '</select></label>';
+}
+
+function phoneDBLink(phone) {
+  return phone.model && phone.model !== 'Android device'
+    ? '<button type="button" class="link" data-action="phoneDB">View model on PhoneDB ↗</button>' : '';
 }
 
 function renderInfo(phone, route) {
@@ -614,12 +675,26 @@ function renderInfo(phone, route) {
     + '</dl><div class="action-row"><button type="button" class="link" data-action="info"'
     + (!route || route.state !== 'device' ? ' disabled' : '') + '>Read device details</button><button type="button" class="link" data-key="about"'
     + (!route || route.state !== 'device' ? ' disabled' : '') + '>Find identifiers in About phone ↗</button></div>'
-    + '<div class="action-row photo-actions">'
-    + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Find a model photo</button>' : '')
-    + '<button type="button" class="link" data-action="localPhoto">Choose a device photo</button></div>'
+    + (phone.photo ? '<div class="action-row photo-actions"><button type="button" class="link" data-action="localPhoto">Change device photo</button>' + phoneDBLink(phone) + '</div>' : '')
     + (credit ? '<p class="capture-note">Device image by ' + esc(credit.author || 'Wikimedia Commons') + ' · '
       + '<button type="button" class="link" data-action="imageLicense">' + esc(credit.license) + '</button> · '
       + '<button type="button" class="link" data-action="imageSource">Source ↗</button></p>' : '') + '</details>';
+}
+
+// Each phone's reusable launch choices are local to this Studio profile.
+function phoneChoices(section, key) {
+  if (!key) return null;
+  try { return JSON.parse(localStorage.getItem('choices:'+section+':'+key)); }
+  catch { return null; }
+}
+function savePhoneChoices(section, key, values) {
+  if (!key) return;
+  const slot = 'choices:'+section+':'+key;
+  if (values) localStorage.setItem(slot, JSON.stringify(values));
+  else localStorage.removeItem(slot);
+}
+function restoreSelect(select, value) {
+  if ([...select.options].some(option => option.value === value)) select.value = value;
 }
 
 function controlsFor(key) {
@@ -670,17 +745,17 @@ function streamServers() {
 // depends on the platform and the page knows which one is chosen.
 function streamServerField() {
   const servers = streamServers();
-  if (servers.length < 2) return '';
+
   return '<label>Ingest server<select name="streamServer">' + servers.map((server, index) =>
-    '<option value="' + esc(server.url) + '"' + (index === 0 ? ' selected' : '') + '>'
+    '<option value="' + esc(server.url) + '"' + (server.url === (state.settings?.stream?.url || servers[0]?.url) ? ' selected' : '') + '>'
     + esc(server.label || server.url) + '</option>').join('') + '</select></label>';
 }
 
 // The placeholder of the destination URL.
 //
 // It says what the chosen platform wants, so the field explains itself.
-function streamUrlPlaceholder() {
-  const platform = streamPlatformById(state.settings?.stream?.platform);
+function streamUrlPlaceholder(platformId = state.settings?.stream?.platform) {
+  const platform = streamPlatformById(platformId);
   if (!platform) return 'rtmp://host/app';
   if (platform.credential === 'urlSecret') return 'Paste the whole WHIP URL';
   if (platform.id === 'custom') return 'rtmp://host/app';
@@ -721,8 +796,6 @@ function refreshStreamPlatform() {
   // The server picker is rebuilt in place of the old one.
   const oldServer = form.elements.streamServer;
   if (oldServer) {
-    const field = document.createElement('label');
-    field.textContent = 'Ingest server';
     const picker = document.createElement('select');
     picker.name = 'streamServer';
     const servers = (streamPlatformById(platform)?.servers || []).filter((server) => server && server.url);
@@ -741,9 +814,29 @@ function refreshStreamPlatform() {
 
   // The placeholder of the URL field says what the platform expects.
   const urlField = form.elements.streamUrl;
-  if (urlField) urlField.placeholder = streamUrlPlaceholder();
+  if (urlField) urlField.placeholder = streamUrlPlaceholder(platform);
 }
 
+function filterSettings() {
+  const words = $('settings-find').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sections = document.querySelectorAll('#settings-form > section, #settings > .about-app, #issue-form');
+  let shown = 0;
+  for (const section of sections) {
+    const text = section.textContent.toLowerCase();
+    section.hidden = !words.every(word => text.includes(word));
+    if (!section.hidden) shown++;
+  }
+  const status = $('settings-matches');
+  status.hidden = !words.length;
+  status.textContent = shown ? shown + ' matching section' + (shown === 1 ? '' : 's') : 'No matching settings. Try another word or clear the search.';
+}
+function revealSettingsCard(card) {
+  if (card?.hidden) {
+    $('settings-find').value = '';
+    filterSettings();
+  }
+}
+$('settings-find').addEventListener('input',filterSettings);
 function settingsForm() {
   const saved = state.settings;
   if (!saved) return;
@@ -764,13 +857,14 @@ function settingsForm() {
     + appLockSection()
     + '<section class="guide-card"><h2>Video quality</h2><div class="options">'
     + choices('Resolution limit', 'size', videoSizes)
-    + choices('Frame rate limit', 'fps', [['0', 'Automatic'], ...[30, 60, 90, 120].map((n) => [String(n), n + ' fps'])])
+    + choices('Frame rate limit', 'fps', [['0', 'Automatic'], ...[15, 30, 60, 90, 120].map((n) => [String(n), n + ' fps'])])
     + choices('Video codec', 'codec', [['h264', 'H.264'], ['h265', 'H.265 (HEVC)'], ['av1', 'AV1']])
     + choices('Video bitrate', 'bitRate', [2, 4, 8, 12, 16, 24].map((n) => [String(n), n + ' Mb/s']))
     + choices('Video decoding', 'decoder', [['auto', 'Automatic (prefer hardware)'], ['hardware', 'Hardware acceleration'], ['software', 'Software decoding']])
     + '</div>'
     + '<p>Available codecs and frame rates depend on the phone encoder.</p></section>'
     + '<section class="guide-card"><h2>Input and clipboard</h2><div class="options">'
+    + choices('On-screen input connection','hidTransport',[['adb','ADB · USB or Wi-Fi'],['usb','Direct USB · without debugging']])
     + choices('Keyboard', 'keyboard', keyboardModes)
     + choices('Mouse', 'mouse', [['default', 'Direct pointer'], ['touch', 'Touch gestures (ignore hover)'], ['physical', 'Physical mouse (UHID)']])
     + choices('Right-click in mirror', 'rightClick', [['auto', 'Mouse mode default'], ['forward', 'Send right-click to Android'], ['back', 'Back'], ['home', 'Home'], ['panels', 'Notifications · double-right-click for Quick Settings']])
@@ -795,15 +889,19 @@ function settingsForm() {
     + choices('Capture mode','callMode',[['video','Screen + audio'],['audio','Audio only']]) + '</div>'
     + check('Also copy finished calls to the source phone','callCopyToPhone')
     + '<p>Choose the call audio source in Call capture. Capture support varies by Android version and app.</p></section>'
-    + '<section class="guide-card"><h2>Live streaming</h2><div class="options">'
+    + '<section class="guide-card"><div class="card-head"><h2>Live streaming</h2><button type="button" class="button secondary" data-broadcast-manager>Sites &amp; credentials</button></div><div class="options">'
     + '<label>Platform<select name="streamPlatform">' + streamPlatforms().map(([value, title]) => '<option value="' + value + '"' + (saved.stream?.platform === value ? ' selected' : '') + '>' + title + '</option>').join('') + '</select></label>'
     + streamServerField()
-    + '<label>Stream key<input name="streamKey" type="password" autocomplete="off" spellcheck="false" placeholder="Not saved on this computer"></label>'
-    + '<label>Destination URL<input name="streamUrl" type="text" autocomplete="off" spellcheck="false" placeholder="' + esc(streamUrlPlaceholder()) + '"></label>'
+    + '<label>Stream key<input name="streamKey" type="password" autocomplete="off" spellcheck="false" placeholder="' + (state.streamKeyReady ? 'Key set for this session' : 'Enter stream key') + '"></label>'
+    + '<label>Destination URL<input name="streamUrl" value="' + esc(saved.stream?.url || '') + '" type="text" autocomplete="off" spellcheck="false" placeholder="' + esc(state.privateStreamReady ? 'Private destination set for this session' : streamUrlPlaceholder()) + '"></label>'
     + '</div>'
+    + '<label>Stream tracks<select name="streamTracks">' + [['both','Video + device audio'],['video','Video only'],['audio','Audio only']].map(([id,label])=>'<option value="'+id+'"'+(id===(saved.stream?.video === false ? 'audio' : saved.stream?.audio === false ? 'video' : 'both') ? ' selected' : '')+'>'+label+'</option>').join('') + '</select></label>'
+    + '<label class="checkbox"><input type="checkbox" name="clearStreamKey">Clear session key when saving</label>'
+    + '<label class="checkbox"><input type="checkbox" name="streamRetry"' + (saved.stream?.autoRetry ? ' checked' : '') + '> Retry dropped broadcasts and reconnect the source phone</label>'
+    + '<label class="checkbox"><input type="checkbox" name="streamCopy"' + (saved.stream?.localCopy ? ' checked' : '') + '> Record a local copy while live</label>'
     + '<p id="stream-platform-note">' + esc(streamPlatformNote()) + '</p>'
     + streamCustomSiteFields()
-    + '<p>The stream key is never written to disk and never appears in the process list: it is passed to the mirror through the environment. The stream key belongs to the platform, not to OmniCast.</p></section>'
+    + '<p>Save your destination, then choose Go live on the Devices page. A private endpoint or stream key lasts for this app session.</p></section>'
     + autoPullSection()
     + advancedFlagsSection()
     + '<div class="settings-save action-row"><span id="settings-status" role="status">Saved defaults</span><button class="button primary" type="submit">Save settings</button>'
@@ -812,6 +910,7 @@ function settingsForm() {
   // The kind of the secret decides whether the grid of dots is shown or the
   // field of digits is, so the card is put right after it is built.
   applyLockKind();
+  filterSettings();
 }
 
 // The swatches of the accent colours.
@@ -1504,19 +1603,28 @@ async function pressVirtualKey(button) {
     return;
   }
   const modifiers = (button.dataset.modifiers || '').split(',').filter(Boolean);
-  const reply = await invokeKind(window.omni.virtualKey(virtualTarget.key, virtualTarget.kind, id, modifiers));
-  if (!reply) return;
+  const target = virtualTarget;
+  const field = $('virtual-field');
+  if (target.type === 'dial') {
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    if (id === 'backspace') field.setRangeText('', start === end ? Math.max(0, start - 1) : start, end, 'end');
+    else if (button.dataset.text && field.value.length - (end - start) < field.maxLength) field.setRangeText(button.dataset.text, start, end, 'end');
+    field.focus();
+    return;
+  }
+  const reply = await invokeKind(window.omni.virtualKey(target.key, target.kind, id, modifiers));
+  if (!reply || target !== virtualTarget) return;
   // The shift modifier is sticky: it applies to one letter and then clears.
-  const shiftCleared = virtualShift && modifiers.length === 0;
+  const shiftCleared = virtualShift && Boolean(button.dataset.text);
   if (shiftCleared) {
     virtualShift = false;
     renderVirtualKeys();
   }
-  const field = $('virtual-field');
   if (virtualTarget.type !== 'dial') {
     // The preview mirrors what was typed on the phone, so it holds the
     // character the key makes and not the label the key shows.
-    const text = id === 'backspace' ? null : (button.dataset.text ?? button.textContent);
+    const text = id === 'backspace' ? null : button.dataset.text;
     if (id === 'backspace') {
       const start = field.selectionStart ?? field.value.length;
       const end = field.selectionEnd ?? start;
@@ -1654,13 +1762,14 @@ function renderDetail() {
   const advancedField = document.activeElement?.dataset.advanced;
   const { phone, route, active, desktop } = current();
   if (!phone) {
-    $('device-detail').innerHTML = '<div class="empty"><img class="empty-mark" src="omnicast.png" alt=""><h1>Connect an Android device</h1>'
-      + '<p>Use a USB data cable, or pair an Android 11+ phone over Wi‑Fi. Turn on debugging on the phone to start.</p>'
+    $('device-detail').innerHTML = '<div class="empty"><img class="empty-mark" src="omnicast.png" alt=""><h1>Connect a phone</h1>'
+      + '<p>Choose Add phone to scan USB, pair Android over Wi-Fi, or set up Apple screen sharing.</p>'
       + '<div class="action-row"><button type="button" class="button primary" data-page="setup">Open setup guide</button>'
       + '<button type="button" class="button secondary" data-action="pair">Connect over Wi‑Fi</button>' + otgButton() + '</div></div>';
     updateControlHighlights();
     return;
   }
+  const openMetrics = $('performance')?.dataset.phone===phone.key ? [...$('performance').querySelectorAll('[data-metric][open]')].map(d=>d.dataset.metric) : [];
   const ready = route?.state === 'device';
   const disabled = ready ? '' : ' disabled';
   const lock = Boolean(active);
@@ -1677,13 +1786,13 @@ function renderDetail() {
   const wirelessHint = usbRoute ? '<div class="usb-wifi-shortcut"><button type="button" class="link" data-action="usbWireless">Set up Wi-Fi over USB</button>'
     + (assisted?.connected ? '<span>Wi-Fi connected</span>' : assisted?.address ? '<span>TLS connect · ' + esc(assisted.address) + '</span>' : '')
     + '</div>' : '';
-  const routeSelect = connections ? '<label>Connection <select id="route">' + connections + '</select></label>' : '<p>Reconnect this saved device to open a mirror.</p>';
+  const routeSelect = connections ? '<label>Connection <select id="route">' + connections + '</select></label>' : '';
   let live = total.map((item) => '<button type="button" class="chip active" data-route="' + esc(item.kind) + '">'
     + esc(routes[item.kind]) + ' · ' + (item.finalizing ? 'Finishing' : item.recording ? 'Recording' : 'Live') + '</button>').join('');
   if (active?.externalDisplay) live += '<span class="chip active">' + esc(active.externalDisplay) + '</span>';
   // The desktop mode is a session of its own, so it has its own chip.
   if (desktop) live += '<span class="chip active">Desktop mode</span>';
-  if (active?.recording) live += '<span class="chip record">● Recording</span>';
+  if (active?.recordingReady && !active.finalizing) live += sessionClock(active);
   if (active?.micActive) live += '<span class="chip capture">● Mic active</span>';
   if (active?.cameraActive) live += '<span class="chip capture">● Camera active</span>';
   if (active?.keepActive) live += '<span class="chip active">Keep awake</span>';
@@ -1702,25 +1811,17 @@ function renderDetail() {
 
   $('device-detail').innerHTML = '<div class="detail-top"><div class="detail-id">' + silhouette(phone, true) + '<div>' + brandMark(phone) + '<h1>' + esc(nameOf(phone))
     + '</h1><p>' + esc(phone.model + ' · ' + deviceStatus(phone)) + '</p></div></div><div class="toolbar">'
-    + (phone.catalogPhoto && !phone.photo ? '<button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
-    + (phone.photo ? '' : '<p class="capture-note">No picture of this phone is available to show, so it is drawn as a phone. '
-      + 'You can load the picture of the model, or choose one of your own.'
-      + (phone.catalogPhoto ? ' <button type="button" class="link" data-action="productPhoto">Load product photo</button>' : '')
-      + ' <button type="button" class="link" data-action="localPhoto">Choose a device photo</button></p>')
-    + '<section class="card power-card"><h2>Power &amp; boot modes</h2>'
-    + '<div class="action-row">' + powerButtons(route?.powerActions.filter(action => ['wake','off','restart','normal'].includes(action))) + '</div>'
-    + (route?.powerActions.some(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))
-      ? '<h3>Boot options</h3><div class="action-row">' + powerButtons(route.powerActions.filter(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))) + '</div>' : '')
-    + (route?.state === 'recovery' || route?.state === 'sideload' ? '<p>If Android declines the command, select <strong>Reboot system now</strong> in recovery. Exit sideload first if required.</p>' : '')
-    + '<details><summary>Power on or force restart with buttons</summary><p>' + (phone.title === 'AQUOS R7'
-      ? 'Hold Power until SHARP appears. If the R7 is frozen, hold Power and Volume Up for at least 8 seconds to turn it off, then hold Power to start it.'
-      : 'Hold the device’s physical power button to start it. A forced hardware restart uses the manufacturer’s button combination.')
-    + '</p></details>' + (state.bootDevices?.hasFastboot === false ? '<p>Install Android SDK Platform-Tools on this computer for fastboot detection and control.</p>' : '')
-    + '</section>'
+    + (phone.photo ? '' : '<div class="device-photo-options"><span>Using a device icon</span>'
+      + (phone.catalogPhoto ? '<button type="button" class="link" data-action="productPhoto">Find model photo</button>' : '')
+      + '<button type="button" class="link" data-action="localPhoto">Choose photo…</button>' + phoneDBLink(phone) + '</div>')
     + '<section class="card"><div class="card-head"><h2>Mirror &amp; record</h2><div id="live-badges" class="toolbar">' + live + '</div></div>'
-    + handoff + accessHint + '<div class="options">' + routeSelect
+    + (!connections && !total.length ? '<div class="mirror-offline"><p>Reconnect this phone over USB or Wi-Fi to mirror or record.</p>'
+      + '<div class="action-row"><button type="button" class="button primary" data-page="setup">Open setup guide</button>'
+      + '<button type="button" class="button secondary" data-action="pair">Connect over Wi-Fi</button>'
+      + '<button type="button" class="link" data-page="calls">Call capture &amp; library</button></div></div>'
+      : handoff + accessHint + '<div class="options">' + routeSelect
     + selectElement('Picture', 'source', [['screen', 'Phone screen'], ['back', 'Rear camera'], ['front', 'Front camera']], lock)
     + selectElement('Sound', 'audio', audioItems, lock)
     + routeChoice
@@ -1740,6 +1841,8 @@ function renderDetail() {
         + '<button type="button" class="button secondary" data-action="view"' + canStart + '>View only</button>'
         + '<button type="button" class="button secondary" data-action="record"' + canStart + '>Record video</button>'
         + '<button type="button" class="button secondary" data-action="recordAudio"' + canStart + '>Record audio</button>')
+    + '<button type="button" class="button secondary" data-broadcast-manager>Broadcast panel</button>'
+    + (!active ? '<button type="button" class="button secondary" data-action="goLive"' + canStart + '>Go live</button>' : '')
     + '<button type="button" class="button secondary" data-page="calls">Call capture &amp; library</button>'
     + '<button type="button" class="button secondary" data-key="clearRecents" title="Clear visible recent apps on this phone"' + disabled + '>Close all apps</button>'
     + '<button type="button" class="button secondary" data-action="externalDisplay"' + disabled + '>External display</button>'
@@ -1773,10 +1876,21 @@ function renderDetail() {
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
     + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p>' + renderElapsed(active) + renderSessionStats(active)
     + '<div class="recording-destination"><span id="recording-folder">Choose where recordings are saved</span>'
-    + '<button type="button" class="link" id="recording-destination">Change</button></div></section>'
+    + '<button type="button" class="link" id="recording-destination">Change</button></div>') + '</section>'
+    + '<section class="card power-card"><h2>Power &amp; boot modes</h2>'
+    + '<div class="action-row">' + powerButtons(route?.powerActions.filter(action => ['wake','off','restart','normal'].includes(action))) + '</div>'
+    + (route?.powerActions.some(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))
+      ? '<h3>Boot options</h3><div class="action-row">' + powerButtons(route.powerActions.filter(action => ['safeMenu','recovery','loader','fastbootd'].includes(action))) + '</div>' : '')
+    + (route?.state === 'recovery' || route?.state === 'sideload' ? '<p>If Android declines the command, select <strong>Reboot system now</strong> in recovery. Exit sideload first if required.</p>' : '')
+    + '<details><summary>Power on or force restart with buttons</summary><p>' + (phone.title === 'AQUOS R7'
+      ? 'Hold Power until SHARP appears. If the R7 is frozen, hold Power and Volume Up for at least 8 seconds to turn it off, then hold Power to start it.'
+      : 'Hold the device’s physical power button to start it. A forced hardware restart uses the manufacturer’s button combination.')
+    + '</p></details>' + (state.bootDevices?.hasFastboot === false ? '<p>Install Android SDK Platform-Tools on this computer for fastboot detection and control.</p>' : '')
+    + '</section>'
     + '<section class="card phone-controls"><div class="card-head"><h2>Phone controls</h2><button class="link" type="button" data-action="customize">' + controlIcon('list-filter') + 'Customize controls</button></div>' + connectionHint + xiaomiInput
     + '<div class="pad">' + controlsFor(phone.key).map((control) => controlButton(control, disabled)).join('') + '</div>'
-    + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="keyboard"' + disabled + '>' + controlIcon('keyboard') + 'Virtual keyboard</button>'
+    + '<div class="action-row device-tools"><button type="button" class="button secondary" data-action="virtualHid"' + disabled + '>' + controlIcon('keyboard') + 'Virtual keyboard &amp; mouse</button>'
+    + '<button type="button" class="button secondary" data-action="keyboard"' + disabled + '>' + controlIcon('keyboard') + 'Android key input</button>'
     + '<button type="button" class="button secondary" data-action="dial"' + disabled + '>' + controlIcon('grip') + 'Dial pad</button>'
     + '<button type="button" class="button secondary" data-page="adb-tools">' + controlIcon('square-terminal') + 'ADB tools</button>' + otgButton() + '</div>'
     + renderClipboard(phone, route)
@@ -1790,6 +1904,7 @@ function renderDetail() {
     + renderTransferHistory()
     + (state.transfers?.includes(phone.key) ? '<p class="capture-note" role="status">Transferring files…</p>' : '') + '</section>' + renderShortcuts(disabled);
   updateControlHighlights();
+  for (const dial of $('performance')?.querySelectorAll('[data-metric]') || []) dial.open=openMetrics.includes(dial.dataset.metric);
   paintNativeHint();
   $('advanced-capture')?.addEventListener('toggle', (event) => { expandedAdvanced = event.target.open; });
   const info = $('device-detail').querySelector('.device-info');
@@ -1814,22 +1929,30 @@ function renderPerformance(phone, route) {
   const capabilities = reading?.capabilities;
   const rows = meters?.rows || [];
   const capabilities_ = capabilities?.lines || [];
-  const measured = measuredRows(key);
-  return '<section class="card performance-panel" id="performance">'
-    + '<div class="card-head"><h2>Performance &amp; capabilities</h2>'
-    + '<button type="button" class="button secondary" data-action="refreshMeters"' + (offline ? ' disabled' : '') + '>'
-    + (reading ? 'Refresh' : 'Measure the phone') + '</button></div>'
-    + (reading?.error ? '<p class="capture-note" role="status">' + esc(reading.error) + '</p>' : '')
-    + (rows.length ? '<div class="meter-list">' + rows.map(meterRow).join('') + '</div>' : '')
-    + (reading && !rows.length && !reading.error
-      ? '<p class="capture-note">The phone has not answered yet.</p>' : '')
+  const battery=meters?.meters?.battery;
+  const measured = [...(meters?.meters?.extra?.facts || []), ...(battery?.health?[{title:'Battery health',text:battery.health}]:[]), ...measuredRows(key)];
+  const live = !manualMeters.has(key);
+  const time = meters?.sampledAt;
+  const last = time ? 'Last sample '+new Date(time).toLocaleTimeString() : 'Waiting for a sample';
+  const unavailable = [
+    ['Wi-Fi signal',/^wifi$/],['4G LTE signal',/^cell/],['5G NR signal',/^nr/],['Motion or environmental sensor sample',/^(acceleration|rotation|ambient|air)$/]
+  ].filter(([,ids])=>!rows.some(row=>ids.test(row.id))).map(([label])=>label);
+  return '<section class="card performance-panel" id="performance" data-phone="'+esc(key)+'">'
+    + '<div class="card-head"><h2>Hardware performance</h2><div class="action-row">'
+    + '<button type="button" class="button secondary" aria-pressed="'+live+'" data-action="toggleMeters"'+(offline?' disabled':'')+'>'+controlIcon('radio-tower')+(live?'Live · 5 s':'Manual')+'</button>'
+    + '<button type="button" class="button secondary" data-action="refreshMeters"' + (offline ? ' disabled' : '') + '>'+controlIcon('refresh-cw')+'Read now</button></div></div>'
+    + '<p class="sample-time">'+esc(offline ? 'Offline · '+last : last)+(reading?.error?' · '+esc(reading.error):'')+'</p>'
+    + '<div class="gauge-grid">' + rows.map(row=>meterRow(row,reading.history)).join('') + '</div>'
+    + (!rows.length ? '<p class="capture-note">Connect an authorized phone to read its hardware sensors.</p>' : '')
+    + (rows.length ? '<p class="capture-note">Readings depend on the sensors and network interfaces Android exposes. Select a gauge for its scale and recent samples.</p>' : '')
+    + (time && unavailable.length ? '<p class="capture-note">No current reading for '+esc(unavailable.join(' · '))+'.</p>' : '')
     + (measured.length ? '<h3 class="capability-head">What was measured</h3><dl class="measured-list">'
       + measured.map(line => '<dt>' + esc(line.title) + '</dt><dd' + (line.good === false ? ' class="warn"' : '') + '>'
         + esc(line.text) + '</dd>').join('') + '</dl>' : '')
-    + (capabilities_ ? '<h3 class="capability-head">What this phone can do</h3><dl class="capability-list">'
+    + (capabilities_.length ? '<h3 class="capability-head">What this phone can do</h3><dl class="capability-list">'
       + capabilities_.map(line => '<dt>' + esc(line.title) + '</dt><dd' + (line.good === false ? ' class="warn"' : '') + '>'
         + esc(line.text) + '</dd>').join('') + '</dl>' : '')
-    + (reading && !capabilities_
+    + (reading && !capabilities_.length
       ? '<p class="capture-note">The capabilities are read the first time.</p>' : '')
     + '</section>';
 }
@@ -1862,10 +1985,10 @@ function measuredRows(key) {
   const session = state.sessions.find((item) => item.key === key && item.state === 'running');
   if (session) {
     const options = session.options || {};
-    if (options.size) add('Mirror resolution', String(options.size).replace('x', ' × '), true);
-    if (options.fps) add('Mirror frame rate', options.fps + ' fps', true);
-    if (options.codec) add('Encoder', String(options.codec).toUpperCase(), true);
-    if (options.decoder) add('Decoder', String(options.decoder), true);
+    if (options.size) add('Resolution limit', String(options.size).replace('x', ' × '), true);
+    if (Number(options.fps) > 0) add('Frame rate limit', options.fps + ' fps', true);
+    if (options.codec) add('Requested codec', String(options.codec).toUpperCase(), true);
+    if (options.decoder) add('Decoder preference', String(options.decoder), true);
   }
   return lines;
 }
@@ -1884,12 +2007,26 @@ function tileLabel(spec) {
 //
 // The bar is the share of the meter, and the note says what the number means
 // in words, so the bar is not the only thing the user has to read.
-function meterRow(meter) {
+function meterRow(meter, history = []) {
+  const id = meter.id;
   const percent = Math.max(0, Math.min(100, Number(meter.percent) || 0));
-  return '<div class="meter-row"><div class="meter-head"><span>' + esc(meter.label) + '</span>'
-    + '<b>' + esc(meter.value) + '</b></div>'
-    + '<div class="meter-bar"><span style="width:' + percent + '%"></span></div>'
-    + (meter.note ? '<small>' + esc(meter.note) + '</small>' : '') + '</div>';
+  const family = /wifi|cell|nr/.test(id) ? 'network' : /battery|voltage/.test(id) ? 'power'
+    : id === 'memory' || id === 'storage' ? id : id === 'cpu' ? 'cpu' : 'sensor';
+  const readings = history.flatMap(sample=>{
+    const row=sample.rows.find(r=>r.id===id);
+    return row ? [{value:row.value,percent:row.percent,time:sample.time}] : [];
+  });
+  const points = readings.map((r,i) => (readings.length===1?50:i*100/(readings.length-1)).toFixed(1)+','+(26-Math.max(0,Math.min(100,r.percent))*.24).toFixed(1)).join(' ');
+  const source = {cpu:'Two /proc/stat CPU time samples',memory:'/proc/meminfo',storage:'Android data volume',power:'Android battery service',sensor:'Android thermal or sensor service',network:'Android radio or Wi-Fi service'}[family];
+  const scale = meter.scale || (id==='temperature'?'0–50 °C':id.startsWith('sensor-')?'0–100 °C':'0–100%');
+  const icon = {cpu:'sliders-horizontal',memory:'gallery-horizontal-end',storage:'hard-drive',power:'battery-charging',sensor:'circle-dot',network:'signal'}[family];
+  return '<details class="gauge-card tone-'+family+'" data-metric="'+esc(id)+'"><summary>'
+    + '<span class="gauge-name">'+controlIcon(icon)+esc(meter.label)+'</span>'
+    + '<span class="dial-face" style="--angle:'+(percent*2.4)+'deg;--previous-angle:'+((readings.at(-2)?.percent ?? percent)*2.4)+'deg"><i class="dial-needle"></i></span>'
+    + '<strong>'+esc(meter.value)+'</strong><small>'+esc(meter.note || '')+'</small>'
+    + '<svg class="metric-trend" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="'+points+'"/></svg></summary>'
+    + '<div class="gauge-detail"><b>Scale</b> '+esc(scale)+'<br><b>Source</b> '+esc(source)
+    + (readings.length ? '<br><b>Recent samples</b><ul>'+readings.slice(-4).map(r=>'<li><time>'+esc(new Date(r.time).toLocaleTimeString())+'</time> '+esc(r.value)+'</li>').join('')+'</ul>':'')+'</div></details>';
 }
 
 // Read the quick settings tiles of a phone.
@@ -1915,6 +2052,7 @@ async function refreshDeviceTileStates(key, kind) {
   // failure is written to the Logs page rather than raised as a popup.
   const answer = await invoke(window.omni.deviceTileStates(key, kind), { quiet: true });
   if (!answer || !answer.result) return;
+  if (JSON.stringify(deviceTileStates.get(key)) === JSON.stringify(answer.result)) return;
   deviceTileStates.set(key, answer.result);
   if (current().phone?.key === key) renderDetail();
 }
@@ -1924,31 +2062,26 @@ async function refreshDeviceTileStates(key, kind) {
 // The readings are put into the panel and the panel is drawn again, so the
 // numbers on the page come from the phone itself.
 async function refreshMeters(key, kind, options = {}) {
+  if (meterRequests.has(key)) return;
+  meterRequests.add(key);
   const previous = performanceState[key] || {};
-  // The quiet reading is the one that happens on the timer. It does not clear
-  // the panel, because a blank panel every few seconds would be worse than
-  // a number that is a moment old.
-  if (!options.quiet) {
-    performanceState[key] = { ...previous, error: '' };
-    renderDetail();
-  }
-  const readings = await invoke(window.omni.meters(key, kind), { quiet: options.quiet });
-  if (!readings) {
-    if (!options.quiet) {
-      performanceState[key] = { ...previous, error: 'The phone did not answer.' };
-      renderDetail();
+  try {
+    const readings = await invoke(window.omni.meters(key, kind), {quiet:options.quiet});
+    if (!readings) {
+      performanceState[key]={...previous,error:'Sample unavailable. Showing the last reading.'};
+      return;
     }
-    return;
-  }
-  // The capabilities are read once, because they do not change while the
-  // phone stays connected.
-  let capabilities = previous.capabilities;
-  if (!capabilities) {
-    const answer = await invoke(window.omni.capabilities(key, kind), { quiet: options.quiet });
-    if (answer) capabilities = answer.result;
-  }
-  performanceState[key] = { meters: readings.result, capabilities };
-  renderDetail();
+    const sample = readings.result;
+    const time = sample.sampledAt || Date.now();
+    const history = (previous.history || []).filter(r=>time-r.time<120000).slice(-23);
+    history.push({time,rows:sample.rows || []});
+    performanceState[key]={meters:sample,capabilities:previous.capabilities,history};
+    paintPerformance(key);
+    if (!previous.capabilities || !options.quiet) {
+      const answer=await invoke(window.omni.capabilities(key,kind),{quiet:options.quiet});
+      if (answer) performanceState[key].capabilities=answer.result;
+    }
+  } finally { meterRequests.delete(key);paintPerformance(key); }
 }
 
 // Keep the live readings of the panel up to date.
@@ -1967,7 +2100,7 @@ async function refreshLiveReadings(key, kind) {
   if (liveReadingBusy) return;
   liveReadingBusy = true;
   try {
-    await refreshMeters(key, kind, { quiet: true });
+    if (!manualMeters.has(key)) await refreshMeters(key, kind, { quiet: true });
     await refreshDeviceTileStates(key, kind);
   } finally {
     liveReadingBusy = false;
@@ -1995,7 +2128,7 @@ function renderElapsed(session) {
 
 // The elapsed time, as "m:ss", or as "h:mm:ss" past an hour.
 function elapsedText(ms) {
-  const total = Math.floor(ms / 1000);
+  const total = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
@@ -2022,23 +2155,25 @@ function renderSessionStats(session) {
 //
 // The main process publishes the start of a session, so the page can count
 // on its own and does not have to ask for a new state every second.
+function sessionClock(session) {
+  const recording = Boolean(session.recordingReady);
+  const start = recording ? session.recordingStartedAt : session.startedAt;
+  if (!Number.isFinite(start) || session.finalizing || (session.recording && !recording)) return '';
+  return '<span class="session-clock' + (recording ? ' recording-clock' : '') + '">'
+    + (recording ? '<strong>● REC</strong> ' : '') + '<time role="timer" aria-label="'
+    + (recording ? 'Recording' : 'Mirror') + ' elapsed time" data-elapsed-started="' + start + '">'
+    + elapsedText(Date.now() - start) + '</time></span>';
+}
+
 function startStatsTicker() {
   setInterval(() => {
-    if (currentPage !== 'devices') return;
-    const live = state.sessions.find((item) => item.startedAt);
-    if (!live) return;
-    const total = Math.floor((Date.now() - live.startedAt) / 1000);
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const seconds = total % 60;
-    const pad = (value) => String(value).padStart(2, '0');
-    const text = hours ? hours + ':' + pad(minutes) + ':' + pad(seconds) : minutes + ':' + pad(seconds);
-    // The clock that is always on the panel.
-    const clock = document.querySelector('[data-elapsed-started]');
-    if (clock) clock.textContent = text;
-    // The same time in the statistics panel, for when it is opened.
+    const now = Date.now();
+    for (const clock of document.querySelectorAll('[data-elapsed-started]')) {
+      clock.textContent = elapsedText(now - Number(clock.dataset.elapsedStarted));
+    }
     const cell = document.querySelector('[data-stat="Elapsed"]');
-    if (cell) cell.textContent = text;
+    const active = current().active;
+    if (cell && active?.startedAt) cell.textContent = elapsedText(now - active.startedAt);
   }, 1000);
 }
 
@@ -2098,10 +2233,36 @@ function logReportKinds(reports) {
     .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
 }
 
+let importedLogs;
+$('dismiss-connection').onclick = async () => {
+  const reply=await invoke(window.omni.dismissConnection(Number($('dismiss-connection').dataset.through)));
+  if (reply) applyState(reply.result);
+};
+$('logs-export').onclick = async () => {
+  const reply = await invoke(window.omni.logsExport());
+  if (reply?.result) $('logs-status').textContent = 'Local logs exported.';
+};
+$('logs-import').onclick = async () => {
+  const reply = await invoke(window.omni.logsImport());
+  if (reply?.result) {
+    importedLogs = reply.result; $('logs-status').textContent = 'Viewing an imported log archive.';
+    $('logs-local').hidden = false; $('logs-delete').disabled = true; renderLogs();
+  }
+};
+$('logs-local').onclick = () => {
+  importedLogs = undefined; $('logs-local').hidden = true; $('logs-delete').disabled = false;
+  $('logs-status').textContent = 'Viewing local logs.'; renderLogs();
+};
+$('logs-delete').onclick = async () => {
+  const reply = await invoke(window.omni.logsDelete($('logs-section').value));
+  if (reply?.result) $('logs-status').textContent = 'Selected local logs deleted.';
+};
 function renderLogs() {
-  const events = state.events || [];
-  const reports = state.failures || [];
-  const problems = state.connectionProblems || [];
+  const source = importedLogs || state;
+  const removeButton = (section,row) => importedLogs ? '' : '<button type="button" class="link log-record-delete" data-log-section="'+section+'" data-log-row="'+source[section].indexOf(row)+'">Delete entry…</button>';
+  const events = source.events || [];
+  const reports = source.failures || [];
+  const problems = source.connectionProblems || [];
 
   // The kinds in the filter are the kinds the log actually holds, so the
   // choices never offer something that is not there.
@@ -2141,7 +2302,7 @@ function renderLogs() {
   if (list) {
     list.innerHTML = shownEvents.length ? shownEvents.map((event) => '<div class="log-row'
       + (logFailure(event) ? ' error' : '') + '"><time>' + esc(new Date(event.time).toLocaleTimeString())
-      + '</time><b>' + esc(event.type) + '</b><span>' + esc(event.message) + '</span></div>').join('')
+      + '</time><b>' + esc(event.type) + '</b><span>' + esc(event.message) + '</span>'+removeButton('events',event)+'</div>').join('')
       : '<p class="log-empty">' + (events.length ? 'No event matches these filters.' : 'Connection events will appear here.') + '</p>';
   }
   const eventSummary = $('log-event-summary');
@@ -2170,7 +2331,7 @@ function renderLogs() {
       return '<div class="log-row error report-row"><time>' + esc(new Date(report.time).toLocaleTimeString())
         + '</time><b>' + esc(report.category || 'Failure') + '</b><span>' + esc(message)
         + '</span><button type="button" class="button secondary report-file" data-report="' + esc(title)
-        + '" data-report-body="' + esc(message) + '">File a report</button></div>';
+        + '" data-report-body="' + esc(message) + '">File a report</button>'+removeButton('failures',report)+'</div>';
     }).join('')
       : '<p class="log-empty">' + (reports.length ? 'No report matches these filters.' : 'No bug or crash reports yet.') + '</p>';
   }
@@ -2206,7 +2367,7 @@ function renderLogs() {
         + (answer ? '<span class="connection-fix">' + esc(answer) + '</span>' : '')
         + (problem.detail && problem.detail !== what
           ? '<span class="connection-detail">' + esc(problem.detail) + '</span>' : '')
-        + '</div></div>';
+        + '</div>'+removeButton('connectionProblems',problem)+'</div>';
     }).join('')
       : '<p class="log-empty">No connection problems.</p>';
   }
@@ -2274,6 +2435,7 @@ $('log-reports')?.addEventListener('click', (event) => {
     if (logsField && !logsField.value.trim()) logsField.value = body;
   }
   setPage('settings');
+  revealSettingsCard($('issue-form'));
   const heading = $('issue-form')?.querySelector('h2');
   heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   showNotice('The report is ready. Review it and publish it.');
@@ -2355,6 +2517,7 @@ function renderNativeGroupHandoff() {
 }
 
 function applyState(next) {
+  const previousPhones = state.phones;
   state = { ...state, ...next };
   renderNativeGroupHandoff();
   // The lock of the app. The page does not decide whether the app is
@@ -2364,6 +2527,12 @@ function applyState(next) {
   if (displayTarget && !displayRouteMatches(displayTarget)) {
     displayTarget = undefined;
     finishDisplayCheck('The phone disconnected. Reopen Check screen after it reconnects.');
+  }
+  const connected = phone => phone.connections.some(link => link.state === 'device');
+  if (!state.phones.some(phone => phone.key === selected && connected(phone))) {
+    const arrived = state.phones.find(phone => connected(phone)
+      && !previousPhones.some(previous => previous.key === phone.key && connected(previous)));
+    if (arrived) { selected = arrived.key; transport = ''; }
   }
   ensureSelection();
   const nextSettings = JSON.stringify(state.settings);
@@ -2380,7 +2549,7 @@ function applyState(next) {
   }
   const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
   const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
-    state.error, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups,
+    state.error, state.usbPhones, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups,
     state.transferRows]);
   if (shape !== stateShape) {
     stateShape = shape;
@@ -2415,19 +2584,24 @@ document.getElementById('donation-about').addEventListener('click', () => {
   document.getElementById('donation-dialog').close();
   setPage('settings');
   const title = document.getElementById('about-app-title');
+  revealSettingsCard(title.closest('.about-app'));
   title.scrollIntoView({block:'start'});
   title.focus({preventScroll:true});
 });
 
+const navIcons = {devices:'monitor',groups:'network',storage:'hard-drive',captures:'camera',calls:'mic',games:'grip',downloads:'arrow-down','adb-tools':'square-terminal',logs:'list-filter',setup:'info',settings:'settings'};
+for (const tab of document.querySelectorAll('.tab')) tab.insertAdjacentHTML('afterbegin',controlIcon(navIcons[tab.dataset.page]));
 function setPage(page) {
+  const changed = currentPage !== page;
   currentPage = page;
-  updateControlHighlights();
-  document.dispatchEvent(new Event('omni-selection'));
   for (const item of document.querySelectorAll('main.page')) item.hidden = item.id !== page;
   for (const tab of document.querySelectorAll('.tab')) {
     if (tab.dataset.page === page) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  updateControlHighlights();
+  if (changed) window.scrollTo(0, 0);
+  document.dispatchEvent(new Event('omni-selection'));
 }
 
 function setTransport(kind) {
@@ -2447,7 +2621,7 @@ async function launch(action) {
   renderDetail();
   const record = action === 'record' ? 'video' : action === 'recordAudio' ? 'audio' : '';
   const special = record === 'audio' ? {} : config.source !== 'screen' ? { webcam: advanced.webcam } : advanced;
-  await invoke(window.omni.start(phone.key, route.kind, { ...config, ...special, record, viewOnly: action === 'view' }));
+  await invoke(window.omni.start(phone.key, route.kind, { ...config, ...special, record, goLive: action === 'goLive', viewOnly: action === 'view' || action === 'goLive' }));
   pendingSessions.delete(id);
   renderDetail();
 }
@@ -2455,6 +2629,41 @@ async function launch(action) {
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
+  if (button.dataset.logSection && !importedLogs) {
+    const section=button.dataset.logSection;
+    const record=state[section]?.[Number(button.dataset.logRow)];
+    if (!record) return;
+    const reply=await invoke(window.omni.logsDelete(section,record));
+    if (reply?.result) $('logs-status').textContent='Local log entry deleted.';
+    return;
+  }
+  if (button.id === 'add-phone' || button.id === 'add-phone-scan') {
+    if (!$('add-phone-dialog').open) $('add-phone-dialog').showModal();
+    paintPhoneSetup();
+    $('add-phone-scan').disabled = true;
+    $('add-phone-status').textContent = 'Scanning USB…';
+    try {
+      const result = await window.omni.phoneRescan();
+      if (result.ok) { applyState(result.result); paintPhoneSetup(); }
+      else $('add-phone-status').textContent = result.error;
+    } finally { $('add-phone-scan').disabled = false; }
+    return;
+  }
+  if (button.id === 'add-phone-wifi') {
+    $('add-phone-dialog').close();
+    openUsbWireless();
+    selectWirelessMethod('pair');
+    $('wifi-address').focus();
+    return;
+  }
+  if (button.hasAttribute('data-apple-setup')) {
+    if ($('add-phone-dialog').open) $('add-phone-dialog').close();
+    setPage('groups'); $('apple-pair').open = true; $('apple-pair').scrollIntoView({block:'center'}); return;
+  }
+  if (button.dataset.usbInput) {
+    if ($('add-phone-dialog').open) $('add-phone-dialog').close();
+    window.omniHid.open(null,null,button.dataset.usbInput); return;
+  }
   if (button.dataset.page) return setPage(button.dataset.page);
   if (button.dataset.close) return $(button.dataset.close).close();
   if (button.dataset.notifications !== undefined) {
@@ -2618,9 +2827,10 @@ document.addEventListener('click', async (event) => {
     // desktop: it opens the phone screen, or brings its window to the
     // front when it is already open.
     const reply = await invokeKind(window.omni.mobileView(phone.key, route.kind, {
-      ...config, ...advanced, record: '', viewOnly: false,
+      ...config,
     }));
-    if (reply?.result?.opened) showNotice('The phone screen is open in a window of its own.', 'success');
+    if (reply?.result?.opening) showNotice('The phone screen is opening.');
+    else if (reply?.result?.opened) showNotice('The phone screen is open in a window of its own.', 'success');
     else if (reply?.result && reply.result.raised === false) {
       showNotice('The phone screen is mirrored. Use the dock to bring its window to the front.', 'caution');
     }
@@ -2628,6 +2838,11 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'checkDisplay' && phone && route) return showDisplayCheck(phone.key, route.kind);
+  if (action === 'toggleMeters' && phone && route) {
+    if (manualMeters.has(phone.key)) { manualMeters.delete(phone.key); void refreshMeters(phone.key,route.kind); }
+    else manualMeters.add(phone.key);
+    return paintPerformance(phone.key);
+  }
   if (action === 'refreshMeters' && phone && route) return refreshMeters(phone.key, route.kind);
   if (action === 'talkBack' && phone && route?.state === 'device') return showTalkBack(phone.key, route.kind);
   if (action === 'otg') return invoke(window.omni.otg(phone?.key));
@@ -2657,6 +2872,7 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'customize') return editControls(phone.key);
+  if (action === 'virtualHid') return window.omniHid.open([phone.key]);
   if (action === 'keyboard' || action === 'dial') return showVirtualInput(action === 'dial' ? 'dial' : 'text', phone, route);
   if (action === 'clipboardPush') return pushComputerClipboard(phone, route);
   if (action === 'clipboardGet') return readPhoneClipboard(phone, route);
@@ -2675,7 +2891,7 @@ document.addEventListener('click', async (event) => {
     await refreshControls();
     return;
   }
-  if (['mirror', 'view', 'record', 'recordAudio'].includes(action)) return launch(action);
+  if (['mirror', 'view', 'record', 'recordAudio', 'goLive'].includes(action)) return launch(action);
   if (action === 'stop') return invoke(window.omni.stop(phone.key, transport));
   if (action === 'save') {
     saveTarget = phone.key;
@@ -2711,6 +2927,7 @@ document.addEventListener('click', async (event) => {
     $('backup-dialog').showModal();
     return;
   }
+  if (action === 'phoneDB') return invoke(window.omni.phoneDB(phone.key));
   if (action === 'imageSource' || action === 'imageLicense') return invoke(window.omni.photoCredit(phone.key, action === 'imageLicense'));
   if (action === 'productPhoto' || action === 'localPhoto') {
     const result = await invoke(window.omni.photo(phone.key, action === 'productPhoto'));
@@ -2869,7 +3086,11 @@ $('settings-form').addEventListener('input', event => {
   if (['themeAccent', 'themeContrast', 'themeDensity'].includes(event.target.name)) previewTheme();
   // The platform carries its own servers and its own note, so the card is
   // rebuilt when the platform changes.
-  if (event.target.name === 'streamPlatform') refreshStreamPlatform();
+  if (event.target.name === 'streamPlatform') {
+    event.target.form.elements.streamUrl.value = '';
+    refreshStreamPlatform();
+  }
+  if (event.target.name === 'streamServer') event.target.form.elements.streamUrl.value = event.target.value;
   // The kind of the secret decides whether the grid of dots is shown or the
   // field of digits is.
   if (event.target.name === 'appLockKind') applyLockKind();
@@ -2886,10 +3107,9 @@ $('settings-form').addEventListener('click', event => {
   // a stray keystroke in another field.
   const removeSite = event.target.closest('[data-stream-site-remove]');
   if (removeSite) {
-    const index = Number(removeSite.dataset.streamSiteRemove);
-    const sites = streamCustomSites().filter((_, position) => position !== index);
-    state.streamCustomSites = sites;
-    settingsForm();
+    const list = removeSite.closest('.custom-sites');
+    removeSite.closest('.custom-site').remove();
+    if (!list.querySelector('.custom-site')) list.remove();
     $('settings-status').textContent = 'Unsaved changes';
     return;
   }
@@ -2927,6 +3147,13 @@ $('settings-form').addEventListener('submit', async (event) => {
   const streamKey = values.streamKey || '';
   delete values.streamKey;
   values.stream = { platform: values.streamPlatform || 'youtube' };
+  values.stream.audio = values.streamTracks !== 'video';
+  values.stream.video = values.streamTracks !== 'audio';
+  values.stream.autoRetry = values.streamRetry;
+  values.stream.localCopy = values.streamCopy;
+  delete values.streamRetry;
+  delete values.streamCopy;
+  delete values.streamTracks;
   delete values.streamPlatform;
 
   // The destination URL of the stream. A typed URL wins, and the ingest
@@ -2934,7 +3161,8 @@ $('settings-form').addEventListener('submit', async (event) => {
   const streamUrl = (values.streamUrl || '').trim() || (values.streamServer || '');
   delete values.streamUrl;
   delete values.streamServer;
-  if (streamUrl) values.stream.url = streamUrl;
+  values.stream.url = streamUrl;
+  values.stream.format = '';
 
   // The saved custom sites are gathered from their own fields, so the name,
   // the URL and the format of a site cannot mix with the other settings.
@@ -3001,7 +3229,14 @@ $('settings-form').addEventListener('submit', async (event) => {
 
   const result = await invoke(window.omni.settings(values));
   if (result) {
-    await invoke(window.omni.streamKey(streamKey));
+    if (streamKey || values.clearStreamKey) {
+      const keyResult = await invoke(window.omni.streamKey(values.clearStreamKey ? '' : streamKey));
+      if (!keyResult) {
+        $('settings-status').textContent = 'Preferences saved. The session key could not be updated.';
+        return;
+      }
+      form.elements.clearStreamKey.checked = false;
+    }
     const keyField = form.elements.streamKey;
     if (keyField) keyField.value = '';
     Object.assign(config, result.result);
@@ -3039,6 +3274,12 @@ $('virtual-form').addEventListener('submit', async (event) => {
   const { key, kind, type } = virtualTarget;
   const button = $('virtual-submit');
   button.disabled = true;
+  if (type === 'text') {
+    try { await navigator.clipboard.writeText($('virtual-field').value); showNotice('Copied to the computer clipboard.', 'success'); }
+    catch { showNotice('Clipboard access is unavailable.', 'caution'); }
+    button.disabled = false;
+    return;
+  }
   const result = await invoke(window.omni.virtualInput(key, kind, type, $('virtual-field').value));
   button.disabled = false;
   if (result) {
@@ -3046,12 +3287,12 @@ $('virtual-form').addEventListener('submit', async (event) => {
     $('virtual-field').value = '';
   }
 });
-$('virtual-dialog').addEventListener('close', () => { $('virtual-field').value = ''; });
+$('virtual-dialog').addEventListener('close', () => { virtualTarget = null; $('virtual-field').value = ''; });
 setInterval(refreshControls, 3000);
 // The live readings of the device panel: the meters of the phone and the
 // state of its quick settings tiles.
 setInterval(() => {
-  if (currentPage !== 'devices') return;
+  if (currentPage !== 'devices' || document.hidden) return;
   const { phone, route } = current();
   if (!phone || route?.state !== 'device') return;
   void refreshLiveReadings(phone.key, route.kind);
@@ -3155,6 +3396,12 @@ function renderDownloads() {
   const container = $('download-list');
   if (!container) return;
   const jobs = state.downloads || [];
+  const active = jobs.filter(job => ['running', 'merging'].includes(job.status)).length;
+  const queued = jobs.filter(job => job.status === 'queued').length;
+  $('download-summary').textContent = jobs.length ? active + ' active · ' + queued + ' queued · ' + jobs.filter(job => job.status === 'done').length + ' finished' : '';
+  $('download-parallel').value = String(state.downloadParallel || 5);
+  $('download-pause-all').disabled = !(active + queued);
+  $('download-resume-all').disabled = !jobs.some(job => ['interrupted','paused'].includes(job.status));
 
   if (!jobs.length) {
     container.innerHTML = '<p class="capture-note">No download yet. Paste a video link above to begin.</p>';
@@ -3162,18 +3409,20 @@ function renderDownloads() {
   }
 
   container.innerHTML = jobs.map(job => {
-    const percent = job.size > 0 ? Math.min(100, Math.round(job.received / job.size * 100)) : null;
-    const progress = percent === null
-      ? '<div class="progress"><div class="progress-bar indeterminate"></div></div>'
-      : '<div class="progress"><div class="progress-bar" style="width:' + percent + '%"></div></div>';
-
+    const percent = job.status === 'done' ? 100 : job.size > 0 ? Math.min(100, Math.round(job.received / job.size * 100)) : null;
+    const waiting = percent === null && job.status === 'running';
+    const progress = '<progress class="download-progress" aria-label="Download progress" max="100"'
+      + (waiting ? '' : ' value="' + (percent || 0) + '"') + '></progress>';
     const received = formatBytes(job.received);
     const total = formatBytes(job.size);
-    const amount = received && total ? received + ' of ' + total
-      : received || (job.status === 'done' ? total : '');
+    const amount = received && total ? received + ' of ' + total : received || total;
+    const speed = job.speed > 0 ? formatBytes(job.speed) + '/s' : '';
+    const seconds = job.speed > 0 && job.size > job.received ? Math.ceil((job.size - job.received) / job.speed) : 0;
+    const remaining = seconds ? (seconds < 60 ? seconds + ' s' : Math.ceil(seconds / 60) + ' min') + ' left' : '';
+    const detail = [amount, speed, remaining, job.url].filter(Boolean).join(' · ');
 
     let actions = '';
-    if (job.status === 'running' || job.status === 'merging') {
+    if (['queued','running','merging'].includes(job.status)) {
       actions += '<button type="button" class="button secondary" data-download-action="pause" data-download-id="' + esc(job.id) + '">Pause</button>';
       actions += '<button type="button" class="button secondary" data-download-action="stop" data-download-id="' + esc(job.id) + '">Stop</button>';
     } else if (job.status === 'paused' || job.status === 'interrupted' || job.status === 'error') {
@@ -3195,7 +3444,7 @@ function renderDownloads() {
       + '<div class="download-head"><h3>' + esc(job.title || job.url) + '</h3>'
       + '<span class="download-status">' + esc(downloadStatusLabels[job.status] || job.status) + '</span></div>'
       + progress
-      + '<p class="capture-note">' + esc(amount) + (amount ? ' · ' : '') + esc(job.url) + '</p>'
+      + '<p class="capture-note">' + esc(detail) + '</p>'
       + note
       + '<div class="action-row">' + actions + '</div>'
       + '</article>';
@@ -3303,12 +3552,12 @@ document.addEventListener('click', async event => {
 
 function fillFormatSelect(select, formats, placeholder) {
   select.innerHTML = '';
+  select.disabled = !formats.length;
   if (!formats.length) {
     const option = document.createElement('option');
     option.value = '';
     option.textContent = placeholder;
     select.append(option);
-    select.disabled = true;
     return;
   }
   select.disabled = false;
@@ -3322,11 +3571,24 @@ function fillFormatSelect(select, formats, placeholder) {
 
 $('download-form').onsubmit = async event => {
   event.preventDefault();
-  const url = $('download-url').value.trim();
-  if (!url) return;
+  if ($('download-add').disabled) return;
+  const links = [...new Set($('download-url').value.trim().split(/\s+/).filter(Boolean))];
+  if (!links.length) return;
+  if (links.some(link => !URL.canParse(link) || !/^https?:\/\//i.test(link))) {
+    $('download-status').textContent = 'Enter a full HTTP or HTTPS link on each line.';
+    return;
+  }
+  const url = links[0];
   $('download-status').textContent = 'Looking at the link…';
   $('download-add').disabled = true;
   try {
+    if (links.length > 1) {
+      const batch = await window.omni.downloadBatch(links);
+      if (!batch.ok) throw new Error(batch.error);
+      $('download-status').textContent = batch.result + ' links added to the queue.';
+      $('download-url').value = '';
+      return;
+    }
     const reply = await window.omni.downloadResolve(url);
     if (!reply.ok) {
       $('download-status').textContent = reply.error;
@@ -3334,7 +3596,7 @@ $('download-form').onsubmit = async event => {
       return;
     }
     const resolved = reply.result;
-    downloadPick = { url, directory: downloadDirectory };
+    downloadPick = { url, directory: downloadDirectory, resolved };
 
     if (resolved.direct) {
       // A direct media link has no quality to choose.
@@ -3354,8 +3616,7 @@ $('download-form').onsubmit = async event => {
     fillFormatSelect($('download-audio-format'), resolved.audios, 'No audio track');
     $('download-video-format').value = resolved.suggested.video || '';
     $('download-audio-format').value = resolved.suggested.audio || '';
-    $('download-merge').checked = resolved.suggested.needsMerge;
-    $('download-merge').disabled = !resolved.suggested.needsMerge;
+    updateDownloadTracks();
     $('download-format-status').textContent = '';
     $('download-format-dialog').showModal();
   } catch (error) {
@@ -3365,27 +3626,39 @@ $('download-form').onsubmit = async event => {
   }
 };
 
+function updateDownloadTracks() {
+  if (!downloadPick) return;
+  const video = downloadPick.resolved.videos.find(format => format.id === $('download-video-format').value);
+  const separate = Boolean(video?.videoOnly && downloadPick.resolved.audios.length);
+  $('download-merge').disabled = !separate;
+  $('download-merge').checked = separate;
+  $('download-audio-format').disabled = !downloadPick.resolved.audios.length || Boolean(video && !separate);
+}
+
+$('download-parallel').onchange = event => invoke(window.omni.downloadQueue('parallel', Number(event.target.value)));
+$('download-pause-all').onclick = () => invoke(window.omni.downloadQueue('pause'));
+$('download-resume-all').onclick = () => invoke(window.omni.downloadQueue('resume'));
+$('download-video-format').onchange = updateDownloadTracks;
+$('download-merge').onchange = () => { $('download-audio-format').disabled = !$('download-merge').checked; };
 $('download-format-form').onsubmit = async event => {
   event.preventDefault();
-  if (!downloadPick) return;
+  const button = $('download-format-confirm');
+  if (!downloadPick || button.disabled) return;
   const videoFormat = $('download-video-format').value || null;
-  const audioFormat = $('download-audio-format').value || null;
-  const merge = $('download-merge').checked && Boolean(audioFormat);
-  const reply = await window.omni.downloadAdd({
-    url: downloadPick.url,
-    directory: downloadPick.directory,
-    videoFormat,
-    audioFormat,
-    merge,
-  });
-  if (reply.ok) {
-    $('download-format-dialog').close();
+  const audioFormat = $('download-audio-format').disabled ? null : $('download-audio-format').value || null;
+  const pick = downloadPick;
+  button.disabled = true;
+  try {
+    const reply = await window.omni.downloadAdd({ url: pick.url, title: pick.resolved.title,
+      directory: pick.directory, videoFormat, audioFormat, merge: $('download-merge').checked });
+    if (!reply.ok) throw new Error(reply.error);
+    if ($('download-format-dialog').open) $('download-format-dialog').close();
     $('download-status').textContent = 'Added to the queue.';
     $('download-url').value = '';
     downloadPick = null;
-  } else {
-    $('download-format-status').textContent = reply.error;
-  }
+  } catch (error) {
+    $('download-format-status').textContent = error.message;
+  } finally { button.disabled = false; }
 };
 
 $('download-paste').onclick = async () => {

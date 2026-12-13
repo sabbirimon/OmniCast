@@ -24,11 +24,13 @@
 //   /proc/meminfo           the memory
 //   dumpsys battery         the battery and its temperature
 //   dumpsys thermalservice  the temperatures of the parts
+const telemetry = require('./android-telemetry.cjs');
 const meterCommand = [
   'printf "STAT="; head -n 1 /proc/stat',
   'printf "MEM="; head -n 3 /proc/meminfo',
   'printf "BAT="; dumpsys battery',
   'printf "THERM="; dumpsys thermalservice',
+  telemetry.command,
 ].join('; ');
 
 // The command that reads what the phone is able to do.
@@ -45,15 +47,17 @@ const meterCommand = [
 // the decoders under their media types. The older "dumpsys media.codec" is
 // gone from the modern phones, and "dumpsys media.drm" is gone too, so the
 // protected video cannot be read that way and is reported as unknown.
+const components = require('./component-info.cjs');
 const capabilityCommand = [
   'printf "CODECS="; dumpsys media.player 2>/dev/null | grep -E "^Media type \'video|^  (Encoder|Decoder) " | sed "s/^Media type //; s/:$//; s/^  //; s/ \\"supports$//; s/^\'//; s/\'$//"',
   'printf "DISPLAY="; wm size; wm density',
   'printf "REFRESH="; dumpsys display 2>/dev/null | grep -oE "fps=[0-9.]+" | sort -u | tr "\\n" ","',
-  'printf "FREEFORM="; settings get global enable_freeform_support',
+  'printf "\\nFREEFORM="; settings get global enable_freeform_support',
   'printf "FEATURES="; pm list features 2>/dev/null | sed "s/^feature://" | tr "\\n" ","',
-  'printf "HARDWARE="; getprop ro.hardware; getprop ro.board.platform',
+  'printf "\\nHARDWARE="; getprop ro.hardware; getprop ro.board.platform',
   'printf "MEMTOTAL="; grep MemTotal /proc/meminfo',
   'printf "ABL="; getprop ro.build.version.sdk',
+  components.command,
 ].join('; ');
 
 /**
@@ -66,18 +70,19 @@ const capabilityCommand = [
  * @param {string} text the first line of /proc/stat
  * @return {number} the load, from 0 to 1, or -1 when it cannot be read
  */
-function parseCpuLoad(text) {
-  const line = String(text || '').split(/\r?\n/).find(part => /^cpu\s/.test(part.trim()));
-  if (!line) return -1;
-  const numbers = line.trim().split(/\s+/).slice(1).map(Number);
-  if (numbers.length < 4 || numbers.some(number => !Number.isFinite(number))) return -1;
-  const [idle, nice, system, irq] = numbers;
-  const busy = numbers.slice(2).reduce((sum, value) => sum + value, 0);
-  const total = idle + nice + system + irq + numbers.slice(4).reduce((sum, value) => sum + value, 0);
-  if (!total) return -1;
-  // The idle time is the idle time and the nice time: a task that runs when
-  // the phone is idle does not count as work.
-  return Math.min(1, Math.max(0, (total - idle - nice) / total));
+function parseCpuLoad(text, endText) {
+  function ticks(value) {
+    const m = /^cpu\s+(.+)$/m.exec(String(value).trim());
+    if (!m) return;
+    const times = m[1].trim().split(/\s+/).slice(0, 8).map(Number);
+    if (times.length < 4 || times.some(t => !Number.isFinite(t) || t < 0)) return;
+    return { total: times.reduce((a,b) => a+b, 0), idle: times[3] + (times[4] || 0) };
+  }
+  const first=ticks(text), last=endText === undefined ? first : ticks(endText);
+  if (!first || !last) return -1;
+  const total=last.total-(endText === undefined ? 0 : first.total);
+  const idle=last.idle-(endText === undefined ? 0 : first.idle);
+  return total>0 && idle>=0 && idle<=total ? 1-idle/total : -1;
 }
 
 /**
@@ -127,7 +132,7 @@ const BATTERY_STATUS = {
 function parseBattery(text) {
   const value = String(text || '');
   const level = Number(/^\s*level:\s*(\d+)/m.exec(value)?.[1]);
-  const temperature = Number(/^\s*temperature:\s*(\d+)/m.exec(value)?.[1]);
+  const temperature = Number(/^\s*temperature:\s*(-?\d+)/m.exec(value)?.[1]);
   const plugged = /^\s*AC powered:\s*true/m.test(value) || /^\s*USB powered:\s*true/m.test(value)
     || /^\s*Wireless powered:\s*true/m.test(value);
   const status = Number(/^\s*status:\s*(\d+)/m.exec(value)?.[1]);
@@ -206,12 +211,13 @@ function parseThermals(text) {
  */
 function parseMeters(output) {
   const value = String(output || '');
-  const part = (name) => new RegExp(name + '=([\\s\\S]*?)(?=\\n[A-Z]+=|$)').exec(value)?.[1] || '';
-  const cpu = parseCpuLoad(part('STAT'));
+  const part = (name) => new RegExp('(?:^|\\n)' + name + '=([\\s\\S]*?)(?=\\n[A-Z]+=|$)').exec(value)?.[1] || '';
+  const cpu = parseCpuLoad(part('STAT'), part('ENDSTAT'));
   const memory = parseMemory(part('MEM'));
   const battery = parseBattery(part('BAT'));
   const thermals = parseThermals(part('THERM'));
   return {
+    extra: telemetry.extraMeasurements(part),
     cpu: cpu < 0 ? undefined : Math.round(cpu * 100),
     memory,
     battery,
@@ -286,7 +292,7 @@ function parseCodecs(text) {
  */
 function parseCapabilities(output, extra = {}) {
   const value = String(output || '');
-  const part = (name) => new RegExp(name + '=([\\s\\S]*?)(?=\\n[A-Z]+=|$)').exec(value)?.[1] || '';
+  const part = (name) => new RegExp('(?:^|\\n)' + name + '=([\\s\\S]*?)(?=\\n[A-Z]+=|$)').exec(value)?.[1] || '';
   const features = part('FEATURES').split(',').map(name => name.trim()).filter(Boolean);
   const codecs = parseCodecs(part('CODECS'));
   const freeform = /^\s*1\s*$/m.test(part('FREEFORM'));
@@ -352,6 +358,7 @@ function parseCapabilities(output, extra = {}) {
     // The memory the system sees, in kilobytes.
     ramKiB: Number(/^MemTotal:\s*(\d+)\s+kB/m.exec(part('MEMTOTAL'))?.[1]) || undefined,
   };
+  capabilities.components = components.componentInfo(part);
   return capabilities;
 }
 
@@ -411,6 +418,11 @@ function meterSummary(meters = {}) {
       note: meters.temperatureC >= 45 ? 'Hot — the phone may slow down' : meters.temperatureC >= 38 ? 'Warm' : 'Cool',
     });
   }
+  for (const [kind, value] of Object.entries(meters.thermals || {})) {
+    if (kind !== 'BATTERY' && Number.isFinite(value)) rows.push({ id: 'sensor-'+kind, label: kind+' temperature',
+      value: value+' °C', percent: Math.max(0, Math.min(100, value)), note: 'Thermal sensor' });
+  }
+  rows.push(...(meters.extra?.rows || []));
   return rows;
 }
 
@@ -519,6 +531,7 @@ function capabilitySummary(capabilities = {}) {
       good: true,
     });
   }
+  lines.push(...(capabilities.components || []));
   return lines;
 }
 

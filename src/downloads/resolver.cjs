@@ -62,7 +62,7 @@ function isDirectMediaUrl(url) {
 /**
  * The human readable size of a number of bytes.
  */
-function formatSize(bytes) {
+function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return '';
   }
@@ -131,7 +131,7 @@ function formatLabel(format) {
   }
   const size = formatSize(format);
   if (size) {
-    parts.push(formatSize(size));
+    parts.push(formatBytes(size));
   }
   return parts.join(' · ') || format?.format_id || 'unknown';
 }
@@ -140,6 +140,11 @@ function formatLabel(format) {
  * Turn a yt-dlp format entry into the shape the app uses.
  */
 function normalizeFormat(format) {
+  // Some HLS media playlists omit CODECS entirely. Preserve explicit absent tracks.
+  if (format?.url && format.vcodec == null && format.acodec == null) {
+    const audio = ['m4a', 'mp3', 'aac', 'opus', 'ogg', 'flac', 'wav'].includes(format.ext);
+    format = { ...format, vcodec: audio ? 'none' : 'unknown', acodec: 'unknown' };
+  }
   const height = Number.isFinite(format?.height) ? format.height : 0;
   const width = Number.isFinite(format?.width) ? format.width : 0;
   return {
@@ -292,7 +297,7 @@ function parseInfoJson(text) {
  */
 function buildFormatList(info) {
   const raw = Array.isArray(info?.formats) ? info.formats : [];
-  const normalized = raw.map(normalizeFormat).filter((format) => format.id);
+  const normalized = raw.filter(format => !format.has_drm).map(normalizeFormat).filter((format) => format.id);
 
   // The videos are deduplicated by height, so one entry per resolution.
   const videos = dedupeByHeight(normalized)
@@ -318,7 +323,7 @@ function buildFormatList(info) {
  * Returns an object with the title, the thumbnail, the formats and the
  * suggested pick.
  */
-async function resolve(url, { run, ytDlp, timeout = 60_000 }) {
+async function resolve(url, { run, ytDlp, timeout = 60_000, signal }) {
   if (typeof url !== 'string' || !url.trim()) {
     throw new Error('Paste the URL of the video first.');
   }
@@ -328,29 +333,24 @@ async function resolve(url, { run, ytDlp, timeout = 60_000 }) {
     throw new Error('The URL must start with http:// or https://');
   }
 
-  if (!ytDlp) {
-    // Without yt-dlp only a direct media file can be handled.
-    if (!isDirectMediaUrl(target)) {
-      throw new Error('yt-dlp is not available in this build, so only a direct '
-        + 'media link can be downloaded.');
-    }
+  const address = new URL(target);
+  const filename = [address.pathname, address.searchParams.get('file') || '']
+    .map(value => path.basename(value)).find(name => DIRECT_EXTENSIONS.has(path.extname(name).toLowerCase()));
+  if (filename && path.extname(filename).toLowerCase() !== '.m3u8') {
     return {
-      url: target,
-      title: path.basename(new URL(target).pathname) || 'Download',
-      thumbnail: '',
-      videos: [],
-      audios: [],
-      direct: true,
+      url: target, title: filename, thumbnail: '', videos: [], audios: [], direct: true,
       suggested: { video: null, audio: null, needsMerge: false },
     };
   }
+  if (!ytDlp) throw new Error('yt-dlp is not available in this build, so only a direct media file can be downloaded.');
 
   const output = await run(ytDlp, [
-    '--no-playlist', '--dump-single-json', '--no-warnings', '--no-progress',
+    '--ignore-config', '--no-playlist', '--playlist-items', '1', '--dump-single-json', '--no-warnings', '--no-progress',
     '--socket-timeout', '20', '--retries', '3', target,
-  ], { timeout });
+  ], { timeout, stdoutOnly: true, signal });
 
-  const info = parseInfoJson(output);
+  const result = parseInfoJson(output);
+  const info = result.entries?.[0] || result;
   const { videos, audios } = buildFormatList(info);
 
   if (!videos.length && !audios.length) {

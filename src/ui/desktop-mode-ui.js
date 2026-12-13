@@ -16,12 +16,15 @@ const showDesktopMode = (() => {
   const shell = $('desktop-mode-shell');
   const openButton = $('desktop-mode-open');
   const toggleButton = $('desktop-mode-toggle');
+  const remember = $('desktop-remember');
+  const appHelp = $('desktop-app-help');
   let target;
+  let feedback = '';
   let busy = false;
   // What the phone says about the desktop mode. It is called "mode" and not
   // "state" because "state" is the whole state of the app, which the sessions
   // are read from.
-  let mode = { supported: false, enabled: false };
+  let mode;
   // The sizes the desktop mode can be opened at. The list is published by
   // the main process, so the page offers what the phone accepts. The
   // fallback is only used before the first state arrives.
@@ -106,6 +109,13 @@ const showDesktopMode = (() => {
     // the phone cannot do it.
     openButton.disabled = busy || !online || Boolean(open);
     toggleButton.disabled = busy || !online;
+    if (!mode) {
+      openButton.disabled = toggleButton.disabled = true;
+      options.hidden = shell.hidden = true;
+      status.textContent = feedback || 'Checking desktop mode…';
+      note.textContent = '';
+      return;
+    }
     toggleButton.textContent = mode.enabled ? 'Turn desktop mode off' : 'Turn desktop mode on';
     options.hidden = !mode.supported;
     if (!mode.supported) {
@@ -113,14 +123,14 @@ const showDesktopMode = (() => {
       note.textContent = '';
       return;
     }
-    status.textContent = open
+    status.textContent = feedback || (open
       ? 'The desktop mode is open in a window of its own.'
       : mode.enabled
         ? 'The desktop mode is on. The phone shows the apps as windows.'
-        : 'The desktop mode is off. Turning it on restarts the phone.';
+        : 'The desktop mode is off. Turning it on restarts the phone.');
     note.textContent = open
       ? 'Close the desktop window to stop it. The phone screen keeps running.'
-      : 'Opening the desktop mode turns it on if it is off, and restarts the phone so the change takes effect.';
+      : mode.enabled ? '' : 'After enabling desktop mode, Android may need a restart.';
     openButton.textContent = open ? 'Desktop mode is open' : 'Open desktop mode';
     if (main && !open) note.textContent += ' The phone screen stays mirrored while the desktop is open.';
     // What the phone has of the desktop. The windowing is Android's own, and
@@ -140,28 +150,13 @@ const showDesktopMode = (() => {
     if (!target || busy || !displayRouteMatches(target)) return;
     // A phone that is too old for the desktop mode says so, rather than
     // refusing in silence.
+    if (!mode) return;
+    feedback = '';
     if ((action === 'open' || action === 'toggle') && !mode.supported && warnUnsupported()) return;
     const pending = target;
     busy = true;
     controls();
     try {
-      if (action === 'state') {
-        const reply = await window.omni.desktopModeState(target.key, target.kind);
-        if (target !== pending) return;
-        if (!reply.ok) throw new Error(reply.error);
-        mode = reply.result;
-        controls();
-        return;
-      }
-      if (action === 'apps') {
-        const reply = await window.omni.desktopModeApps(target.key, target.kind);
-        if (target !== pending) return;
-        if (!reply.ok) throw new Error(reply.error);
-        appPicker.replaceChildren(...reply.result.map(app =>
-          new Option(app.package, app.package + '/' + app.activity)));
-        if (!appPicker.options.length) appPicker.replaceChildren(new Option('Android secondary launcher (if available)', ''));
-        return;
-      }
       if (action === 'toggle') {
         const reply = await window.omni.desktopModeToggle(target.key, target.kind, !mode.enabled);
         if (target !== pending) return;
@@ -171,7 +166,7 @@ const showDesktopMode = (() => {
         return;
       }
       if (action === 'open') {
-        const app = appPicker.value ? appPicker.value.split('/')[0] : '';
+        const app = appPicker.value;
         const reply = await window.omni.start(target.key, target.kind, {
           desktopMode: true,
           desktopSize: chosenSize,
@@ -185,7 +180,7 @@ const showDesktopMode = (() => {
       }
     } catch (error) {
       if (target !== pending) return;
-      status.textContent = error.message;
+      feedback = error.message;
     } finally {
       if (target === pending) {
         busy = false;
@@ -194,26 +189,62 @@ const showDesktopMode = (() => {
     }
   }
 
+  function rememberChoices() {
+    if (target && !appPicker.disabled) savePhoneChoices('desktop',target.key,remember.checked ? {size:chosenSize,app:appPicker.value} : null);
+  }
+  remember.onchange = appPicker.onchange = rememberChoices;
+  async function loadOptions(pending, saved) {
+    busy = true;
+    controls();
+    try {
+      const reply = await window.omni.desktopModeState(pending.key,pending.kind);
+      if (target !== pending) return;
+      if (!reply.ok) throw new Error(reply.error);
+      mode = reply.result;
+      if (!mode.supported) return;
+      const apps = await window.omni.desktopModeApps(pending.key,pending.kind);
+      if (target !== pending) return;
+      const packages = [...new Set((apps.result || []).map(item=>item.package))].sort();
+      appPicker.replaceChildren(new Option('No startup app',''), ...packages.map(pkg=>new Option(pkg,pkg)));
+      restoreSelect(appPicker,saved?.app);
+      appHelp.textContent = !apps.ok ? 'App list unavailable. You can open the desktop without starting an app.'
+        : saved?.app && !appPicker.value ? 'The remembered app is unavailable on this phone. Choose another startup app.'
+        : 'Choose which Android app opens in the desktop window.';
+    } catch (error) {
+      if (target === pending) {
+        feedback = error.message;
+        appHelp.textContent = 'App list unavailable. You can open the desktop without starting an app.';
+      }
+    } finally {
+      if (target === pending) {
+        busy = false;
+        appPicker.disabled = remember.disabled = false;
+        controls();
+      }
+    }
+  }
+  dialog.addEventListener('close',()=>{ if (!dialog.open) target=undefined; });
   openButton.onclick = () => perform('open');
   toggleButton.onclick = () => perform('toggle');
   sizePicker.addEventListener('click', (event) => {
     const button = event.target.closest('.size-chip');
-    if (button) pickSize(button.dataset.size);
+    if (button) { pickSize(button.dataset.size); rememberChoices(); }
   });
   document.addEventListener('omni-selection', controls);
 
   return (phone, route) => {
     target = { key: phone.key, kind: route.kind, transport: route.transport };
     $('desktop-mode-target').textContent = nameOf(phone) + ' · ' + routes[route.kind];
-    busy = false;
-    mode = { supported: false, enabled: false };
-    appPicker.replaceChildren();
+    const saved = phoneChoices('desktop',phone.key);
+    chosenSize = saved?.size || '';
+    remember.checked = Boolean(saved);
+    mode = null;
+    feedback = '';
+    appPicker.replaceChildren(new Option('No startup app',''));
+    appPicker.disabled = remember.disabled = true;
+    appHelp.textContent = 'Loading apps from this phone…';
     fillSizes();
-    status.textContent = 'Checking whether this phone has the desktop mode…';
-    note.textContent = '';
-    controls();
     dialog.showModal();
-    perform('state');
-    perform('apps');
+    void loadOptions(target,saved);
   };
 })();

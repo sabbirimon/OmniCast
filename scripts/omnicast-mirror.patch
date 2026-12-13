@@ -1,8 +1,7 @@
 diff --git a/app/meson.build b/app/meson.build
-index ecb1f0b..7c4172f 100644
 --- a/app/meson.build
 +++ b/app/meson.build
-@@ -38,6 +38,13 @@ src = [
+@@ -38,6 +38,14 @@
      'src/texture.c',
      'src/version.c',
      'src/video_regulator.c',
@@ -10,13 +9,14 @@ index ecb1f0b..7c4172f 100644
 +    'src/omnicast_gamepad.c',
 +    'src/omnicast_gamepad_input.c',
 +    'src/omnicast_keyboard.c',
++    'src/omnicast_usb_panel.c',
 +    'src/omnicast_encoder.c',
 +    'src/omnicast_relay.c',
 +    'src/omnicast_stream.c',
      'src/hid/hid_gamepad.c',
      'src/hid/hid_keyboard.c',
      'src/hid/hid_mouse.c',
-@@ -147,9 +154,26 @@ dependencies = [
+@@ -147,8 +155,25 @@
      dependency('libavcodec', version: '>= 60.3', static: static),
      dependency('libavutil', version: '>= 58.2', static: static),
      dependency('libswresample', static: static),
@@ -27,7 +27,7 @@ index ecb1f0b..7c4172f 100644
 +    # SDL 3.4.0 is the minimum.
 +    dependency('sdl3', version: '>= 3.4.0', static: static),
  ]
- 
++
 +# libswscale is optional: upstream scrcpy does not use it, and some FFmpeg
 +# builds (including the bundled static one) do not ship it. It is only needed
 +# by the OmniCast re-encoder, and only to convert the pixel format and to
@@ -40,14 +40,13 @@ index ecb1f0b..7c4172f 100644
 +else
 +    conf.set('HAVE_SWSCALE', false)
 +endif
-+
+
  if v4l2_support
      dependencies += dependency('libavdevice', static: static)
- endif
-@@ -266,8 +290,11 @@ endif
- 
+@@ -266,8 +291,11 @@
+
  ### TESTS
- 
+
 -# do not build tests in release (assertions would not be executed at all)
 -if get_option('buildtype') == 'debug'
 +# The tests are built when the build is a debug build, or when the "tests"
@@ -58,7 +57,7 @@ index ecb1f0b..7c4172f 100644
      tests = [
          ['test_adb_parser', [
              'tests/test_adb_parser.c',
-@@ -310,10 +337,21 @@ if get_option('buildtype') == 'debug'
+@@ -310,9 +338,20 @@
              'tests/test_device_msg_deserialize.c',
              'src/device_msg.c',
          ]],
@@ -72,16 +71,15 @@ index ecb1f0b..7c4172f 100644
          ['test_orientation', [
              'tests/test_orientation.c',
              'src/options.c',
-         ]],
++        ]],
 +        ['test_omnicast_gamepad', [
 +            'tests/test_omnicast_gamepad.c',
 +            'src/omnicast_gamepad.c',
-+        ]],
+         ]],
          ['test_strbuf', [
              'tests/test_strbuf.c',
-             'src/util/strbuf.c',
-@@ -340,10 +378,12 @@ if get_option('buildtype') == 'debug'
- 
+@@ -340,10 +379,12 @@
+
      foreach t : tests
          sources = t[1] + ['src/compat.c']
 +        # The assertions are what the tests check, so they must be there even
@@ -95,10 +93,9 @@ index ecb1f0b..7c4172f 100644
      endforeach
  endif
 diff --git a/app/src/cli.c b/app/src/cli.c
-index 2e0726f..2a8dba7 100644
 --- a/app/src/cli.c
 +++ b/app/src/cli.c
-@@ -48,6 +48,13 @@ enum {
+@@ -48,6 +48,13 @@
      OPT_V4L2_BUFFER,
      OPT_TUNNEL_HOST,
      OPT_TUNNEL_PORT,
@@ -112,11 +109,10 @@ index 2e0726f..2a8dba7 100644
      OPT_NO_CLIPBOARD_AUTOSYNC,
      OPT_TCPIP,
      OPT_RAW_KEY_EVENTS,
-@@ -949,6 +956,83 @@ static const struct sc_option options[] = {
-                 "Default is 0 (not forced): the local port used for "
+@@ -950,6 +957,83 @@
                  "establishing the tunnel will be used.",
      },
-+    {
+     {
 +        .longopt_id = OPT_CONTROL_RELAY,
 +        .longopt = "control-relay",
 +        .argdesc = "host:port",
@@ -193,13 +189,16 @@ index 2e0726f..2a8dba7 100644
 +                "filter on the event source accept it. This needs the "
 +                "shell user to reach /dev/uhid, which is device-dependent.",
 +    },
-     {
++    {
          .shortopt = 'v',
          .longopt = "version",
-@@ -2025,6 +2109,60 @@ parse_port(const char *optarg, uint16_t *port) {
+         .text = "Print the version of scrcpy.",
+@@ -2023,6 +2107,60 @@
+     }
+     *port = (uint16_t) value;
      return true;
- }
- 
++}
++
 +// Parse a "host:port" pair, as used by --control-relay.
 +//
 +// The host must be a literal IPv4 address: the relay is a loopback
@@ -252,12 +251,10 @@ index 2e0726f..2a8dba7 100644
 +    LOGE("Unsupported OmniCast keyboard: %s (expected off, sdk or hid)",
 +         optarg);
 +    return false;
-+}
-+
+ }
+
  static enum sc_record_format
- guess_record_format(const char *filename) {
-     const char *dot = strrchr(filename, '.');
-@@ -2648,6 +2786,39 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
+@@ -2648,6 +2786,39 @@
                      return false;
                  }
                  break;
@@ -268,7 +265,7 @@ index 2e0726f..2a8dba7 100644
 +                }
 +                break;
 +            case OPT_STREAM:
-+                opts->stream_url = optarg;
++                opts->stream_url = !strcmp(optarg, "@env") ? getenv("OMNICAST_STREAM_URL") : optarg;
 +                break;
 +            case OPT_STREAM_THREADS: {
 +                long value;
@@ -297,10 +294,28 @@ index 2e0726f..2a8dba7 100644
              case 'n':
                  opts->control = false;
                  break;
-@@ -3527,6 +3698,25 @@ validate_args(struct scrcpy_cli_args *args) {
-         }
+@@ -3086,12 +3257,13 @@
      }
- 
+
+     if (opts->video && !opts->video_playback && !opts->record_filename
+-            && !v4l2) {
++            && !v4l2 && !opts->stream_url) {
+         LOGI("No video playback, no recording, no V4L2 sink: video disabled");
+         opts->video = false;
+     }
+
+-    if (opts->audio && !opts->audio_playback && !opts->record_filename) {
++    if (opts->audio && !opts->audio_playback && !opts->record_filename
++            && !opts->stream_url) {
+         LOGI("No audio playback, no recording: audio disabled");
+         opts->audio = false;
+     }
+@@ -3525,6 +3697,25 @@
+         if (opts->audio_encoder) {
+             LOGW("--audio-encoder is ignored for raw audio codec");
+         }
++    }
++
 +    if (opts->omnicast_relay_only) {
 +        if (!opts->control_relay_port) {
 +            LOGE("--omnicast-relay-only requires --control-relay");
@@ -318,11 +333,9 @@ index 2e0726f..2a8dba7 100644
 +        opts->stay_awake = false;
 +        opts->show_touches = false;
 +        opts->power_off_on_close = false;
-+    }
-+
+     }
+
      if (!opts->control) {
-         if (opts->turn_screen_off) {
-             LOGE("Cannot request to turn screen off if control is disabled");
 diff --git a/app/src/controller.c b/app/src/controller.c
 index 19e2acb..7347141 100644
 --- a/app/src/controller.c
@@ -1080,12 +1093,11 @@ index 8d939ac..8e26f7c 100644
 +
  #endif
 diff --git a/app/src/input_manager.c b/app/src/input_manager.c
-index fa5e715..3c04a14 100644
 --- a/app/src/input_manager.c
 +++ b/app/src/input_manager.c
 @@ -1,6 +1,7 @@
  #include "input_manager.h"
- 
+
  #include <assert.h>
 +#include <stdio.h>
  #include <stdlib.h>
@@ -1094,7 +1106,7 @@ index fa5e715..3c04a14 100644
 @@ -14,6 +15,14 @@
  #include "util/log.h"
  #include "util/sdl.h"
- 
+
 +static void
 +report_group_shortcut(const char *key) {
 +    const char *token = getenv("OMNICAST_GROUP_TOKEN");
@@ -1106,15 +1118,15 @@ index fa5e715..3c04a14 100644
  void
  sc_input_manager_init(struct sc_input_manager *im,
                        const struct sc_input_manager_params *params) {
-@@ -29,6 +38,7 @@ sc_input_manager_init(struct sc_input_manager *im,
+@@ -29,6 +38,7 @@
      im->mp = params->mp;
      im->gp = params->gp;
      im->camera = params->camera;
 +    im->gamepad_input = params->gamepad_input;
- 
+
      im->mouse_bindings = params->mouse_bindings;
      im->legacy_paste = params->legacy_paste;
-@@ -884,11 +894,17 @@ sc_input_manager_process_mouse_button(struct sc_input_manager *im,
+@@ -884,11 +894,17 @@
              case SC_MOUSE_BINDING_BACK:
                  if (im->kp) {
                      press_back_or_turn_screen_on(im, action);
@@ -1132,23 +1144,27 @@ index fa5e715..3c04a14 100644
                  }
                  return;
              case SC_MOUSE_BINDING_APP_SWITCH:
-@@ -1112,6 +1128,16 @@ sc_input_manager_process_gamepad_button(struct sc_input_manager *im,
+@@ -1110,6 +1126,20 @@
+     enum sc_gamepad_button button = sc_gamepad_button_from_sdl(event->button);
+     if (button == SC_GAMEPAD_BUTTON_UNKNOWN) {
          return;
-     }
- 
++    }
++
 +    // A button that the OmniCast table maps is handled here: it becomes a
 +    // touch, a swipe, a key or a macro on the phone screen, and it does not
 +    // reach the game as a button press.
-+    if (im->gamepad_input
-+            && sc_omnicast_gamepad_input_button(
-+                im->gamepad_input,
-+                sc_omnicast_gamepad_button_from_sdl(button))) {
-+        return;
-+    }
-+
++    if (im->gamepad_input) {
++        enum sc_omnicast_gamepad_button mapped =
++            sc_omnicast_gamepad_button_from_sdl(event->button);
++        if (sc_omnicast_gamepad_find(&im->gamepad_input->gamepad, mapped)) {
++            if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
++                sc_omnicast_gamepad_input_button(im->gamepad_input, mapped);
++            }
++            return;
++        }
+     }
+
      struct sc_gamepad_button_event evt = {
-         .gamepad_id = event->which,
-         .action = sc_action_from_sdl_gamepad_button_type(event->type),
 diff --git a/app/src/input_manager.h b/app/src/input_manager.h
 index c986cbc..152237d 100644
 --- a/app/src/input_manager.h
@@ -1182,56 +1198,6 @@ index c986cbc..152237d 100644
      struct sc_mouse_bindings mouse_bindings;
      bool legacy_paste;
      bool clipboard_autosync;
-diff --git a/app/src/main.c b/app/src/main.c
-index 3ed8810..640bd8e 100644
---- a/app/src/main.c
-+++ b/app/src/main.c
-@@ -2,6 +2,7 @@
- 
- #include <stdbool.h>
- #include <stdio.h>
-+#include <string.h>
- #ifdef HAVE_V4L2
- # include <libavdevice/avdevice.h>
- #endif
-@@ -31,10 +32,26 @@ main_scrcpy(int argc, char *argv[]) {
-     // even line buffering (setvbuf() with mode _IOLBF) is not sufficient
-     setbuf(stdout, NULL);
-     setbuf(stderr, NULL);
-+#else
-+    // Keep the desktop host’s diagnostic stream responsive over a pipe.
-+    setvbuf(stdout, NULL, _IOLBF, 0);
- #endif
- 
--    printf("scrcpy " SCRCPY_VERSION
--           " <https://github.com/Genymobile/scrcpy>\n");
-+    if (argc == 2 && !strcmp(argv[1], "--omnicast-capabilities")) {
-+        puts("group-gestures-v1");
-+        puts("relay-v1");
-+        puts("stream-v1");
-+        // The gamepad answers with a force feedback report, so the phone can
-+        // ask the controller to rumble, and the phone tells the host whether
-+        // it allows a USB gamepad at all.
-+        puts("gamepad-rumble-v1");
-+        puts("uhid-permission-v1");
-+        // The version of the native client, so the app can show which build
-+        // is running next to its own version.
-+        printf("version:%s\n", SCRCPY_VERSION);
-+        return 0;
-+    }
-+    puts("OmniCast Mirror");
- 
-     // Configure logs before parsing the arguments, which may log messages
-     sc_log_configure();
-@@ -61,7 +78,7 @@ main_scrcpy(int argc, char *argv[]) {
- 
-     if (args.opts.update_terminal_title) {
-         sc_term_save_title();
--        sc_term_set_title("scrcpy");
-+        sc_term_set_title("OmniCast Mirror");
-         term_title_saved = true;
-     }
- 
 diff --git a/app/src/mouse_sdk.c b/app/src/mouse_sdk.c
 index 7eceffa..f670f0f 100644
 --- a/app/src/mouse_sdk.c
@@ -1480,413 +1446,17 @@ index b1ae4fd..168583b 100644
  };
  
  bool
-diff --git a/app/src/scrcpy.c b/app/src/scrcpy.c
-index a3826ff..7321177 100644
---- a/app/src/scrcpy.c
-+++ b/app/src/scrcpy.c
-@@ -17,6 +17,10 @@
- #include "hwdec.h"
- #include "keyboard_sdk.h"
- #include "mouse_sdk.h"
-+#include "omnicast_gamepad_input.h"
-+#include "omnicast_keyboard.h"
-+#include "omnicast_relay.h"
-+#include "omnicast_stream.h"
- #include "recorder.h"
- #include "screen.h"
- #include "sdl_hints.h"
-@@ -33,6 +37,7 @@
- #endif
- #include "util/acksync.h"
- #include "util/log.h"
-+#include "util/net.h"
- #include "util/rand.h"
- #include "util/str.h"
- #include "util/term.h"
-@@ -61,6 +66,10 @@ struct scrcpy {
-     struct sc_video_regulator v4l2_regulator;
- #endif
-     struct sc_controller controller;
-+    struct sc_omnicast_relay relay;
-+    struct sc_omnicast_keyboard omnicast_keyboard;
-+    struct sc_omnicast_gamepad_input *gamepad_input;
-+    struct sc_omnicast_stream stream;
-     struct sc_file_pusher file_pusher;
- #ifdef HAVE_USB
-     struct sc_usb usb;
-@@ -186,6 +195,19 @@ sc_recorder_on_ended(struct sc_recorder *recorder, bool success,
-     }
- }
- 
-+static void
-+sc_omnicast_stream_on_ended(struct sc_omnicast_stream *stream, bool success,
-+                             void *userdata) {
-+    (void) stream;
-+    (void) userdata;
-+
-+    if (!success) {
-+        // The stream failed. The mirror keeps working: only the live
-+        // output is lost.
-+        LOGW("The live stream ended with an error");
-+    }
-+}
-+
- static void
- sc_video_demuxer_on_ended(struct sc_demuxer *demuxer,
-                           enum sc_demuxer_status status, void *userdata) {
-@@ -378,6 +400,11 @@ scrcpy(struct scrcpy_options *options) {
- #endif
-     bool controller_initialized = false;
-     bool controller_started = false;
-+    bool relay_started = false;
-+    bool omnicast_keyboard_started = false;
-+    bool stream_initialized = false;
-+    bool stream_started = false;
-+    bool gamepad_input_initialized = false;
-     bool screen_initialized = false;
-     bool timeout_initialized = false;
-     bool timeout_started = false;
-@@ -385,6 +411,16 @@ scrcpy(struct scrcpy_options *options) {
- 
-     struct sc_acksync *acksync = NULL;
- 
-+    // The controller interception is only created when a mapping table is
-+    // given, and it is only destroyed when it was created.
-+    //
-+    // The pointer is never read to decide this. In a debug build the struct
-+    // is filled with a poison value, so the pointer starts as garbage, and a
-+    // check on the pointer would read that garbage as an address and follow
-+    // it. The flag says whether the interception exists, and the flag is
-+    // always false until the interception has really been made.
-+    s->gamepad_input = NULL;
-+
-     uint32_t scid = scrcpy_generate_scid();
- 
-     struct sc_server_params params = {
-@@ -411,7 +443,7 @@ scrcpy(struct scrcpy_options *options) {
-         .screen_off_timeout = options->screen_off_timeout,
-         .capture_orientation = options->capture_orientation,
-         .capture_orientation_lock = options->capture_orientation_lock,
--        .control = options->control,
-+        .control = options->control || options->omnicast_relay_only,
-         .display_id = options->display_id,
-         .new_display = options->new_display,
-         .vd_name = options->vd_name,
-@@ -623,6 +655,44 @@ scrcpy(struct scrcpy_options *options) {
-         }
-     }
- 
-+    // The live stream consumes the same packets as the recorder: the device
-+    // already encodes H.264, so the stream is a remux that costs no CPU and
-+    // adds no latency.
-+    if (options->stream_url) {
-+        static const struct sc_omnicast_stream_callbacks stream_cbs = {
-+            .on_ended = sc_omnicast_stream_on_ended,
-+        };
-+
-+        const char *key = options->stream_key;
-+        if (!key) {
-+            key = getenv("OMNICAST_STREAM_KEY");
-+        }
-+
-+        if (!sc_omnicast_stream_init(&s->stream, options->stream_url, key,
-+                                     options->video, options->audio,
-+                                     options->stream_threads,
-+                                     options->video_bit_rate,
-+                                     &stream_cbs, NULL)) {
-+            goto end;
-+        }
-+        stream_initialized = true;
-+        s->stream.format = options->stream_format;
-+
-+        if (!sc_omnicast_stream_start(&s->stream)) {
-+            goto end;
-+        }
-+        stream_started = true;
-+
-+        if (options->video) {
-+            sc_packet_source_add_sink(&s->video_demuxer.packet_source,
-+                                      &s->stream.packet_sink);
-+        }
-+        if (options->audio) {
-+            sc_packet_source_add_sink(&s->audio_demuxer.packet_source,
-+                                      &s->stream.packet_sink);
-+        }
-+    }
-+
-     struct sc_controller *controller = NULL;
-     struct sc_key_processor *kp = NULL;
-     struct sc_mouse_processor *mp = NULL;
-@@ -630,7 +700,7 @@ scrcpy(struct scrcpy_options *options) {
- 
-     bool text_input = false;
- 
--    if (options->control) {
-+    if (options->control || options->omnicast_relay_only) {
-         static const struct sc_controller_callbacks controller_cbs = {
-             .on_ended = sc_controller_on_ended,
-         };
-@@ -643,6 +713,18 @@ scrcpy(struct scrcpy_options *options) {
- 
-         controller = &s->controller;
- 
-+        // The relay-only mode opens the control socket for the relay alone:
-+        // the local mouse, keyboard and gamepad processors are not attached,
-+        // so this window does not accept any input itself.
-+        if (options->omnicast_relay_only) {
-+            sc_controller_configure(&s->controller, NULL, NULL);
-+
-+            if (!sc_controller_start(&s->controller)) {
-+                goto end;
-+            }
-+            controller_started = true;
-+        } else {
-+
- #ifdef HAVE_USB
-         bool use_keyboard_aoa =
-             options->keyboard_input_mode == SC_KEYBOARD_INPUT_MODE_AOA;
-@@ -777,8 +859,9 @@ aoa_complete:
-         }
- 
-         struct sc_uhid_devices *uhid_devices = NULL;
--        if (uhid_keyboard) {
--            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard);
-+        if (uhid_keyboard || gp) {
-+            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard,
-+                                  gp ? &s->gamepad_uhid : NULL);
-             uhid_devices = &s->uhid_devices;
-         }
- 
-@@ -788,10 +871,67 @@ aoa_complete:
-             goto end;
-         }
-         controller_started = true;
-+        }
-+    }
-+
-+    // The OmniCast virtual keyboard is created before the relay, so the
-+    // desktop host never sees a relay that is up but a keyboard that is not.
-+    //
-+    // It is created in the relay-only mode too: that mode exists precisely
-+    // so the keyboard of another window reaches the phone.
-+    if (controller
-+            && options->omnicast_keyboard_mode
-+                != SC_OMNICAST_KEYBOARD_MODE_OFF) {
-+        sc_omnicast_keyboard_init(&s->omnicast_keyboard);
-+        s->omnicast_keyboard.controller = &s->controller;
-+        s->omnicast_keyboard.use_hid =
-+            options->omnicast_keyboard_mode
-+                == SC_OMNICAST_KEYBOARD_MODE_HID;
-+
-+        if (s->omnicast_keyboard.use_hid) {
-+            if (!sc_omnicast_keyboard_open_hid(&s->omnicast_keyboard)) {
-+                // The HID path needs the shell user to reach /dev/uhid,
-+                // which is device-dependent. Fall back to keycode
-+                // injection rather than losing the keyboard entirely.
-+                LOGW("Could not create the OmniCast HID keyboard; "
-+                     "falling back to keycode injection");
-+                s->omnicast_keyboard.use_hid = false;
-+            }
-+        }
-+        omnicast_keyboard_started = true;
-+    }
-+
-+    // The OmniCast relay is started last, so the device control socket
-+    // is already open: the desktop host must never be able to inject a
-+    // control message before the device can receive it.
-+    if (controller && options->control_relay_port) {
-+        char host[64];
-+        if (!net_format_ipv4(options->control_relay_host, host,
-+                             sizeof(host))) {
-+            goto end;
-+        }
-+
-+        bool ok = sc_omnicast_relay_start(&s->relay, &s->controller,
-+                                          &s->controller.receiver,
-+                                          omnicast_keyboard_started
-+                                              ? &s->omnicast_keyboard
-+                                              : NULL,
-+                                          host,
-+                                          options->control_relay_port);
-+        if (!ok) {
-+            // The mirror still works without the relay: only the
-+            // injection from the OmniCast UI is lost.
-+            LOGW("Could not start the OmniCast control relay; the mirror "
-+                 "continues without it");
-+        } else {
-+            sc_controller_set_relay(&s->controller, &s->relay);
-+            relay_started = true;
-+        }
-     }
- 
--    // There is a controller if and only if control is enabled
--    assert(options->control == !!controller);
-+    // There is a controller when the local control is enabled, and also when
-+    // the relay needs the control socket.
-+    assert((options->control || options->omnicast_relay_only) == !!controller);
- 
-     if (options->window) {
-         struct sc_screen_params screen_params = {
-@@ -831,6 +971,22 @@ aoa_complete:
-         screen_initialized = true;
-     }
- 
-+    // The OmniCast controller mapping is applied after the screen exists,
-+    // because a mapped touch is resolved against the size of the screen.
-+    if (options->omnicast_mapping && screen_initialized) {
-+        s->gamepad_input =
-+            sc_omnicast_gamepad_input_create(&s->controller, &s->screen);
-+        if (s->gamepad_input) {
-+            sc_omnicast_gamepad_input_load(s->gamepad_input,
-+                                           options->omnicast_mapping);
-+            s->screen.im.gamepad_input = s->gamepad_input;
-+            gamepad_input_initialized = true;
-+        } else {
-+            LOGW("Could not create the OmniCast controller mapping; the "
-+                 "controller reaches the device untouched");
-+        }
-+    }
-+
-     bool needs_video_decoder = options->video_playback;
-     bool needs_audio_decoder = options->audio_playback;
- #ifdef HAVE_V4L2
-@@ -1034,6 +1189,17 @@ end:
-         sc_usb_stop(&s->usb);
-     }
- #endif
-+    if (relay_started) {
-+        // Stop the relay before the controller: the relay pushes control
-+        // messages through it.
-+        sc_controller_set_relay(&s->controller, NULL);
-+        sc_omnicast_relay_stop(&s->relay);
-+    }
-+    if (omnicast_keyboard_started) {
-+        // Destroy the HID device before the controller stops, so the
-+        // UHID_DESTROY message is actually sent to the device.
-+        sc_omnicast_keyboard_close_hid(&s->omnicast_keyboard);
-+    }
-     if (controller_started) {
-         sc_controller_stop(&s->controller);
-     }
-@@ -1057,6 +1223,9 @@ end:
-     if (recorder_initialized) {
-         sc_recorder_stop(&s->recorder);
-     }
-+    if (stream_initialized) {
-+        sc_omnicast_stream_stop(&s->stream);
-+    }
-     if (screen_initialized) {
-         sc_screen_interrupt(&s->screen);
-     }
-@@ -1148,6 +1317,19 @@ end:
-         sc_decoder_destroy(&s->audio_decoder);
-     }
- 
-+    // The controller mapping holds the screen and the controller, so it is
-+    // destroyed before both of them.
-+    //
-+    // The flag decides, not the pointer. The pointer is never read to make
-+    // the decision, because in a debug build it starts as a poison value and
-+    // reading it would follow an address that is not one.
-+    if (gamepad_input_initialized) {
-+        s->screen.im.gamepad_input = NULL;
-+        sc_omnicast_gamepad_input_destroy(s->gamepad_input);
-+        s->gamepad_input = NULL;
-+        gamepad_input_initialized = false;
-+    }
-+
-     // Destroy the screen only after the video demuxer is guaranteed to be
-     // finished, because otherwise the screen could receive new frames after
-     // destruction
-@@ -1182,6 +1359,16 @@ end:
-         sc_recorder_destroy(&s->recorder);
-     }
- 
-+    // The OmniCast stream takes its frames from the same place as the
-+    // recorder, so it has to outlive it. It is torn down after the recorder
-+    // and before the server.
-+    if (stream_started) {
-+        sc_omnicast_stream_join(&s->stream);
-+    }
-+    if (stream_initialized) {
-+        sc_omnicast_stream_destroy(&s->stream);
-+    }
-+
-     if (server_started) {
-         sc_server_join(&s->server);
-     }
-diff --git a/app/src/screen.c b/app/src/screen.c
-index e2fa9d2..7842d4e 100644
---- a/app/src/screen.c
-+++ b/app/src/screen.c
-@@ -626,6 +626,18 @@ sc_screen_init(struct sc_screen *screen,
-         goto error_destroy_fps_counter;
-     }
- 
-+    // The window wears the mark of the app, so the dock and the task bar show
-+    // a phone and not the blank page of the operating system.
-+    screen->window_icon = sc_icon_load(SC_ICON_FILENAME_SCRCPY);
-+    if (screen->window_icon) {
-+        bool icon_set = SDL_SetWindowIcon(screen->window, screen->window_icon);
-+        if (!icon_set) {
-+            LOGW("Could not set the window icon: %s", SDL_GetError());
-+        }
-+    } else {
-+        LOGW("Could not load the window icon");
-+    }
-+
-     // The window has been created with a size in logical units
-     struct sc_size size = {
-         .width = width,
-@@ -782,6 +794,10 @@ error_destroy_renderer:
-     SDL_DestroyRenderer(screen->renderer);
- error_destroy_window:
-     SDL_DestroyWindow(screen->window);
-+    if (screen->window_icon) {
-+        sc_icon_destroy(screen->window_icon);
-+        screen->window_icon = NULL;
-+    }
- error_destroy_fps_counter:
-     sc_fps_counter_destroy(&screen->fps_counter);
- error_destroy_frame_buffer:
-@@ -883,6 +899,10 @@ sc_screen_destroy(struct sc_screen *screen) {
-     // frames must be released before this point
-     SDL_DestroyRenderer(screen->renderer);
-     SDL_DestroyWindow(screen->window);
-+    if (screen->window_icon) {
-+        sc_icon_destroy(screen->window_icon);
-+        screen->window_icon = NULL;
-+    }
-     sc_fps_counter_destroy(&screen->fps_counter);
-     sc_mutex_destroy(&screen->mutex);
- 
-diff --git a/app/src/screen.h b/app/src/screen.h
-index 90bec27..3a577b5 100644
---- a/app/src/screen.h
-+++ b/app/src/screen.h
-@@ -106,6 +106,11 @@ struct sc_screen {
-     // render icon rather than frame?
-     bool is_icon_active;
- 
-+    // The mark the window wears in the dock and the task bar. It is kept for
-+    // as long as the window lives, because the operating system may hold a
-+    // reference to it.
-+    SDL_Surface *window_icon;
-+
-     // Track resize requests caused by frame-size changes
-     struct sc_resize_tracker {
-         sc_tick time; // 0 means none
 diff --git a/app/src/sdl_hints.c b/app/src/sdl_hints.c
 index f90dc01..e6aa6ad 100644
 --- a/app/src/sdl_hints.c
 +++ b/app/src/sdl_hints.c
 @@ -1,6 +1,8 @@
  #include "sdl_hints.h"
- 
+
  #include "util/log.h"
 +#include <SDL3/SDL_init.h>
 +#include <SDL3/SDL_hints.h>
- 
+
  void
  sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
 @@ -8,9 +10,21 @@ sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
@@ -1914,21 +1484,6 @@ index f90dc01..e6aa6ad 100644
      }
  
      // Handle a click to gain focus as any other click
-diff --git a/app/src/trait/packet_source.h b/app/src/trait/packet_source.h
-index d5d1dc7..96a9fa9 100644
---- a/app/src/trait/packet_source.h
-+++ b/app/src/trait/packet_source.h
-@@ -7,7 +7,9 @@
- 
- #include "trait/packet_sink.h"
- 
--#define SC_PACKET_SOURCE_MAX_SINKS 2
-+// The decoder, the recorder and the OmniCast streamer can all consume the
-+// same packets.
-+#define SC_PACKET_SOURCE_MAX_SINKS 3
- 
- /**
-  * Packet source trait
 diff --git a/app/src/uhid/gamepad_uhid.c b/app/src/uhid/gamepad_uhid.c
 index 2ae9bb7..c7787fd 100644
 --- a/app/src/uhid/gamepad_uhid.c
@@ -1936,7 +1491,7 @@ index 2ae9bb7..c7787fd 100644
 @@ -9,6 +9,15 @@
  #include "input_events.h"
  #include "util/log.h"
- 
+
 +// The duration of a rumble, in milliseconds.
 +//
 +// The device asks for a rumble but does not say for how long, so a short
@@ -1976,7 +1531,7 @@ index 2ae9bb7..c7787fd 100644
 @@ -112,6 +129,82 @@ sc_gamepad_processor_process_gamepad_axis(struct sc_gamepad_processor *gp,
      sc_gamepad_uhid_send_input(gamepad, &hid_input, "gamepad axis");
  }
- 
+
 +/**
 + * Play the rumble the device asked for on the physical gamepad.
 + *
@@ -2063,7 +1618,7 @@ index ad74760..c7090e0 100644
 @@ -3,6 +3,9 @@
  
  #include "common.h"
- 
+
 +#include <stddef.h>
 +#include <stdint.h>
 +
@@ -2191,13 +1746,12 @@ index aa99bbc..02a20dd 100644
 +
  #endif
 diff --git a/app/tests/test_cli.c b/app/tests/test_cli.c
-index 040c67c..fc7442e 100644
 --- a/app/tests/test_cli.c
 +++ b/app/tests/test_cli.c
-@@ -184,6 +184,69 @@ static void test_parse_shortcut_mods(void) {
+@@ -184,15 +184,90 @@
      assert(!ok);
  }
- 
+
 +static void test_omnicast_relay_only(void) {
 +    struct scrcpy_cli_args args = {
 +        .opts = scrcpy_options_default,
@@ -2261,10 +1815,22 @@ index 040c67c..fc7442e 100644
 +    assert(!ok);
 +}
 +
++static void test_omnicast_stream_without_playback(void) {
++    struct scrcpy_cli_args args = { .opts = scrcpy_options_default };
++    char *argv[] = {"scrcpy", "--no-playback", "--no-control",
++                    "--stream=udp://127.0.0.1:12345"};
++    assert(scrcpy_init_from_argv(&args, ARRAY_LEN(argv), argv));
++    assert(args.opts.audio && args.opts.video);
++}
++
  int main(int argc, char *argv[]) {
      (void) argc;
      (void) argv;
-@@ -194,5 +257,8 @@ int main(int argc, char *argv[]) {
+
++    test_omnicast_stream_without_playback();
+     test_flag_version();
+     test_flag_help();
+     test_options();
      test_options2();
      test_list_options();
      test_parse_shortcut_mods();
@@ -2425,7 +1991,7 @@ index 20532c0..2692543 100644
 @@ -55,6 +55,41 @@ public final class UhidManager {
          }
      }
- 
+
 +    /**
 +     * Report whether the platform lets this app open the UHID device.
 +     *
@@ -2464,3 +2030,646 @@ index 20532c0..2692543 100644
      public void open(int id, int vendorId, int productId, String name, byte[] reportDesc) throws IOException {
          try {
              FileDescriptor fd = Os.open("/dev/uhid", OsConstants.O_RDWR, 0);
+--- a/app/deps/ffmpeg.sh
++++ b/app/deps/ffmpeg.sh
+@@ -53,7 +53,7 @@
+         --disable-doc
+         --disable-swscale
+         --disable-avfilter
+-        --disable-network
++        --enable-network
+         --disable-everything
+         --disable-vulkan
+         --disable-vdpau
+@@ -70,7 +70,8 @@
+         --enable-decoder=aac
+         --enable-decoder=flac
+         --enable-decoder=png
+-        --enable-protocol=file
++        --enable-protocol=file,tcp,tls,udp,rtp,http,https,rtmp,rtmps
++        --enable-muxer=flv,mpegts,hls,rtp,whip
+         --enable-demuxer=image2
+         --enable-parser=png
+         --enable-zlib
+diff --git a/app/src/recorder.c b/app/src/recorder.c
+--- a/app/src/recorder.c
++++ b/app/src/recorder.c
+@@ -9,6 +9,7 @@
+ #include <libavutil/time.h>
+ #include <libavutil/display.h>
+
++#include "events.h"
+ #include "util/log.h"
+ #include "util/str.h"
+
+@@ -112,7 +113,13 @@
+     } else {
+         st->last_pts = packet->pts;
+     }
+-    return av_interleaved_write_frame(recorder->ctx, packet) >= 0;
++    bool written = av_interleaved_write_frame(recorder->ctx, packet) >= 0;
++    if (written && !recorder->first_packet_written) {
++        recorder->first_packet_written = true;
++        LOGI("OmniCast recording media ready");
++        sc_push_event(SC_EVENT_RECORDING_STARTED);
++    }
++    return written;
+ }
+
+ static inline bool
+@@ -761,6 +768,7 @@
+                  const struct sc_recorder_callbacks *cbs, void *cbs_userdata) {
+     assert(!sc_orientation_is_mirror(orientation));
+
++    recorder->first_packet_written = false;
+     recorder->filename = strdup(filename);
+     if (!recorder->filename) {
+         LOG_OOM();
+diff --git a/app/src/recorder.h b/app/src/recorder.h
+--- a/app/src/recorder.h
++++ b/app/src/recorder.h
+@@ -46,6 +46,7 @@
+     sc_cond cond;
+     // set on sc_recorder_stop(), packet_sink close or recording failure
+     bool stopped;
++    bool first_packet_written;
+     struct sc_recorder_queue video_queue;
+     struct sc_recorder_queue audio_queue;
+
+diff --git a/app/src/events.h b/app/src/events.h
+--- a/app/src/events.h
++++ b/app/src/events.h
+@@ -22,6 +22,8 @@
+     SC_EVENT_AOA_OPEN_ERROR,
+     SC_EVENT_DISCONNECTED_ICON_LOADED,
+     SC_EVENT_DISCONNECTED_TIMEOUT,
++    SC_EVENT_MIRROR_CLOCK,
++    SC_EVENT_RECORDING_STARTED,
+ };
+
+ bool
+diff --git a/app/src/screen.h b/app/src/screen.h
+--- a/app/src/screen.h
++++ b/app/src/screen.h
+@@ -2,6 +2,7 @@
+ #define SC_SCREEN_H
+
+ #include "common.h"
++#include <SDL3/SDL_timer.h>
+
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -29,6 +30,10 @@
+ #endif
+
+ struct sc_screen {
++    SDL_TimerID clock_timer;
++    uint64_t mirror_ticks;
++    uint64_t recording_ticks;
++    const char *base_title;
+     struct sc_frame_sink frame_sink; // frame sink trait
+
+ #ifndef NDEBUG
+@@ -106,6 +111,13 @@
+     // render icon rather than frame?
+     bool is_icon_active;
+
++    // The mark the window wears in the dock and the task bar. It is kept for
++    // as long as the window lives, because the operating system may hold a
++    // reference to it.
++    SDL_Surface *window_icon;
++    const char *pending_photo;
++    uint64_t next_photo_check;
++
+     // Track resize requests caused by frame-size changes
+     struct sc_resize_tracker {
+         sc_tick time; // 0 means none
+diff --git a/app/src/screen.c b/app/src/screen.c
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -527,6 +527,28 @@
+     return SC_SINK_OK;
+ }
+
++static Uint32 SDLCALL
++mirror_clock_tick(void *userdata, SDL_TimerID id, Uint32 interval) {
++    (void) userdata;
++    (void) id;
++    sc_push_event(SC_EVENT_MIRROR_CLOCK);
++    return interval;
++}
++
++static void
++update_clock_title(struct sc_screen *screen) {
++    bool recording = screen->recording_ticks != 0;
++    uint64_t start = recording ? screen->recording_ticks : screen->mirror_ticks;
++    unsigned long elapsed = (unsigned long) ((SDL_GetTicks() - start) / 1000);
++    char *title = NULL;
++    if (SDL_asprintf(&title, "%s · %s %lu:%02lu:%02lu", screen->base_title,
++                     recording ? "● REC" : "Mirror", elapsed / 3600,
++                     elapsed / 60 % 60, elapsed % 60) >= 0) {
++        SDL_SetWindowTitle(screen->window, title);
++        SDL_free(title);
++    }
++}
++
+ bool
+ sc_screen_init(struct sc_screen *screen,
+                const struct sc_screen_params *params) {
+@@ -624,6 +646,20 @@
+     if (!screen->window) {
+         LOGE("Could not create window: %s", SDL_GetError());
+         goto error_destroy_fps_counter;
++    }
++
++    // The window wears the mark of the app, so the dock and the task bar show
++    // a phone and not the blank page of the operating system.
++    screen->pending_photo = SDL_getenv("OMNICAST_PENDING_PHOTO");
++    screen->next_photo_check = 0;
++    screen->window_icon = sc_icon_load(SC_ICON_FILENAME_SCRCPY);
++    if (screen->window_icon) {
++        bool icon_set = SDL_SetWindowIcon(screen->window, screen->window_icon);
++        if (!icon_set) {
++            LOGW("Could not set the window icon: %s", SDL_GetError());
++        }
++    } else {
++        LOGW("Could not load the window icon");
+     }
+
+     // The window has been created with a size in logical units
+@@ -769,6 +805,11 @@
+         }
+     }
+
++    screen->base_title = params->window_title;
++    screen->mirror_ticks = SDL_GetTicks();
++    screen->recording_ticks = 0;
++    screen->clock_timer = SDL_AddTimer(1000, mirror_clock_tick, NULL);
++    update_clock_title(screen);
+     return true;
+
+ error_destroy_texture:
+@@ -782,6 +823,10 @@
+     SDL_DestroyRenderer(screen->renderer);
+ error_destroy_window:
+     SDL_DestroyWindow(screen->window);
++    if (screen->window_icon) {
++        sc_icon_destroy(screen->window_icon);
++        screen->window_icon = NULL;
++    }
+ error_destroy_fps_counter:
+     sc_fps_counter_destroy(&screen->fps_counter);
+ error_destroy_frame_buffer:
+@@ -859,6 +904,7 @@
+
+ void
+ sc_screen_destroy(struct sc_screen *screen) {
++    if (screen->clock_timer) SDL_RemoveTimer(screen->clock_timer);
+ #ifndef NDEBUG
+     assert(!screen->open);
+ #endif
+@@ -883,6 +929,10 @@
+     // frames must be released before this point
+     SDL_DestroyRenderer(screen->renderer);
+     SDL_DestroyWindow(screen->window);
++    if (screen->window_icon) {
++        sc_icon_destroy(screen->window_icon);
++        screen->window_icon = NULL;
++    }
+     sc_fps_counter_destroy(&screen->fps_counter);
+     sc_mutex_destroy(&screen->mutex);
+
+@@ -1221,6 +1271,29 @@
+
+ bool
+ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
++    if (event->type == SC_EVENT_RECORDING_STARTED || event->type == SC_EVENT_MIRROR_CLOCK) {
++        if (event->type == SC_EVENT_RECORDING_STARTED) screen->recording_ticks = SDL_GetTicks();
++        update_clock_title(screen);
++        return true;
++    }
++    if (screen->pending_photo) {
++        uint64_t now = SDL_GetTicks();
++        if (now >= screen->next_photo_check) {
++            screen->next_photo_check = now + 2000;
++            if (SDL_GetPathInfo(screen->pending_photo, NULL)) {
++                SDL_Surface *photo = sc_icon_load("model-photo.png");
++                if (photo && SDL_SetWindowIcon(screen->window, photo)) {
++                    if (screen->window_icon) {
++                        sc_icon_destroy(screen->window_icon);
++                    }
++                    screen->window_icon = photo;
++                } else if (photo) {
++                    sc_icon_destroy(photo);
++                }
++                screen->pending_photo = NULL;
++            }
++        }
++    }
+     switch (event->type) {
+         case SC_EVENT_OPEN_WINDOW: {
+             struct sc_size *size = event->user.data1;
+diff --git a/app/src/main.c b/app/src/main.c
+--- a/app/src/main.c
++++ b/app/src/main.c
+@@ -1,7 +1,9 @@
+ #include "common.h"
+
+ #include <stdbool.h>
++#include <libavformat/avformat.h>
+ #include <stdio.h>
++#include <string.h>
+ #ifdef HAVE_V4L2
+ # include <libavdevice/avdevice.h>
+ #endif
+@@ -13,6 +15,7 @@
+ #include "scrcpy.h"
+ #ifdef HAVE_USB
+ # include "usb/scrcpy_otg.h"
++# include "omnicast_usb_panel.h"
+ #endif
+ #include "util/log.h"
+ #include "util/net.h"
+@@ -31,10 +34,42 @@
+     // even line buffering (setvbuf() with mode _IOLBF) is not sufficient
+     setbuf(stdout, NULL);
+     setbuf(stderr, NULL);
+-#endif
+-
+-    printf("scrcpy " SCRCPY_VERSION
+-           " <https://github.com/Genymobile/scrcpy>\n");
++#else
++    // Keep the desktop host’s diagnostic stream responsive over a pipe.
++    setvbuf(stdout, NULL, _IOLBF, 0);
++#endif
++
++#ifdef HAVE_USB
++    if (argc == 2 && !strcmp(argv[1], "--omnicast-usb-list")) return sc_omnicast_usb_panel(NULL);
++    if (argc == 3 && !strcmp(argv[1], "--omnicast-usb-hid")) return sc_omnicast_usb_panel(argv[2]);
++#endif
++    if (argc == 2 && !strcmp(argv[1], "--omnicast-capabilities")) {
++#ifdef HAVE_USB
++        puts("usb-input-v1");
++#endif
++        puts("group-gestures-v1");
++        puts("relay-v1");
++        puts("stream-v1\nstream-av-v2");
++        const char *formats[] = { "flv", "mpegts", "whip", "hls" };
++        for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
++            if (av_guess_format(formats[i], NULL, NULL)) printf("stream-mux:%s\n", formats[i]);
++        }
++        void *protocols = NULL;
++        const char *protocol;
++        while ((protocol = avio_enum_protocols(&protocols, 1))) {
++            printf("stream-protocol:%s\n", protocol);
++        }
++        // The gamepad answers with a force feedback report, so the phone can
++        // ask the controller to rumble, and the phone tells the host whether
++        // it allows a USB gamepad at all.
++        puts("gamepad-rumble-v1");
++        puts("uhid-permission-v1");
++        // The version of the native client, so the app can show which build
++        // is running next to its own version.
++        printf("version:%s\n", SCRCPY_VERSION);
++        return 0;
++    }
++    puts("OmniCast Mirror");
+
+     // Configure logs before parsing the arguments, which may log messages
+     sc_log_configure();
+@@ -61,7 +96,7 @@
+
+     if (args.opts.update_terminal_title) {
+         sc_term_save_title();
+-        sc_term_set_title("scrcpy");
++        sc_term_set_title("OmniCast Mirror");
+         term_title_saved = true;
+     }
+
+diff --git a/app/src/scrcpy.c b/app/src/scrcpy.c
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -17,6 +17,10 @@
+ #include "hwdec.h"
+ #include "keyboard_sdk.h"
+ #include "mouse_sdk.h"
++#include "omnicast_gamepad_input.h"
++#include "omnicast_keyboard.h"
++#include "omnicast_relay.h"
++#include "omnicast_stream.h"
+ #include "recorder.h"
+ #include "screen.h"
+ #include "sdl_hints.h"
+@@ -33,6 +37,7 @@
+ #endif
+ #include "util/acksync.h"
+ #include "util/log.h"
++#include "util/net.h"
+ #include "util/rand.h"
+ #include "util/str.h"
+ #include "util/term.h"
+@@ -61,6 +66,10 @@
+     struct sc_video_regulator v4l2_regulator;
+ #endif
+     struct sc_controller controller;
++    struct sc_omnicast_relay relay;
++    struct sc_omnicast_keyboard omnicast_keyboard;
++    struct sc_omnicast_gamepad_input *gamepad_input;
++    struct sc_omnicast_stream streams[3];
+     struct sc_file_pusher file_pusher;
+ #ifdef HAVE_USB
+     struct sc_usb usb;
+@@ -187,6 +196,19 @@
+ }
+
+ static void
++sc_omnicast_stream_on_ended(struct sc_omnicast_stream *stream, bool success,
++                             void *userdata) {
++    (void) stream;
++    (void) userdata;
++
++    if (!success) {
++        // The stream failed. The mirror keeps working: only the live
++        // output is lost.
++        LOGW("OmniCast output %u failed", stream->output_number);
++    }
++}
++
++static void
+ sc_video_demuxer_on_ended(struct sc_demuxer *demuxer,
+                           enum sc_demuxer_status status, void *userdata) {
+     (void) demuxer;
+@@ -378,12 +400,27 @@
+ #endif
+     bool controller_initialized = false;
+     bool controller_started = false;
++    bool relay_started = false;
++    bool omnicast_keyboard_started = false;
++    unsigned stream_initialized = 0;
++    unsigned stream_started = 0;
++    bool gamepad_input_initialized = false;
+     bool screen_initialized = false;
+     bool timeout_initialized = false;
+     bool timeout_started = false;
+     bool disconnected = false;
+
+     struct sc_acksync *acksync = NULL;
++
++    // The controller interception is only created when a mapping table is
++    // given, and it is only destroyed when it was created.
++    //
++    // The pointer is never read to decide this. In a debug build the struct
++    // is filled with a poison value, so the pointer starts as garbage, and a
++    // check on the pointer would read that garbage as an address and follow
++    // it. The flag says whether the interception exists, and the flag is
++    // always false until the interception has really been made.
++    s->gamepad_input = NULL;
+
+     uint32_t scid = scrcpy_generate_scid();
+
+@@ -411,7 +448,7 @@
+         .screen_off_timeout = options->screen_off_timeout,
+         .capture_orientation = options->capture_orientation,
+         .capture_orientation_lock = options->capture_orientation_lock,
+-        .control = options->control,
++        .control = options->control || options->omnicast_relay_only,
+         .display_id = options->display_id,
+         .new_display = options->new_display,
+         .vd_name = options->vd_name,
+@@ -623,6 +660,38 @@
+         }
+     }
+
++    // The live stream consumes the same packets as the recorder: the device
++    // already encodes H.264, so the stream is a remux that costs no CPU and
++    // adds no latency.
++    if (options->stream_url) {
++        static const struct sc_omnicast_stream_callbacks stream_cbs = {
++            .on_ended = sc_omnicast_stream_on_ended,
++        };
++
++        const char *count_text = getenv("OMNICAST_STREAM_COUNT");
++        int count = count_text ? atoi(count_text) : 1;
++        if (count < 1 || count > 3) goto end;
++        for (int i = 0; i < count; ++i) {
++            struct sc_omnicast_stream *output = &s->streams[i];
++            char name[64];
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_URL_%d", i);
++            const char *url = i ? getenv(name) : options->stream_url;
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_KEY_%d", i);
++            const char *key = i ? getenv(name) : options->stream_key;
++            if (!i && !key) key = getenv("OMNICAST_STREAM_KEY");
++            if (!url || !sc_omnicast_stream_init(output, url, key, options->video,
++                    options->audio, options->stream_threads, options->video_bit_rate, &stream_cbs, NULL)) goto end;
++            ++stream_initialized;
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_FORMAT_%d", i);
++            output->format = i ? getenv(name) : options->stream_format;
++            output->output_number = (unsigned) i;
++            if (!sc_omnicast_stream_start(output)) goto end;
++            ++stream_started;
++            if (options->video) sc_packet_source_add_sink(&s->video_demuxer.packet_source, &output->video_sink.base);
++            if (options->audio) sc_packet_source_add_sink(&s->audio_demuxer.packet_source, &output->audio_sink.base);
++        }
++    }
++
+     struct sc_controller *controller = NULL;
+     struct sc_key_processor *kp = NULL;
+     struct sc_mouse_processor *mp = NULL;
+@@ -630,7 +699,7 @@
+
+     bool text_input = false;
+
+-    if (options->control) {
++    if (options->control || options->omnicast_relay_only) {
+         static const struct sc_controller_callbacks controller_cbs = {
+             .on_ended = sc_controller_on_ended,
+         };
+@@ -642,6 +711,18 @@
+         controller_initialized = true;
+
+         controller = &s->controller;
++
++        // The relay-only mode opens the control socket for the relay alone:
++        // the local mouse, keyboard and gamepad processors are not attached,
++        // so this window does not accept any input itself.
++        if (options->omnicast_relay_only) {
++            sc_controller_configure(&s->controller, NULL, NULL);
++
++            if (!sc_controller_start(&s->controller)) {
++                goto end;
++            }
++            controller_started = true;
++        } else {
+
+ #ifdef HAVE_USB
+         bool use_keyboard_aoa =
+@@ -777,8 +858,9 @@
+         }
+
+         struct sc_uhid_devices *uhid_devices = NULL;
+-        if (uhid_keyboard) {
+-            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard);
++        if (uhid_keyboard || gp) {
++            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard,
++                                  gp ? &s->gamepad_uhid : NULL);
+             uhid_devices = &s->uhid_devices;
+         }
+
+@@ -788,10 +870,67 @@
+             goto end;
+         }
+         controller_started = true;
+-    }
+-
+-    // There is a controller if and only if control is enabled
+-    assert(options->control == !!controller);
++        }
++    }
++
++    // The OmniCast virtual keyboard is created before the relay, so the
++    // desktop host never sees a relay that is up but a keyboard that is not.
++    //
++    // It is created in the relay-only mode too: that mode exists precisely
++    // so the keyboard of another window reaches the phone.
++    if (controller
++            && options->omnicast_keyboard_mode
++                != SC_OMNICAST_KEYBOARD_MODE_OFF) {
++        sc_omnicast_keyboard_init(&s->omnicast_keyboard);
++        s->omnicast_keyboard.controller = &s->controller;
++        s->omnicast_keyboard.use_hid =
++            options->omnicast_keyboard_mode
++                == SC_OMNICAST_KEYBOARD_MODE_HID;
++
++        if (s->omnicast_keyboard.use_hid) {
++            if (!sc_omnicast_keyboard_open_hid(&s->omnicast_keyboard)) {
++                // The HID path needs the shell user to reach /dev/uhid,
++                // which is device-dependent. Fall back to keycode
++                // injection rather than losing the keyboard entirely.
++                LOGW("Could not create the OmniCast HID keyboard; "
++                     "falling back to keycode injection");
++                s->omnicast_keyboard.use_hid = false;
++            }
++        }
++        omnicast_keyboard_started = true;
++    }
++
++    // The OmniCast relay is started last, so the device control socket
++    // is already open: the desktop host must never be able to inject a
++    // control message before the device can receive it.
++    if (controller && options->control_relay_port) {
++        char host[64];
++        if (!net_format_ipv4(options->control_relay_host, host,
++                             sizeof(host))) {
++            goto end;
++        }
++
++        bool ok = sc_omnicast_relay_start(&s->relay, &s->controller,
++                                          &s->controller.receiver,
++                                          omnicast_keyboard_started
++                                              ? &s->omnicast_keyboard
++                                              : NULL,
++                                          host,
++                                          options->control_relay_port);
++        if (!ok) {
++            // The mirror still works without the relay: only the
++            // injection from the OmniCast UI is lost.
++            LOGW("Could not start the OmniCast control relay; the mirror "
++                 "continues without it");
++        } else {
++            sc_controller_set_relay(&s->controller, &s->relay);
++            relay_started = true;
++        }
++    }
++
++    // There is a controller when the local control is enabled, and also when
++    // the relay needs the control socket.
++    assert((options->control || options->omnicast_relay_only) == !!controller);
+
+     if (options->window) {
+         struct sc_screen_params screen_params = {
+@@ -831,6 +970,22 @@
+         screen_initialized = true;
+     }
+
++    // The OmniCast controller mapping is applied after the screen exists,
++    // because a mapped touch is resolved against the size of the screen.
++    if (options->omnicast_mapping && screen_initialized && controller_started) {
++        s->gamepad_input =
++            sc_omnicast_gamepad_input_create(&s->controller, &s->screen);
++        if (s->gamepad_input) {
++            sc_omnicast_gamepad_input_load(s->gamepad_input,
++                                           options->omnicast_mapping);
++            s->screen.im.gamepad_input = s->gamepad_input;
++            gamepad_input_initialized = true;
++        } else {
++            LOGW("Could not create the OmniCast controller mapping; the "
++                 "controller reaches the device untouched");
++        }
++    }
++
+     bool needs_video_decoder = options->video_playback;
+     bool needs_audio_decoder = options->audio_playback;
+ #ifdef HAVE_V4L2
+@@ -1034,6 +1189,21 @@
+         sc_usb_stop(&s->usb);
+     }
+ #endif
++    if (gamepad_input_initialized) {
++        s->screen.im.gamepad_input = NULL;
++        sc_omnicast_gamepad_input_destroy(s->gamepad_input);
++    }
++    if (relay_started) {
++        // Stop the relay before the controller: the relay pushes control
++        // messages through it.
++        sc_controller_set_relay(&s->controller, NULL);
++        sc_omnicast_relay_stop(&s->relay);
++    }
++    if (omnicast_keyboard_started) {
++        // Destroy the HID device before the controller stops, so the
++        // UHID_DESTROY message is actually sent to the device.
++        sc_omnicast_keyboard_close_hid(&s->omnicast_keyboard);
++    }
+     if (controller_started) {
+         sc_controller_stop(&s->controller);
+     }
+@@ -1056,6 +1226,9 @@
+ #endif
+     if (recorder_initialized) {
+         sc_recorder_stop(&s->recorder);
++    }
++    for (unsigned i = 0; i < stream_started; ++i) {
++        sc_omnicast_stream_stop(&s->streams[i]);
+     }
+     if (screen_initialized) {
+         sc_screen_interrupt(&s->screen);
+@@ -1182,6 +1355,16 @@
+         sc_recorder_destroy(&s->recorder);
+     }
+
++    // The OmniCast stream takes its frames from the same place as the
++    // recorder, so it has to outlive it. It is torn down after the recorder
++    // and before the server.
++    for (unsigned i = 0; i < stream_started; ++i) {
++        sc_omnicast_stream_join(&s->streams[i]);
++    }
++    for (unsigned i = 0; i < stream_initialized; ++i) {
++        sc_omnicast_stream_destroy(&s->streams[i]);
++    }
++
+     if (server_started) {
+         sc_server_join(&s->server);
+     }
+diff --git a/app/src/trait/packet_source.h b/app/src/trait/packet_source.h
+--- a/app/src/trait/packet_source.h
++++ b/app/src/trait/packet_source.h
+@@ -7,7 +7,9 @@
+
+ #include "trait/packet_sink.h"
+
+-#define SC_PACKET_SOURCE_MAX_SINKS 2
++// The decoder, the recorder and the OmniCast streamer can all consume the
++// same packets.
++#define SC_PACKET_SOURCE_MAX_SINKS 6
+
+ /**
+  * Packet source trait

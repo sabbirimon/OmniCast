@@ -27,7 +27,8 @@
   }
   function updateControls() {
     const r = target();
-    const active = state.sessions.find(s => s.key === r?.key && s.kind === r?.kind);
+    const active = state.sessions.find(s => !s.desktop && s.key === r?.key && s.kind === r?.kind);
+    $('call-quality').hidden = $('call-mode').value === 'audio';
     const unsupportedVoip = $('call-audio').value === 'voip' && r?.sdk < 34;
     // The button is not greyed out when the phone is too old for an app call.
     // It stays ready to be pressed, and the press says why the phone cannot
@@ -36,7 +37,7 @@
       ($('call-audio').value === 'both' && !state.canMix);
     $('call-detect').disabled = !r;
     $('call-status').textContent = opening ? 'Starting capture…' : unsupportedVoip ? 'App-call loopback needs Android 14+. Choose another source for this phone.' : active ? (active.finalizing ? 'Saving capture…' : active.callCapture ? (active.recordingReady ? 'Call capture active · use Stop & save above.' : 'Starting the screen/audio recorder…') : 'This connection has a session open. Stop it before starting call capture.') :
-      $('call-audio').value === 'both' && !state.canMix ? 'Install FFmpeg to mix phone playback and microphone.' : 'Ready for a manual capture.';
+      $('call-audio').value === 'both' && !state.canMix ? 'Install FFmpeg to mix phone playback and microphone.' : !r ? 'Connect an authorized Android phone to record.' : 'Ready for a manual capture.';
   }
   $('call-device').onchange = updateControls;
   $('call-audio').onchange = audioHelp;
@@ -75,7 +76,7 @@
       direction: $('call-direction').value, copyToPhone: $('call-phone-copy').checked };
     try {
       await invoke(omni.start(r.key, r.kind, { record: $('call-mode').value, audio: $('call-audio').value,
-        source: 'screen', callCapture: details, retry: false, viewOnly: true, size: '1080', fps: '30' }));
+        source: 'screen', callCapture: details, retry: false, viewOnly: true, size: $('call-resolution').value, fps: $('call-fps').value }));
     } finally { opening = false; updateControls(); }
   };
   function render() {
@@ -103,7 +104,8 @@
       row.className = 'action-row';
       const text = document.createElement('span');
       const name = state.phones.find(p => p.key === s.key);
-      text.textContent = (name ? nameOf(name) : s.key) + (s.captureWarning ? ' · ' + s.captureWarning : '') + ' · ' + (s.finalizing ? 'Saving…' : (s.recordingReady ? '● Recording · ' : 'Starting recorder · ') + Math.floor((Date.now() - s.clock) / 1000) + ' sec');
+      text.textContent = (name ? nameOf(name) : s.key) + (s.captureWarning ? ' · ' + s.captureWarning : '') + (s.finalizing ? ' · Saving…' : !s.recordingReady ? ' · Starting recorder…' : '');
+      if (s.recordingReady && !s.finalizing) text.insertAdjacentHTML('beforeend', sessionClock(s));
       const button = document.createElement('button');
       button.className = 'button danger';
       button.textContent = 'Stop & save';
@@ -136,7 +138,9 @@
       const quality = document.createElement('p');
       quality.className = 'capture-note';
       const probes = [['Local microphone',entry.localAudioProbe],['Remote voice',entry.remoteAudioProbe]].filter(([,probe])=>probe?.peakDb!==undefined);
-      quality.textContent = probes.map(([label,probe])=>label + ' peak · ' + probe.peakDb + ' dB').join(' / ');
+      const mainFile = entry.files?.[0];
+      const format = [mainFile?.width && mainFile.width + ' × ' + mainFile.height, mainFile?.videoCodec, mainFile?.audioCodec, mainFile?.sampleRate && (mainFile.sampleRate / 1000) + ' kHz'].filter(Boolean).join(' · ');
+      quality.textContent = [format, probes.map(([label,probe])=>label + ' peak · ' + probe.peakDb + ' dB').join(' / ')].filter(Boolean).join(' · ');
       const buttons = document.createElement('div');
       buttons.className = 'action-row';
       function button(label, run, disabled = false) {

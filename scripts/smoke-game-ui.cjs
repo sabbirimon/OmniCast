@@ -43,7 +43,10 @@ const profiles = new Map([
 ]);
 
 function handle(channel, fn) {
-  ipcMain.handle(channel, (event, ...args) => fn(...args));
+  ipcMain.handle(channel, async (event, ...args) => {
+    const result = await fn(...args);
+    return channel.startsWith('game-profile') ? { ok: true, result } : result;
+  });
 }
 
 handle('game-profiles', () => [...profiles.values()]);

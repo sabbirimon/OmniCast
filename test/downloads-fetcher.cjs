@@ -307,13 +307,13 @@ test('a download that is stopped leaves the parts on the disk', async (t) => {
     /stopped|abort/i);
 });
 
-test('the parts are joined in order', (t) => {
+test('the parts are joined in order', async (t) => {
   const dir = temporary(t);
   const parts = [{ start: 0, end: 1 }, { start: 2, end: 3 }];
   fs.writeFileSync(partPath(dir, 0), Buffer.from([1, 2]));
   fs.writeFileSync(partPath(dir, 1), Buffer.from([3, 4]));
   const output = path.join(dir, 'joined.bin');
-  joinParts(dir, parts, output);
+  await joinParts(dir, parts, output);
   assert.deepEqual(fs.readFileSync(output), Buffer.from([1, 2, 3, 4]));
 });
 

@@ -95,6 +95,7 @@ function validateProfile(profile) {
     throw new Error('A profile needs the Android package name of the game.');
   if (!GAMEPAD_MODES.includes(profile.gamepad)) throw new Error('Choose a valid gamepad mode.');
   if (!Array.isArray(profile.mapping)) throw new Error('A profile needs a mapping.');
+  if (profile.hidShortcuts !== undefined) require('./virtual-hid.cjs').validateShortcuts(profile.hidShortcuts);
   if (profile.mapping.length > 512) throw new Error('A profile cannot hold more than 512 mappings.');
   for (const entry of profile.mapping) validateMapping(entry);
   if (!Array.isArray(profile.macros)) throw new Error('A profile needs its macros.');
@@ -154,6 +155,7 @@ function exportProfile(profile) {
     package: profile.package,
     name: profile.name,
     gamepad: profile.gamepad,
+    ...(profile.hidShortcuts && { hidShortcuts: profile.hidShortcuts }),
     mapping: profile.mapping,
     macros: profile.macros,
   };
@@ -172,6 +174,7 @@ function importProfile(data) {
     package: data.package,
     name: typeof data.name === 'string' && data.name.trim() ? data.name : data.package,
     gamepad: data.gamepad,
+    ...(data.hidShortcuts !== undefined && { hidShortcuts: data.hidShortcuts }),
     mapping: Array.isArray(data.mapping) ? data.mapping : [],
     macros: Array.isArray(data.macros) ? data.macros : [],
     updated: Date.now(),

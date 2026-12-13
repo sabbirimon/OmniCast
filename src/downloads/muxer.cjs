@@ -74,7 +74,6 @@ function buildArgs(tier, { video, audio, output }) {
     '-map', '0:v:0',
     '-map', '1:a:0',
     ...tier.args,
-    '-shortest',
     '-f', CONTAINER,
     ...CONTAINER_ARGS,
     output,
@@ -182,7 +181,7 @@ function parseProbe(text) {
  *
  * Returns the tier that succeeded.
  */
-async function merge({ video, audio, output, run, ffmpeg, ffprobe, onTier, timeout = 600_000 }) {
+async function merge({ video, audio, output, run, ffmpeg, ffprobe, onTier, signal, timeout = 600_000 }) {
   if (!ffmpeg) {
     throw new Error('FFmpeg is not available, so the video and the audio '
       + 'cannot be merged.');
@@ -198,12 +197,13 @@ async function merge({ video, audio, output, run, ffmpeg, ffprobe, onTier, timeo
   const failures = [];
 
   for (const tier of TIERS) {
+    signal?.throwIfAborted();
     onTier?.(tier);
 
     try {
       fs.rmSync(temporary, { force: true });
 
-      await run(ffmpeg, buildArgs(tier, { video, audio, output: temporary }), { timeout });
+      await run(ffmpeg, buildArgs(tier, { video, audio, output: temporary }), { timeout, signal });
 
       if (!fs.existsSync(temporary) || fs.statSync(temporary).size === 0) {
         throw new Error('The merge produced an empty file.');
@@ -214,7 +214,7 @@ async function merge({ video, audio, output, run, ffmpeg, ffprobe, onTier, timeo
       if (ffprobe) {
         const output_ = await run(ffprobe, [
           '-v', 'error', '-print_format', 'json', '-show_streams', temporary,
-        ], { timeout: 60_000 });
+        ], { timeout: 60_000, signal });
         const probe = parseProbe(output_);
         if (!isMerged(probe)) {
           throw new Error('The merged file does not have both a video and an audio track.');

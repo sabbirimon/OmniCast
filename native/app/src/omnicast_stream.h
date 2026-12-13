@@ -40,9 +40,15 @@
  */
 struct sc_omnicast_stream_queue SC_VECDEQUE(AVPacket *);
 
+struct sc_omnicast_track_sink {
+    struct sc_packet_sink base;
+    struct sc_omnicast_stream *owner;
+    bool audio;
+};
+
 struct sc_omnicast_stream {
     // The packet sink the demuxer pushes into.
-    struct sc_packet_sink packet_sink;
+    struct sc_omnicast_track_sink video_sink, audio_sink;
 
     // The destination URL (rtmp://... or https://.../whip).
     char *url;
@@ -79,7 +85,12 @@ struct sc_omnicast_stream {
     sc_cond cond;
 
     bool stopped;
+    int64_t interrupt_at;
     bool header_written;
+    bool wait_keyframe;
+    AVPacket *video_config;
+    AVPacket *audio_config;
+    unsigned output_number;
 
     struct sc_omnicast_stream_queue video_queue;
     struct sc_omnicast_stream_queue audio_queue;

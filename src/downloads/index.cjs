@@ -28,6 +28,7 @@ const { resolve } = require('./resolver.cjs');
  *   in when the user did not choose one
  */
 function createDownloads({ file, root, run, ffmpeg, ffprobe, ytDlp, publish, defaultDirectory }) {
+  let preview;
   const manager = createDownloadManager({
     file,
     root,
@@ -37,14 +38,25 @@ function createDownloads({ file, root, run, ffmpeg, ffprobe, ytDlp, publish, def
     ytDlp,
     // The manager resolves the formats itself, so it can ask for the address
     // of a format that does not carry one.
-    resolve: (url) => resolve(url, { run, ytDlp }),
+    resolve: (url, signal) => {
+      if (preview?.url === url && preview.expires > Date.now()) {
+        const formats = preview.formats;
+        preview = undefined;
+        return formats;
+      }
+      return resolve(url, { run, ytDlp, signal });
+    },
     publish,
     defaultDirectory,
   });
 
   return {
-    list: () => manager.list(),
-    resolve: (url) => resolve(url, { run, ytDlp }),
+    list: manager.list, parallel: manager.parallel, addBatch: manager.addBatch, queueAction: manager.queueAction,
+    async resolve(url) {
+      const formats = await resolve(url, { run, ytDlp });
+      preview = { url, formats, expires: Date.now() + 60_000 };
+      return formats;
+    },
     add: (job) => manager.add(job),
     change: (id, action) => {
       switch (action) {

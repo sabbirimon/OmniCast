@@ -124,7 +124,7 @@ function describe(id, { shifted = false, plain = false } = {}) {
   const isChord = Object.prototype.hasOwnProperty.call(SHIFTED, id);
   // A key that is shown plain is not a chord, so it carries no modifier and
   // types the digit rather than the symbol.
-  const modifiers = isChord && !plain ? ['shift'] : [];
+  const modifiers = ((isChord && !plain) || (shifted && /^[a-z]$/.test(id))) ? ['shift'] : [];
   let label = entry.label;
   let text = entry.text;
   if (isChord && plain) {
@@ -159,7 +159,7 @@ function symbolRows() {
 
 // The rows of the dial pad.
 function dialRows() {
-  return DIAL_ROWS.map(row => row.map(id => describe(id)).filter(Boolean));
+  return DIAL_ROWS.map(row => row.map(id => describe(id, { plain: true })).filter(Boolean));
 }
 
 // The whole dial pad, the grid and the keys beside it.
@@ -167,7 +167,7 @@ function dialRows() {
 // The plus sign is not in the grid, because a phone pad has no plus in it,
 // but it is a dial key and the page draws it next to the pad.
 function dialKeys() {
-  return [...DIAL_ROWS.flat(), ...DIAL_EXTRA].map(id => describe(id)).filter(Boolean);
+  return [...DIAL_ROWS.flat(), ...DIAL_EXTRA].map(id => describe(id, { plain: true })).filter(Boolean);
 }
 
 // The rows of the number layer.

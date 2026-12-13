@@ -15,7 +15,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 upstream="$root/third_party/scrcpy"
-revision=$(git -C "$root" ls-tree HEAD third_party/scrcpy | awk '{print $3}')
+revision=$(git -C "$root" ls-files -s third_party/scrcpy | awk '{print $2}')
 git -C "$upstream" cat-file -e "$revision:app/src/main.c"
 
 output="$root/.cache/mirror-source/$(uname -s)-$(uname -m)"
@@ -39,6 +39,7 @@ fi
 source="$work/source"
 mkdir -p "$source"
 git -C "$upstream" archive "$revision" | tar -xf - -C "$source"
+cp -R "$root/native/." "$source/"
 patch -s -d "$source" -p1 < "$root/scripts/omnicast-mirror.patch"
 cd "$source"
 

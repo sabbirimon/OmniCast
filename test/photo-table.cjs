@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-const { findPhoto, licensedPhoto, nameRank, searchTerms, queriesFor, aboutPhone, showableName } = require('../src/photo-search.cjs');
+const { modelPhotographs, findPhoto, licensedPhoto, nameRank, searchTerms, queriesFor, aboutPhone, showableName } = require('../src/photo-search.cjs');
 const { aboutThePhone, categoriesOf, namesThePhoneAlone } = require('../src/photo-categories.cjs');
 const table = require('../src/photo-table.cjs');
 
@@ -645,4 +645,30 @@ test('the names of the dropped pictures are written down, so they are not looked
   const clash = Object.keys(plain).filter((name) => looked[tight(name)] !== undefined);
   assert.deepEqual(clash, [], 'these names are in the table and also written down as having no picture: '
     + clash.slice(0, 8).join(' / '));
+});
+
+test('runtime photo lookup skips drawings, other variants and group pictures and credits a camera photograph', async () => {
+  const photo = commonsFile({ metadata: [{ name: 'Model', value: 'Camera' }] });
+  const page = (title, info, category = 'Samsung Galaxy S24') => ({
+    title: 'File:' + title + '.jpg', imageinfo: [info], categories: [{ title: 'Category:' + category }],
+  });
+  const responses = [
+    [page('Galaxy S24', commonsFile())],
+    [page('Samsung Galaxy S24 Ultra', photo), page('Galaxy S24+ and Galaxy S24', photo),
+      page('Samsung Galaxy S24', photo, 'Screenshots'), page('Galaxy S24 (2024)', photo)],
+  ];
+  const calls = [];
+  const fetch = async url => {
+    calls.push(new URL(url).searchParams);
+    return Response.json({ query: { pages: responses.shift() || [] } });
+  };
+  const lookup = modelPhotographs(fetch, 'Galaxy S24', 'Samsung', { source: 'https://commons.wikimedia.org/wiki/File:Galaxy_S24.png' });
+  const first = await lookup.next();
+  assert.equal(first.value?.author, 'Photographer');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].get('titles'), 'File:Galaxy S24.png');
+  assert.match(calls[1].get('gsrsearch'), /Galaxy S24/);
+  await lookup.return();
+  assert.equal(nameRank('Galaxy S24+', 'Galaxy S24', 'Samsung'), 9);
+  assert.equal(nameRank('Galaxy S24+和Galaxy S24', 'Galaxy S24', 'Samsung'), 9);
 });

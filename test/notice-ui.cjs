@@ -96,7 +96,7 @@ test('a caution popup carries the caution sign and stays until it is closed', ()
     assert.equal(icon.className, 'popup-icon');
     assert.match(icon.innerHTML, /triangle-alert/);
     const body = shown.children[1];
-    assert.equal(body.children[0].textContent, 'Not supported');
+    assert.equal(body.children[0].textContent, 'Warning');
     assert.equal(body.children[1].textContent, 'This phone does not have that control.');
     assert.equal(body.children[2].textContent, 'Unknown command: tile');
     // And it has a close button.

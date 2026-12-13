@@ -355,7 +355,7 @@ async function packagePlatform(target) {
         path.join(root, 'assets', 'phone-photos.json.gz'),
       ],
       out: dist, overwrite: true,
-      asar: true, prune: false,
+      asar: { unpack: '{catalog-worker,model-database,catalog-resource,catalog-export}.cjs' }, prune: false,
       icon: platform === 'linux' ? undefined : path.join(root, 'assets', 'omnicast.' + (platform === 'darwin' ? 'icns' : 'ico')),
       extendInfo: {
         NSCameraUsageDescription: 'OmniCast uses your selected video input for video capture or scanning Android debugging QR codes.',

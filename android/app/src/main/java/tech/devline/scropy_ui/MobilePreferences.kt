@@ -23,19 +23,22 @@ internal data class MobilePreferences(
     val audio: Boolean = true,
     val shareLongEdge: Int = 960,
     val shareFps: Int = 6,
+    val shareJpegQuality: Int = 65,
 ) {
     companion object {
         private fun store(context: Context) = context.getSharedPreferences("mobile_settings", Context.MODE_PRIVATE)
         fun read(context: Context): MobilePreferences = with(store(context)) {
             MobilePreferences(getBoolean("autoWireless", true), getInt("maxSize", 0), getInt("maxFps", 30),
-                getInt("bitRate", 4_000_000), getBoolean("audio", true), getInt("shareLongEdge", 960), getInt("shareFps", 6))
+                getInt("bitRate", 4_000_000), getBoolean("audio", true), getInt("shareLongEdge", 960), getInt("shareFps", 6),
+                getInt("shareJpegQuality", 65).coerceIn(45, 80))
         }
         fun setAutoWireless(context: Context, enabled: Boolean) =
             store(context).edit().putBoolean("autoWireless", enabled).apply()
     }
     fun save(context: Context) = store(context).edit().putBoolean("autoWireless", autoWireless)
         .putInt("maxSize", maxSize).putInt("maxFps", maxFps).putInt("bitRate", bitRate).putBoolean("audio", audio)
-        .putInt("shareLongEdge", shareLongEdge).putInt("shareFps", shareFps).apply()
+        .putInt("shareLongEdge", shareLongEdge).putInt("shareFps", shareFps)
+        .putInt("shareJpegQuality", shareJpegQuality).apply()
 }
 
 @Composable
@@ -62,6 +65,9 @@ internal fun MobileSettings(context: Context, onClose: () -> Unit) {
         Text("Share with Studio", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
         SettingChoice("Shared image size", config.shareLongEdge, listOf(640, 960, 1280).map { it to "$it px" }) { update(config.copy(shareLongEdge = it)) }
         SettingChoice("Sharing frame rate", config.shareFps, listOf(3, 6, 10).map { it to "$it fps" }) { update(config.copy(shareFps = it)) }
+        SettingChoice("Picture detail", config.shareJpegQuality, listOf(45 to "Data saver", 65 to "Balanced", 80 to "High detail")) {
+            update(config.copy(shareJpegQuality = it))
+        }
         OutlinedButton(onClick = {
             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }, modifier = Modifier.fillMaxWidth()) { Text("Manage remote input plugin") }

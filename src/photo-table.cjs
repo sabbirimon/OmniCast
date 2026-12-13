@@ -39,7 +39,7 @@ const limit = 8 * 1024 * 1024;
 //
 // The folder is not known when the module is loaded, because the path is
 // only settled once the app is ready, so the caller passes it in.
-function resourceFolder(resourcesPath) {
+function resourceFolder(resourcesPath = process.resourcesPath) {
   return resourcesPath || path.join(__dirname, '..', 'assets');
 }
 
@@ -164,6 +164,15 @@ function lookup(title, brand = '') {
   return undefined;
 }
 
+// Match the bundled thumbnail to its Commons file page so the matching
+// author and licence always travel with the image.
+function localArtwork(photo) {
+  const filename = /^https:\/\/commons\.wikimedia\.org\/wiki\/File:([a-z0-9_,().%-]+\.(?:png|jpe?g))$/i.exec(photo?.source)?.[1];
+  if (!filename) return undefined;
+  const file = path.join(__dirname, 'phone-art', filename);
+  if (fs.existsSync(file)) return { file, url: '/phone-art/' + filename };
+}
+
 // The rows of the table, for the builder and for the check.
 //
 // The row carries the key it is found under and the name as it is written,
@@ -173,4 +182,4 @@ function rows() {
   return [...keyIndex().entries()].map(([key, photo]) => ({ key, ...photo }));
 }
 
-module.exports = { bundled, lookup, packedName, packedPath, readPacked, resourceFolder, rows, tight };
+module.exports = { bundled, localArtwork, lookup, packedName, packedPath, readPacked, resourceFolder, rows, tight };

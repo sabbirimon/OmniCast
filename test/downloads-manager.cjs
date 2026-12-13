@@ -363,3 +363,27 @@ test('the folder of the user beats the default folder', async (t) => {
   assert.ok(job.output.startsWith(chosen + path.sep),
     'The folder of the user was not used: ' + job.output);
 });
+
+test('pausing and resuming a batch respects the selected worker limit during resolution', async t => {
+  let active = 0;
+  let peak = 0;
+  const resolve = (url, signal) => new Promise((_, reject) => {
+    peak = Math.max(peak, ++active);
+    signal.addEventListener('abort', () => { active--; reject(signal.reason); }, { once: true });
+  });
+  const { manager, file } = fakeManager(t, { resolve });
+  manager.queueAction('parallel', 2);
+  const links = ['one', 'two', 'three'].map(name => 'https://example.test/' + name);
+  assert.equal(manager.addBatch([...links, links[0]]), 3);
+  assert.equal(active, 2);
+  manager.queueAction('pause');
+  manager.queueAction('resume');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(active, 2);
+  assert.equal(peak, 2);
+  manager.queueAction('pause');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(active, 0);
+  assert.equal(readStore(file).parallel, 2);
+  assert.ok(manager.list().every(job => job.status === 'paused'));
+});

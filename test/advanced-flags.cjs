@@ -239,3 +239,11 @@ test('the flag table is not written to the log', () => {
     assert.equal(line.includes('advancedFlag'), false, 'the flags are written to the log.');
   }
 });
+
+test('playback buffers and orientation reach the native client with validated values', () => {
+  const settings = { advancedFlags: { videoBuffer: '100', audioBuffer: '200', captureOrientation: '@90' } };
+  const args = mirrorArgs('serial', 'Phone', { ...settings, audio: 'output' });
+  for (const flag of ['--video-buffer=100', '--audio-buffer=200', '--capture-orientation=@90']) assert.ok(args.includes(flag));
+  assert.ok(!mirrorArgs('serial', 'Phone', settings).includes('--audio-buffer=200'));
+  assert.deepEqual(advancedFlagArgs({ videoBuffer: '-1', audioBuffer: '999999', captureOrientation: '@45' }), []);
+});

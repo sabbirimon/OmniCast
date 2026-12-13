@@ -119,13 +119,14 @@ function uhidCreatePacket({ id, vendorId = 0x18d1, productId = 0x4f57, name = 'O
   if (!Number.isInteger(id)) throw new Error('A UHID id is required.');
   if (!Buffer.isBuffer(reportDesc) || !reportDesc.length) throw new Error('A report descriptor is required.');
   const nameBytes = Buffer.from(name, 'utf8').subarray(0, 127);
-  const packet = Buffer.alloc(9 + nameBytes.length + reportDesc.length);
+  const packet = Buffer.alloc(10 + nameBytes.length + reportDesc.length);
   packet[0] = TYPE.UHID_CREATE;
   packet.writeUInt16BE(id, 1);
   packet.writeUInt16BE(vendorId, 3);
   packet.writeUInt16BE(productId, 5);
-  nameBytes.copy(packet, 7);
-  let offset = 7 + nameBytes.length;
+  packet[7] = nameBytes.length;
+  nameBytes.copy(packet, 8);
+  let offset = 8 + nameBytes.length;
   packet.writeUInt16BE(reportDesc.length, offset);
   offset += 2;
   reportDesc.copy(packet, offset);

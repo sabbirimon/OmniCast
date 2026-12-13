@@ -19,7 +19,7 @@ const { defaults: appLockDefaults, normalizeAppLock } = require('./app-lock.cjs'
 const GAMEPAD_MODES = ['off', 'uhid', 'aoa'];
 
 const defaults = {
-  size: '1440', fps: '0', bitRate: '8', codec: 'h264', keyboard: 'default',
+  size: '1440', fps: '0', bitRate: '8', codec: 'h264', keyboard: 'default', hidTransport: 'adb',
   mouse: 'default', rightClick: 'auto', wallZoomGesture: false, gamepad: 'off', clipboard: true, fullscreen: false,
   decoder: 'auto', keepActive: false, screenOff: false, showTouches: false,
   retry: true, fallback: true, autoWirelessOnUsb: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
@@ -76,10 +76,11 @@ function normalizePreferences(options = {}) {
   stream.key = '';
   return {
     size: value('size', ['0', '720', '1080', '1440', '1920', '2560']),
-    fps: value('fps', ['0', '30', '60', '90', '120']),
+    fps: value('fps', ['0', '15', '30', '60', '90', '120']),
     bitRate: value('bitRate', ['2', '4', '8', '12', '16', '24']),
     decoder: options.softwareDecoder === true ? 'software' : value('decoder', ['auto', 'hardware', 'software']),
     codec: value('codec', ['h264', 'h265', 'av1']),
+    hidTransport: value('hidTransport',['usb','adb']),
     keyboard: value('keyboard', ['default', 'text', 'raw', 'physical']),
     mouse: value('mouse', ['default', 'touch', 'physical']),
     rightClick: value('rightClick', ['auto', 'forward', 'back', 'home', 'panels']),

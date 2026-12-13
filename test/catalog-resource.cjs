@@ -82,10 +82,10 @@ test('the app reads the list that comes with it before it fetches one', () => {
   // The list that comes with the app is read first, so that the phones are
   // named from the moment the app opens. The list that is fetched is read
   // over it, because it is the newer of the two.
-  const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
-  assert.match(main, /bundledCatalog\(process\.resourcesPath\)/,
+  const main = fs.readFileSync(path.join(root, 'src', 'catalog-worker.cjs'), 'utf8');
+  assert.match(main, /\[bundledIndex, bundled\]/,
     'the app does not read the list that comes with it.');
-  assert.match(main, /bundled: bundledCatalog/, 'the list is not read.');
+  assert.match(main, /read\(resources\)/, 'the list is not read.');
 });
 
 test('the packager carries the list into the app', () => {

@@ -138,10 +138,10 @@ const state = {
   // The connection problems, so the Logs page shows the panel with a
   // problem and its answer.
   connectionProblems: [
-    { time: Date.now() - 120000, title: 'The phone is waiting for permission',
+    { id: 1, time: Date.now() - 120000, title: 'The phone is waiting for permission',
       problem: 'Pixel 7 · USB · unauthorized', state: 'unauthorized', kind: 'caution',
       solution: 'Unlock the phone and tap "Allow USB debugging" in the dialog it shows. Tick "Always allow from this computer" so it does not ask again.' },
-    { time: Date.now() - 30000, title: 'The connection to the phone failed',
+    { id: 2, time: Date.now() - 30000, title: 'The connection to the phone failed',
       problem: 'adb: device offline', state: '', kind: 'caution',
       solution: 'The phone is connected but not answering. Unplug the cable and plug it back in.' },
   ],
@@ -273,6 +273,7 @@ handle('auto-pull-reveal', () => true);
 // the device.
 const meterOutput = [
   'STAT=cpu  600 0 300 0 100 0 0 0 0 0',
+  'ENDSTAT=cpu  620 0 310 70 100 0 0 0 0 0',
   'MEM=MemTotal:       8000000 kB',
   'MemFree:         1000000 kB',
   'MemAvailable:    2000000 kB',
@@ -301,7 +302,7 @@ const capabilityOutput = [
 ].join('\n');
 handle('meters', () => {
   const meters = parseMeters(meterOutput);
-  return { meters, rows: meterSummary(meters) };
+  return { meters, rows: meterSummary(meters),sampledAt:Date.now() };
 });
 handle('capabilities', () => {
   const capabilities = parseCapabilities(capabilityOutput, { sdk: 34, model: 'Pixel 8', manufacturer: 'Google' });
@@ -310,6 +311,9 @@ handle('capabilities', () => {
 // The quick settings tiles of the phone. The device panel reads them on a
 // timer, so the test has to answer: an unanswered channel pops an error
 // notice every few seconds and the page drowns in them.
+handle('desktop-mode-state', () => ({ supported: true, enabled: true }));
+handle('desktop-mode-apps', () => [{ package: 'com.android.settings' }]);
+handle('external-display-tools', () => ({}));
 handle('device-tiles', () => ({ groups: [] }));
 handle('device-tile-states', () => ({}));
 handle('quick-tiles', () => []);
@@ -580,6 +584,7 @@ app.whenReady().then(async () => {
     out.checks.dialHasLetters = Boolean(document.querySelector('#virtual-keys button[data-virtual="q"]'));
     document.querySelector('#virtual-keys button[data-virtual="5"]')?.click();
     await wait(250);
+    out.checks.dialPreview = document.getElementById('virtual-field').value === '5';
     dial?.close();
     await wait(200);
 
@@ -662,6 +667,21 @@ app.whenReady().then(async () => {
     out.checks.streamSavedSites = (savedStream.customSites || []).map(site => site.name);
     out.checks.streamSavedPlatform = savedStream.platform || '';
 
+    // Removing a destination used to rebuild the entire form and discard unrelated edits.
+    const preferences = document.getElementById('settings-form');
+    preferences.elements.fps.value = '15';
+    preferences.querySelector('[data-stream-site-remove]')?.click();
+    out.checks.settingsDraftSurvivesRemove = preferences.elements.fps.value === '15' && !preferences.querySelector('[data-stream-site-remove]');
+    const search = document.getElementById('settings-find');
+    search.value = 'catalogue';
+    search.dispatchEvent(new Event('input'));
+    out.checks.settingsFindsCatalogue = !document.querySelector('.about-app').hidden && document.getElementById('issue-form').hidden;
+    search.value = 'unfindable-text';
+    search.dispatchEvent(new Event('input'));
+    out.checks.settingsEmptySearch = document.getElementById('settings-matches').textContent.includes('No matching settings') && document.querySelector('.about-app').hidden;
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+
     // The capture section. The source list comes from the main process, so
     // the picker must offer the published sources, and the camera options
     // must only appear when a camera is the source.
@@ -741,6 +761,25 @@ app.whenReady().then(async () => {
     const desktopDialog = document.getElementById('desktop-mode');
     out.checks.desktopModeOpens = Boolean(desktopDialog?.open);
     out.checks.desktopModeTarget = (document.getElementById('desktop-mode-target')?.textContent || '').trim();
+    const startup = document.getElementById('desktop-mode-app');
+    const rememberDesktop = document.getElementById('desktop-remember');
+    out.checks.desktopAppListed = [...startup.options].some(option => option.value === 'com.android.settings');
+    rememberDesktop.click();
+    document.querySelector('#desktop-mode-size [data-size="1920x1080"]').click();
+    startup.value = 'com.android.settings';
+    startup.dispatchEvent(new Event('change'));
+    desktopDialog.close();
+    await wait(100);
+    desktopButton.click();
+    await wait(250);
+    out.checks.desktopRemembered = rememberDesktop.checked && startup.value === 'com.android.settings'
+      && document.querySelector('#desktop-mode-size .chosen')?.dataset.size === '1920x1080';
+    rememberDesktop.click();
+    desktopDialog.close();
+    await wait(100);
+    desktopButton.click();
+    await wait(250);
+    out.checks.desktopForgotten = !rememberDesktop.checked && startup.value === '';
     desktopDialog?.close();
     await wait(200);
 
@@ -836,13 +875,42 @@ app.whenReady().then(async () => {
     await wait(700);
     const panel = document.getElementById('performance');
     out.checks.performancePanel = Boolean(panel);
-    out.checks.meterRows = panel?.querySelectorAll('.meter-row').length || 0;
-    out.checks.meterBars = panel?.querySelectorAll('.meter-bar span').length || 0;
+    out.checks.meterRows = panel?.querySelectorAll('.gauge-card').length || 0;
+    out.checks.meterNeedles = panel?.querySelectorAll('.dial-needle').length || 0;
     out.checks.meterText = (panel?.textContent || '').replace(/\\s+/g, ' ').trim();
     out.checks.capabilityHead = Boolean(panel?.querySelector('.capability-head'));
     out.checks.capabilityItems = panel?.querySelectorAll('.capability-list dd').length || 0;
     out.checks.capabilityText = (panel?.querySelector('.capability-list')?.textContent || '')
       .replace(/\\s+/g, ' ').trim();
+
+    const savedPhone = current().phone;
+    const previousRoutes = savedPhone.connections;
+    const existingSessions = state.sessions;
+    try {
+      savedPhone.connections = [];
+      state.sessions = [];
+      renderDetail();
+      const emptyCard = document.querySelector('.mirror-offline');
+      out.checks.offlineMirrorActions = !!emptyCard && !!emptyCard.querySelector('[data-page="setup"]')
+        && !!emptyCard.querySelector('[data-action="pair"]') && !emptyCard.closest('.card').querySelector('select, button:disabled');
+    } finally {
+      savedPhone.connections = previousRoutes;
+      state.sessions = existingSessions;
+      renderDetail();
+    }
+    out.checks.reconnectedMirrorActions = !!document.querySelector('button[data-action="mirror"]:enabled, button[data-action="stop"]:enabled');
+    const details = 'DiagnosticLine'.repeat(110);
+    for (let i = 0; i < 4; i++) window.omniPopup.show('Connection warning ' + i, 'caution', details, 'Device'.repeat(20));
+    await wait(250);
+    const stack = document.getElementById('notice-stack');
+    const newest = stack.lastElementChild;
+    newest.querySelector('summary').click();
+    const body = newest.querySelector('.popup-body');
+    const closer = newest.querySelector('.popup-close').getBoundingClientRect();
+    const bounds = newest.getBoundingClientRect();
+    out.checks.warningStackFits = stack.children.length === 4 && body.scrollWidth <= body.clientWidth + 1
+      && closer.right <= bounds.right && closer.top >= 0 && closer.bottom <= innerHeight;
+    window.omniPopup.clear();
 
     // The storage page. The page must let a person walk the tree of a scan:
     // open a folder, go back, go forward, go up, and see the folders on the
@@ -861,6 +929,26 @@ app.whenReady().then(async () => {
     out.checks.storageBackDisabled = document.getElementById('storage-back')?.disabled;
     out.checks.storageUpDisabled = document.getElementById('storage-up')?.disabled;
 
+    const folderFilter = document.getElementById('storage-folder-filter');
+    folderFilter.value = 'docu';
+    folderFilter.dispatchEvent(new Event('input'));
+    out.checks.storageFolderSearch = document.querySelector('#storage-folders').textContent.trim();
+    folderFilter.value = '';
+    folderFilter.dispatchEvent(new Event('input'));
+    const fileSort = document.getElementById('storage-sort');
+    fileSort.value = 'name';
+    fileSort.dispatchEvent(new Event('change'));
+    out.checks.storageSortedNames = [...document.querySelectorAll('#storage-files tr td:first-child button')].map(b => b.textContent);
+    const alt = new Option('Second test phone', 'qa:second');
+    storageDevice.add(alt);
+    const original = storageDevice.value;
+    storageDevice.value = alt.value;
+    storageDevice.dispatchEvent(new Event('change'));
+    out.checks.storageSwitchCleared = !document.querySelector('#storage-folders button, #storage-files tr');
+    storageDevice.value = original;
+    storageDevice.dispatchEvent(new Event('change'));
+    alt.remove();
+    await wait(100);
     // Open the Download folder and walk back out of it.
     const downloadRow = [...document.querySelectorAll('#storage-files tr')]
       .find(row => row.textContent.includes('Download/'));
@@ -913,7 +1001,7 @@ app.whenReady().then(async () => {
     const banner = document.getElementById('connection-banner');
     out.checks.connectionBannerVisible = banner ? banner.hidden === false : false;
     out.checks.connectionBannerCount = (document.getElementById('connection-banner-count')?.textContent || '').trim();
-    out.checks.connectionBannerPage = banner?.dataset?.page || '';
+    out.checks.connectionBannerPage = banner?.querySelector('[data-page]')?.dataset.page || '';
     out.checks.logEventRows = document.querySelectorAll('#log-list .log-row').length;
     out.checks.logEventSummary = document.getElementById('log-event-summary')?.textContent || '';
     out.checks.logReportRows = document.querySelectorAll('#log-reports .log-row').length;
@@ -1090,6 +1178,7 @@ app.whenReady().then(async () => {
     // The saved stream must carry the URL that was typed and the sites that
     // were saved, and the platform that was chosen.
     else if (name === 'streamSavedUrl') ok = value === 'rtmp://chosen.example.test/live';
+    else if (['settingsDraftSurvivesRemove','settingsFindsCatalogue','settingsEmptySearch'].includes(name)) ok = value === true;
     else if (name === 'streamSavedSites') ok = Array.isArray(value) && value.includes('My server');
     else if (name === 'streamSavedPlatform') ok = value === 'twitch';
     // The capture sources come from the main process, so the picker offers
@@ -1129,6 +1218,7 @@ app.whenReady().then(async () => {
     else if (name === 'desktopModeLabel') ok = value === 'Desktop mode';
     else if (name === 'desktopModeEnabled') ok = value === true;
     else if (name === 'desktopModeOpens') ok = value === true;
+    else if (['desktopAppListed', 'desktopRemembered', 'desktopForgotten'].includes(name)) ok = value === true;
     else if (name === 'desktopModeTarget') ok = value.includes('Test Phone');
     else if (name === 'buildLabel') ok = typeof value === 'string' && value.startsWith('OmniCast ');
     else if (name === 'buildFull') ok = typeof value === 'string' && value.startsWith('OmniCast ');
@@ -1164,8 +1254,8 @@ app.whenReady().then(async () => {
       && value?.density === 'comfortable';
     // The meters must come back from the phone and be drawn.
     else if (name === 'meterButton' || name === 'meterButtonEnabled' || name === 'performancePanel') ok = value === true;
-    else if (name === 'meterRows') ok = value === 4;
-    else if (name === 'meterBars') ok = value === 4;
+    else if (name === 'meterRows') ok = value === 5;
+    else if (name === 'meterNeedles') ok = value === 5;
     else if (name === 'meterText') {
       ok = value.includes('Processor') && value.includes('Memory') && value.includes('Battery')
         && value.includes('Temperature');
@@ -1180,6 +1270,10 @@ app.whenReady().then(async () => {
     else if (name === 'storagePhone') ok = value === 1;
     else if (name === 'storageRows') ok = value === 2;
     else if (name === 'storageCount') ok = value.includes('entries') && value.includes('2 / 2');
+    else if (['offlineMirrorActions', 'reconnectedMirrorActions', 'warningStackFits'].includes(name)) ok = value === true;
+    else if (name === 'storageFolderSearch') ok = value === 'Documents';
+    else if (name === 'storageSortedNames') ok = value.join() === 'Documents/,Download/';
+    else if (name === 'storageSwitchCleared') ok = value === true;
     else if (name === 'storageTree') ok = value === 3;
     else if (name === 'storageBreadcrumbs') ok = value === 1;
     else if (name === 'storageBackDisabled') ok = value === true;
@@ -1282,10 +1376,10 @@ app.whenReady().then(async () => {
     'clipboard-get called': clipboardCalls.get >= 1,
     'clipboard-get answered': calls.get?.ok === true && calls.get?.result === 'text from the phone',
     'the letter was sent': virtualCalls.some(call => call.id === 'a'),
-    'the upper letter was sent': virtualCalls.some(call => call.id === 'b'),
+    'the upper letter was sent': virtualCalls.some(call => call.id === 'b' && call.modifiers.includes('shift')),
     'the symbol was sent as a chord': virtualCalls.some(call => call.id === '1' && call.modifiers.includes('shift')),
     'the navigation key was sent': virtualCalls.some(call => call.id === 'left'),
-    'the dial key was sent': virtualCalls.some(call => call.id === '5'),
+    'the dial pad kept its input local': !virtualCalls.some(call => call.id === '5'),
     'the layer keys were not sent': !virtualCalls.some(call => call.id.startsWith('__')),
     'the auto pull was asked to run': autoPullCalls.check >= 1,
     'the auto pull destination was asked for': autoPullCalls.destination >= 1,

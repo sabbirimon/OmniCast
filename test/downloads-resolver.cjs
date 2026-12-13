@@ -196,3 +196,12 @@ test('resolving fails when there is no usable format', async () => {
     }),
     /No usable format/i);
 });
+
+test('an embedded HLS playlist without codec metadata retains its muxed video', async () => {
+  const info = { entries: [{ title: 'Broadcast', formats: [
+    { format_id: '0', ext: 'mp4', url: 'https://example.test/media.m3u8' },
+  ] }] };
+  const media = await resolve('https://example.test/watch', { ytDlp: 'yt-dlp', run: async () => JSON.stringify(info) });
+  assert.equal(media.suggested.video, '0');
+  assert.equal(media.suggested.needsMerge, false);
+});

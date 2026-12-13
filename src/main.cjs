@@ -28,7 +28,7 @@ const { hasAudioTrack } = require('./recording.cjs');
 const { markNotificationsRead, notificationAppName, notificationCommand, notificationsUnlocked, readNotifications, updateFeed } = require('./notifications.cjs');
 const { controls, controlLibrary } = require('./controls.cjs');
 const { ACTION, parseUhidPermission } = require('./control-protocol.cjs');
-const { DIAL_KEYS, KEYS, MODIFIERS, modifierBits, metaState } = require('./keymap.cjs');
+const { DIAL_KEYS, KEYS, MODIFIERS, modifierBits } = require('./keymap.cjs');
 const { LAYERS: KEYBOARD_LAYERS, layout: keyboardLayout } = require('./virtual-keyboard.cjs');
 const { defaults, normalizePreferences } = require('./preferences.cjs');
 const { kindFor, unsupported } = require('./unsupported.cjs');
@@ -50,9 +50,8 @@ const { actions, createTerminal } = require('./terminal.cjs');
 const { describeServices, parseServices, qrCredentials, readAdbQR } = require('./wireless.cjs');
 const { createMeter } = require('./meter.cjs');
 const { logo, profile } = require('./catalog.cjs');
-const { catalogUrl, download, findImage, readCatalog, writeIndex } = require('./model-database.cjs');
-const { bundled: bundledCatalog, bundledIndex: bundledTable } = require('./catalog-resource.cjs');
-const catalogExport = require('./catalog-export.cjs');
+const { catalogUrl, download } = require('./model-database.cjs');
+const { createCatalogClient } = require('./catalog-client.cjs');
 const photoTable = require('./photo-table.cjs');
 const { detailCommand, parseDetails } = require('./device-info.cjs');
 const {
@@ -113,7 +112,7 @@ const {
   PLATFORMS: STREAM_PLATFORMS,
   streamArguments,
   streamEnvironment,
-  canStream,
+  canStream, streamUrl,
   normalizeStreamSettings,
 } = require('./streaming.cjs');
 const {
@@ -144,7 +143,7 @@ app.setName('OmniCast');
 // the code sits inside the archive when the app is packaged and outside it
 // when the app runs from a checkout.
 {
-  const icon = findIcon(path.resolve(__dirname, '..'), app.getAppPath && app.getAppPath());
+  const icon = findIcon(path.resolve(__dirname, '..'), process.resourcesPath);
   if (icon && app.dock) {
     const image = nativeImage.createFromPath(icon);
     // An empty image means the mark was not read, and setting an empty
@@ -161,9 +160,10 @@ const vendors = new Map([
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
-const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js', '/session-view.js']);
+const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/broadcast-ui.js', '/virtual-hid-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js', '/session-view.js']);
 let window;
 let tools;
+let platformTools;
 const hdmiRecorder = require('./hdmi-recorder.cjs').createHdmiRecorder(async () => {
   const answer = await dialog.showSaveDialog(window, {
     title: 'Record video', defaultPath: 'OmniCast-capture.webm',
@@ -178,7 +178,7 @@ let settingsFile;
 // The list that comes from Google is written as it comes, and the table that
 // comes out of it is written beside it. The table is what the app reads,
 // because a table is read in a third of the time a list is read in.
-let tableFile;
+let catalogClient;
 let settings = { ...defaults };
 let otg;
 let pairingPromise;
@@ -226,8 +226,8 @@ async function scanBootModes() {
   modeScan = true;
   try {
     // Recheck for Platform-Tools installed while Studio is open.
-    if (!tools?.fastboot) tools = findTools(process.resourcesPath);
-    const { fastboot } = tools;
+    if (!platformTools?.fastboot) platformTools = findTools(process.resourcesPath, { adbOnly: true });
+    const { fastboot } = platformTools;
     let scanError = '';
     const [loaders, usb] = await Promise.all([
       fastboot ? power.listFastboot(run, fastboot).catch(error => { scanError = error.message; return []; }) : [],
@@ -278,13 +278,14 @@ const failures = [];
 // page never has to guess whether a line of the log is about the connection
 // or about the app.
 const connectionProblems = [];
+let nextProblemId = 0, dismissedProblem = 0;
 // The recent notices of the app.
 //
 // A notice is something that happened and that the person may not have been
 // looking at when it did. They are kept in a short list, so a notice they
 // missed is still readable, and each one names the phone it was about.
 let notices_ = [];
-const photoAttempts = new Set();
+const photoAttempts = new Map();
 const notificationFeeds = new Map();
 const notificationReceipts = new Map();
 let receiptsFile;
@@ -358,6 +359,11 @@ function openGameProfiles() {
 // The live stream key. It is held in memory only: it is never written to
 // the preferences file, and it never appears in the process list.
 let streamKey = '';
+let streamSites;
+const pendingBroadcasts = new Map();
+const networkRetryDelays = [1000, 2000, 4000, 8000, 16000, 24000];
+let streamKeyDestination = '';
+let privateStreamDestination;
 let workerOnly = process.argv.includes('--task-worker');
 const nativeDisplayReports = new Map();
 // Whether TalkBack is running on a phone, as it was last seen.
@@ -395,6 +401,119 @@ function stopAppleReceivers() {
 function relayFor(key, kind) {
   const session = sessions.get(sessionID(key, kind));
   return session?.relay || undefined;
+}
+
+const virtualHid = require('./virtual-hid.cjs');
+const {parseUsbPhones, openUsbRelay} = require('./usb-input.cjs');
+let inputPanel, usbScan, usbScannedAt = 0, usbPhones = [];
+
+function publicUsbPhones() {
+  return usbPhones.map(({serial, ...phone}) => {
+    const match = serial && connections.find(c => c.kind === 'usb' && (c.serial === serial || c.hardwareSerial === serial));
+    return {...phone,label:match?.title || match?.model || phone.label,authorized:match?.state === 'device'};
+  });
+}
+
+async function scanUsbPhones(force = false) {
+  if (usbScan) return usbScan;
+  if (!force && Date.now() - usbScannedAt < 6500) return publicUsbPhones();
+  usbScannedAt = Date.now();
+  usbScan = (async () => {
+    if ((await nativeCapabilities()).has('usb-input-v1')) {
+      const {scrcpy, env} = getTools();
+      const list = parseUsbPhones(await run(scrcpy, ['--omnicast-usb-list'], {env,timeout:4000}));
+      if (inputPanel?.usbId && !list.some(phone => phone.id === inputPanel.usbId)) closeInputPanel(inputPanel.id);
+      if (JSON.stringify(list) !== JSON.stringify(usbPhones)) { usbPhones = list; publish(); }
+    }
+    return publicUsbPhones();
+  })();
+  try { return await usbScan; } finally { usbScan = undefined; }
+}
+
+function closeInputPanel(id) {
+  const panel = inputPanel;
+  if (!panel || (id && panel.id !== id)) return;
+  inputPanel = undefined;
+  for (const link of panel.links) {
+    if (link.relay.connected) for (const packet of virtualHid.detach()) link.relay.send(packet);
+    link.child?.stop();
+    link.relay.close();
+  }
+}
+
+async function openInputPanel(id, keys, transport = 'adb') {
+  if (!/^[a-z0-9-]{36}$/i.test(id)) throw new Error('Invalid input session.');
+  if (!['usb','adb'].includes(transport) || !Array.isArray(keys) || !keys.length || keys.length > 32) throw new Error('Choose an input connection and a phone.');
+  const targets = transport === 'usb' ? [] : members(keys).map(key => {
+    const phone = preferredTarget(key);
+    if (!phone) throw new Error('A selected phone disconnected. Update your selection.');
+    return phone;
+  });
+  closeInputPanel();
+  const panel = { id, links: [], ready: false };
+  inputPanel = panel;
+  const name = 'OmniCast ' + id.slice(0, 8);
+  try {
+    if (transport === 'usb') {
+      const available = await scanUsbPhones(true);
+      if (keys.length !== 1 || !available.some(phone => phone.id === keys[0] && phone.kind === 'android')) throw new Error('Choose a connected Android USB phone.');
+      if (inputPanel !== panel) throw new Error('Input panel closed.');
+      const {scrcpy, env} = getTools();
+      const relay = openUsbRelay(scrcpy, env, keys[0], name);
+      panel.usbId = keys[0];
+      panel.links.push({relay});
+      relay.done.then(() => closeInputPanel(id));
+      await relay.ready;
+      if (inputPanel !== panel || !relay.connected) throw new Error('USB input closed.');
+      panel.ready = true;
+      return 1;
+    }
+    if (!(await nativeCapabilities()).has('relay-v1')) throw new Error('The installed mirror engine does not support virtual input.');
+    await Promise.all(targets.map(async target => {
+      if (inputPanel !== panel) throw new Error('Input panel closed.');
+      const relay = new RelayServer();
+      const link = { relay };
+      panel.links.push(link);
+      await relay.listen();
+      if (inputPanel !== panel) { relay.close(); throw new Error('Input panel closed.'); }
+      link.child = childMirror(['--serial', target.serial, '--no-video', '--no-audio', '--no-window', '--omnicast-relay-only'], { relay });
+      link.child.done.then(() => { link.ended = true; if (panel.ready) closeInputPanel(id); });
+      await link.child.started;
+      const deadline = Date.now() + 12000;
+      let attached = false;
+      while (inputPanel === panel && !link.ended && Date.now() < deadline) {
+        if (relay.connected) {
+          if (!attached) {
+            for (const packet of virtualHid.attach(name)) if (!relay.send(packet)) throw new Error('Input relay unavailable.');
+            attached = true;
+          }
+          const devices = await adb([...adbTarget(target), 'shell', 'cat', '/proc/bus/input/devices'], { timeout: 1800 }).catch(() => '');
+          if (devices.includes(name + ' Keys') && devices.includes(name + ' Mouse')) return;
+          // Some Android builds restrict /proc while exposing the input registry through dumpsys.
+          if (!devices.includes('N: Name=')) {
+            const input = await adb([...adbTarget(target), 'shell', 'dumpsys', 'input'], { timeout: 2500 }).catch(() => '');
+            if (input.includes(name + ' Keys') && input.includes(name + ' Mouse')) return;
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 180));
+      }
+      throw new Error((target.title || target.model) + ' did not register the virtual keyboard and mouse. Check the connection and device HID support.');
+    }));
+    if (inputPanel !== panel || panel.links.some(link => link.ended || !link.relay.connected)) throw new Error('Input connection closed.');
+    panel.ready = true;
+    return targets.length;
+  } catch (error) { closeInputPanel(id); throw error; }
+}
+
+function sendInputPanel(id, event) {
+  if (inputPanel?.id !== id || !inputPanel.ready) throw new Error('Virtual input disconnected. Reconnect the panel.');
+  const packet = virtualHid.report(event);
+  for (const { relay } of inputPanel.links) {
+    if (!relay.connected || relay.socket?.writableLength > 65536 || !relay.send(packet)) {
+      closeInputPanel(id);
+      throw new Error('Virtual input disconnected. Reconnect the panel.');
+    }
+  }
 }
 
 const clipboardService = createClipboard({ relayFor });
@@ -589,6 +708,21 @@ async function unlockWithBiometric() {
   }
 }
 
+let logWriteTimer;
+function flushEventLog() {
+  if (!logWriteTimer) return;
+  clearTimeout(logWriteTimer);
+  logWriteTimer = undefined;
+  if (logFile) {
+    try {
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.writeFileSync(logFile + '.tmp', JSON.stringify(events), { mode: 0o600 });
+      fs.renameSync(logFile + '.tmp', logFile);
+    } catch { /* Retain the current session's log in memory if storage is unavailable. */ }
+  }
+}
+app.on('will-quit', flushEventLog);
+
 function log(type, message) {
   events.unshift({ time: Date.now(), type, message });
   if (events.length > 100) events.pop();
@@ -598,12 +732,9 @@ function log(type, message) {
     failures.unshift({ time: events[0].time, type, message, category: 'Main process failure', filed: false });
     if (failures.length > 100) failures.pop();
   }
-  if (logFile) {
-    try {
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile + '.tmp', JSON.stringify(events), { mode: 0o600 });
-      fs.renameSync(logFile + '.tmp', logFile);
-    } catch { /* Retain the current session's log in memory if storage is unavailable. */ }
+  if (logFile && !logWriteTimer) {
+    logWriteTimer = setTimeout(flushEventLog, 150);
+    logWriteTimer.unref();
   }
 }
 
@@ -625,6 +756,7 @@ function logConnection(problem, state = '', detail = '', phone = null) {
   const text = String(problem || '').trim();
   const entry = {
     time: Date.now(),
+    id: ++nextProblemId,
     title: help.title,
     problem: text || help.title,
     solution: help.solution,
@@ -696,134 +828,11 @@ function photoPath(filename) {
   return path.join(app.getPath('userData'), 'photos', filename);
 }
 
+const { modelPhotographs } = require('./photo-search.cjs');
 const catalogFetch = (...args) => net.fetch(...args);
 
-// The table of the phone models.
-//
-// The table is a large thing — forty-five thousand rows — and reading it
-// costs a moment: the file is unpacked and every row is read into a map.
-//
-// It is read once, and it is read once only. There are three places a table
-// can come from: the one that was fetched earlier, the list that comes from
-// the network, and the one that comes with the app. Only one of them is
-// read, because reading two would do the same work twice and the second one
-// would throw the first away.
-//
-// Which one it is, in the order of the choice:
-//
-//   1. The table that was fetched earlier, when it is there and it is not
-//      older than a week. It is the newest of the three and it is already on
-//      the disk, so it costs one reading and no network.
-//   2. The list that comes from the network, when the network answers. It is
-//      read once, into the map, and the table is written beside it for the
-//      next time.
-//   3. The table that comes with the app, when the network does not answer.
-//      It is the oldest of the three, but it is always there, so a phone is
-//      named whether there is a network or not.
-//
-// It is not read before the window is up. A phone that is not connected does
-// not need a name, and a person who opens the app and looks at it has not
-// asked for a phone yet. So the reading waits until a phone is actually
-// found, and then it happens behind the window rather than in front of it.
-//
-// Every phone after the first one is named from the map that the first one
-// made.
+// Only the rows for visible devices are kept on the UI thread.
 let modelIndex = new Map();
-let modelIndexRead = false;
-let modelIndexReading;
-
-// The table that was fetched earlier is read when it is there and it is not
-// older than a week.
-//
-// The age is checked before the reading, so that an old table is not read
-// and then thrown away.
-function readFetchedTable() {
-  try {
-    if (Date.now() - fs.statSync(tableFile).mtimeMs >= 7 * 24 * 60 * 60 * 1000) return undefined;
-    const index = readCatalog(fs.readFileSync(tableFile));
-    return index?.size ? index : undefined;
-  } catch { return undefined; }
-}
-
-// The table is read once, and the answer is remembered.
-//
-// The reading is the work of the main thread, because the map it builds is
-// the map the app uses. It happens after the window is up, so the cost of it
-// is behind the window rather than in front of it.
-function readModelIndex() {
-  if (modelIndexRead) return Promise.resolve(modelIndex);
-  if (!modelIndexReading) {
-    modelIndexReading = (async () => {
-      // The table that was fetched earlier is the best of the three: it is
-      // the newest and it is already on the disk, so it costs one reading
-      // and no network.
-      const fetched = readFetchedTable();
-      if (fetched) {
-        modelIndex = fetched;
-        modelIndexRead = true;
-        return modelIndex;
-      }
-      // The network answers with a list, which is read once, into the map,
-      // and the table is written beside it so that the next run of the app
-      // costs one reading and no network.
-      const fresh = await fetchModelList();
-      if (fresh) {
-        modelIndex = fresh;
-        modelIndexRead = true;
-        return modelIndex;
-      }
-      // The network did not answer, so the table that comes with the app is
-      // read, so that a phone is named correctly whether there is a network
-      // or not.
-      const table = bundledTable(process.resourcesPath);
-      if (table) {
-        try { modelIndex = readCatalog(table); }
-        catch { /* The table that comes with the app is unreadable; the phone still shows its own name. */ }
-      } else {
-        // There is no table in the app, so the list is read instead. The
-        // app that was made before the table was carried still works this
-        // way.
-        const packed = bundledCatalog(process.resourcesPath);
-        if (packed) {
-          try { modelIndex = readCatalog(packed); }
-          catch { /* The list that comes with the app is unreadable; the phone still shows its own name. */ }
-        }
-      }
-      modelIndexRead = true;
-      return modelIndex;
-    })();
-  }
-  return modelIndexReading;
-}
-
-// The list of the phone models is fetched and read.
-//
-// The list is read once, into the map that the app uses, and the table is
-// written from that same map. The map is not read back: reading it again
-// would do the same work twice and throw the first answer away.
-async function fetchModelList() {
-  const file = path.join(app.getPath('userData'), 'google-play-devices.csv');
-  try {
-    const { data } = await download(catalogFetch, catalogUrl, 16 * 1024 * 1024);
-    const index = readCatalog(data);
-    if (!index?.size) return undefined;
-    // The list is written as it comes, because it is the list Google
-    // publishes and a later run of the app must be able to read it again.
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temporary = file + '.' + process.pid + '.tmp';
-    fs.writeFileSync(temporary, data, { mode: 0o600 });
-    fs.renameSync(temporary, file);
-    // The table is written beside it, because a table is read in a third of
-    // the time a list is read in, and the table of a list that does not
-    // change is the same table every time the app starts.
-    const table = writeIndex(index);
-    const tableTemporary = tableFile + '.' + process.pid + '.tmp';
-    fs.writeFileSync(tableTemporary, table, { mode: 0o600 });
-    fs.renameSync(tableTemporary, tableFile);
-    return index;
-  } catch { /* Keep the last usable index while offline. */ }
-  return undefined;
-}
 
 function phoneProfile(phone) {
   const route = phone.connections.find(({ state }) => state === 'device') || phone.connections[0];
@@ -853,15 +862,23 @@ const attributionCache = new Map();
 
 function phonePhotos(phone, model) {
   const custom = photoKey('device\n' + phone.key);
-  const catalog = photoKey(['catalog', model.retailBrand, model.title, phone.model].join('\n'));
+  const catalog = photoKey(['catalog-photograph-v2', model.retailBrand, model.title, phone.model].join('\n'));
   const legacy = photoKey(phone.model);
   const cached = photoCache.get(phone.key);
-  if (cached) return cached;
+  if (cached?.catalog === catalog && cached.identified === model.catalogPhoto) return cached;
+  let modified;
   const image = [custom, catalog, legacy].find((name) => {
-    try { return fs.statSync(photoPath(name)).size > 0 && !nativeImage.createFromPath(photoPath(name)).isEmpty(); }
+    try {
+      const stat = fs.statSync(photoPath(name));
+      modified = stat.mtimeMs;
+      return stat.size > 0 && !nativeImage.createFromPath(photoPath(name)).isEmpty();
+    }
     catch { return false; }
   });
-  const answer = { custom, catalog, image };
+  const known = !image && model.catalogPhoto && photoTable.lookup(model.title, model.retailBrand);
+  const local = known && photoTable.localArtwork(known);
+  const answer = { custom, catalog, image, identified: model.catalogPhoto, file: image ? photoPath(image) : local?.file,
+    url: image ? '/photos/' + image + '?v=' + modified : local?.url || '', credit: local ? known : undefined };
   photoCache.set(phone.key, answer);
   return answer;
 }
@@ -876,32 +893,59 @@ function forgetPhotos() {
   attributionCache.clear();
 }
 
+function mirrorPortraitFile(phone) {
+  return phonePhotos(phone, phoneProfile(phone)).file;
+}
+
+const pendingMirrorPhotos = new Map();
+
+function mirrorIconPng(file) {
+  const photo = nativeImage.createFromBuffer(fs.readFileSync(file));
+  if (photo.isEmpty()) throw new Error('Unreadable phone photo');
+  const size = 256;
+  const { width, height } = photo.getSize();
+  const scale = 240 / Math.max(width, height);
+  const fit = photo.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'best' });
+  const fitted = fit.getSize();
+  const pixels = fit.toBitmap();
+  const icon = Buffer.alloc(size * size * 4);
+  const left = Math.floor((size - fitted.width) / 2);
+  const top = Math.floor((size - fitted.height) / 2);
+  const stride = fitted.width * 4;
+  for (let row = 0; row < fitted.height; row++) {
+    pixels.copy(icon, ((top + row) * size + left) * 4, row * stride, (row + 1) * stride);
+  }
+  return nativeImage.createFromBitmap(icon, { width: size, height: size }).toPNG();
+}
+
+function refreshMirrorPhotos(key, file) {
+  let png;
+  for (const [directory, phoneKey] of pendingMirrorPhotos) {
+    if (phoneKey !== key) continue;
+    try {
+      png ||= mirrorIconPng(file);
+      const photo = path.join(directory, 'model-photo.png');
+      fs.writeFileSync(photo + '.tmp', png);
+      fs.renameSync(photo + '.tmp', photo);
+      pendingMirrorPhotos.delete(directory);
+    } catch { /* Keep the original window icon if the session has ended. */ }
+  }
+}
+
 function mirrorIconDirectory(key, defaultDirectory) {
   if (!key) return;
   const phone = groupDevices(connections, saved).find((device) => device.key === key);
   if (!phone) return;
-  const { image } = phonePhotos(phone, phoneProfile(phone));
-  if (!image) return;
+  const file = mirrorPortraitFile(phone);
   let directory;
   try {
-    const photo = nativeImage.createFromPath(photoPath(image));
-    if (photo.isEmpty()) return;
-    const size = 256;
-    const { width, height } = photo.getSize();
-    const scale = 240 / Math.max(width, height);
-    const fit = photo.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'best' });
-    const fitted = fit.getSize();
-    const pixels = fit.toBitmap();
-    const icon = Buffer.alloc(size * size * 4);
-    const left = Math.floor((size - fitted.width) / 2);
-    const top = Math.floor((size - fitted.height) / 2);
-    const stride = fitted.width * 4;
-    for (let row = 0; row < fitted.height; row++) {
-      pixels.copy(icon, ((top + row) * size + left) * 4, row * stride, (row + 1) * stride);
-    }
     directory = fs.mkdtempSync(path.join(app.getPath('temp'), 'omnicast-icon-'));
-    const png = nativeImage.createFromBitmap(icon, { width: size, height: size }).toPNG();
-    fs.writeFileSync(path.join(directory, 'scrcpy.png'), png);
+    const startup = path.join(directory, 'scrcpy.png');
+    if (file) fs.writeFileSync(startup, mirrorIconPng(file));
+    else {
+      fs.copyFileSync(path.join(defaultDirectory, 'scrcpy.png'), startup);
+      pendingMirrorPhotos.set(directory, key);
+    }
     const disconnected = path.join(defaultDirectory, 'disconnected.png');
     if (fs.existsSync(disconnected)) fs.copyFileSync(disconnected, path.join(directory, 'disconnected.png'));
     return directory;
@@ -914,6 +958,7 @@ function mirrorIconDirectory(key, defaultDirectory) {
 
 function removeMirrorIconDirectory(directory) {
   if (!directory) return;
+  pendingMirrorPhotos.delete(directory);
   try { fs.rmSync(directory, { recursive: true, force: true }); }
   catch { /* Leave temporary files for the OS to clean up if removal fails. */ }
 }
@@ -929,22 +974,31 @@ function removeMirrorIconDirectory(directory) {
 // folder, that carries the picture of the phone drawn over the mark of the
 // app. The identifier of the bundle is the same as the one of the shipped
 // bundle, so the computer still groups every mirror window under one mark.
+const activeDockBundles = new Map();
+
 function mirrorDockBundle(scrcpy, deviceKey) {
   if (process.platform !== 'darwin') return undefined;
   if (!deviceKey) return undefined;
+  const active = activeDockBundles.get(deviceKey);
+  if (active) {
+    active.users++;
+    return active;
+  }
   const phone = groupDevices(connections, saved).find((device) => device.key === deviceKey);
   if (!phone) return undefined;
-  const { image } = phonePhotos(phone, phoneProfile(phone));
-  if (!image) return undefined;
+  const file = mirrorPortraitFile(phone);
+  if (!file) return undefined;
   try {
-    const photo = nativeImage.createFromPath(photoPath(image));
+    const photo = nativeImage.createFromBuffer(fs.readFileSync(file));
     if (photo.isEmpty()) return undefined;
-    const mark = findIcon(path.resolve(__dirname, '..'), app.getAppPath && app.getAppPath());
+    const mark = findIcon(path.resolve(__dirname, '..'), process.resourcesPath);
     if (!mark) return undefined;
-    const appMark = nativeImage.createFromPath(mark);
+    const appMark = nativeImage.createFromBuffer(fs.readFileSync(mark));
     if (appMark.isEmpty()) return undefined;
     const bundle = dockBundle(scrcpy, appMark, photo, deviceKey);
     if (!bundle) return undefined;
+    bundle.users = 1;
+    activeDockBundles.set(deviceKey, bundle);
     return bundle;
   } catch (error) {
     log('Error', 'The dock mark could not carry the picture of the phone. ' + error.message);
@@ -958,12 +1012,8 @@ function mirrorDockBundle(scrcpy, deviceKey) {
 // rest is cleared when the app ends.
 function removeDockBundle(bundle, key) {
   if (!bundle || !bundle.folder) return;
-  // Another window of the same phone is still using the bundle.
-  if (key) {
-    const stillRunning = [...sessions.values()].some((session) =>
-      session.key === key && session.mirror && session.mirror.bundleFolder === bundle.folder);
-    if (stillRunning) return;
-  }
+  if (--bundle.users > 0) return;
+  activeDockBundles.delete(key);
   try { fs.rmSync(bundle.folder, { recursive: true, force: true }); }
   catch { /* Leave temporary files for the OS to clean up if removal fails. */ }
 }
@@ -973,26 +1023,36 @@ async function setPhoto(key, useCatalog, automatic = false) {
   if (!phone) throw new Error('Select a phone first.');
   const model = phoneProfile(phone);
   const paths = phonePhotos(phone, model);
-  let data;
+  let image;
   let attribution;
   if (useCatalog === true) {
     if (!model.catalogPhoto) throw new Error('Identify this model before looking up its photo.');
-    const limit = 5 * 1024 * 1024;
-    let product = model.photo && await download(catalogFetch, model.photo, limit).catch(() => null);
-    if (!product || !/^image\/(?:png|jpeg|webp)\b/i.test(product.contentType)) {
-      // The table that comes with the app is asked first, because it knows
-      // where the picture of most of the phones is and what the licence of
-      // that picture is. The search of the internet is the second road, and
-      // it is the one that finds a phone the table does not know.
-      const known = photoTable.lookup(model.title, model.retailBrand);
-      attribution = known ? { source: known.source, license: known.license, licenseUrl: known.licenseUrl, author: known.author }
-        : await findImage(catalogFetch, model.title, model.retailBrand);
-      if (!attribution) throw new Error('No verified photo is available for this model. You can choose a photo in Device information.');
-      const address = known ? known.url : attribution.url;
-      product = await download(catalogFetch, address, limit);
+    const tried = new Set();
+    const readImage = async (url) => {
+      if (!url || tried.has(url)) return;
+      tried.add(url);
+      try {
+        const product = await download(catalogFetch, url, 5 * 1024 * 1024);
+        if (/^image\/(?:png|jpeg|webp)\b/i.test(product.contentType)) {
+          const decoded = nativeImage.createFromBuffer(product.data);
+          if (!decoded.isEmpty()) return decoded;
+        }
+      } catch { /* Try the next source if this thumbnail is unavailable. */ }
+    };
+    const known = photoTable.lookup(model.title, model.retailBrand);
+    const local = photoTable.localArtwork(known);
+    if (local) {
+      image = nativeImage.createFromBuffer(fs.readFileSync(local.file));
+      if (image.isEmpty()) image = undefined;
+      else attribution = known;
     }
-    if (!/^image\/(?:png|jpeg|webp)\b/i.test(product.contentType)) throw new Error('The catalog returned an unsupported image.');
-    data = product.data;
+    if (!image) {
+      for await (const photo of modelPhotographs(catalogFetch, model.title, model.retailBrand, known)) {
+        image = await readImage(photo.url);
+        if (image) { attribution = photo; break; }
+      }
+    }
+    if (!image) throw new Error('Could not load a verified model photo. Try again or choose a photo from your computer.');
   } else {
     const answer = await dialog.showOpenDialog(window, {
       title: 'Choose a device photo', properties: ['openFile'],
@@ -1001,42 +1061,44 @@ async function setPhoto(key, useCatalog, automatic = false) {
     if (answer.canceled) return;
     const filename = answer.filePaths[0];
     if (fs.statSync(filename).size > 10 * 1024 * 1024) throw new Error('Choose a photo smaller than 10 MB.');
-    data = fs.readFileSync(filename);
+    image = nativeImage.createFromBuffer(fs.readFileSync(filename));
   }
-  const image = nativeImage.createFromBuffer(data);
   if (image.isEmpty()) throw new Error('OmniCast could not read that photo.');
   const filename = photoPath(useCatalog ? paths.catalog : paths.custom);
   fs.mkdirSync(path.dirname(filename), { recursive: true });
+  // Recheck after the download. A manual selection may have completed
+  // while this request was running. A corrupt cache file can be replaced.
+  if (automatic && fs.existsSync(filename) && !nativeImage.createFromPath(filename).isEmpty()) return;
+  const temporary = filename + '.' + randomUUID() + '.tmp';
   try {
-    fs.writeFileSync(filename, image.resize({ width: 320, quality: 'good' }).toPNG(),
-      { mode: 0o600, flag: automatic ? 'wx' : 'w' });
-  } catch (error) {
-    if (automatic && error.code === 'EEXIST') return;
-    throw error;
-  }
-  if (attribution) {
-    const { source, license, licenseUrl, author } = attribution;
-    fs.writeFileSync(filename + '.json', JSON.stringify({ source, license, licenseUrl, author }), { mode: 0o600 });
+    fs.writeFileSync(temporary, image.resize({ width: 320, quality: 'good' }).toPNG(), { mode: 0o600 });
+    if (attribution) {
+      const { source, license, licenseUrl, author } = attribution;
+      fs.writeFileSync(filename + '.json', JSON.stringify({ source, license, licenseUrl, author }), { mode: 0o600 });
+    } else {
+      fs.rmSync(filename + '.json', { force: true });
+    }
+    fs.renameSync(temporary, filename);
+  } finally {
+    fs.rmSync(temporary, { force: true });
   }
   // The picture of the phone has changed, so the answer about which file it
   // is in is no longer the right one.
   forgetPhotos();
+  refreshMirrorPhotos(phone.key, mirrorPortraitFile(phone));
   publish();
 }
 
 function loadCatalogPhotos() {
   for (const phone of groupDevices(connections, saved)) {
     const model = phoneProfile(phone);
-    const { catalog, image } = phonePhotos(phone, model);
-    if (!model.catalogPhoto || photoAttempts.has(catalog) || image) continue;
-    photoAttempts.add(catalog);
-    // A failed attempt is not a final one. The network may be down when the
-    // photo is first asked for, and the maker's site may not answer for a
-    // while, so the attempt is put back on the list and tried again later.
-    // Otherwise a phone that was connected once without a network never
-    // gets its picture, however long it stays connected.
-    setPhoto(phone.key, true, true).catch(() => {
-      photoAttempts.delete(catalog);
+    if (!model.catalogPhoto || !phone.connections.some(link => link.state === 'device')) continue;
+    const { catalog, file } = phonePhotos(phone, model);
+    if (file) { refreshMirrorPhotos(phone.key, file); continue; }
+    if ((photoAttempts.get(catalog) || 0) > Date.now()) continue;
+    photoAttempts.set(catalog, Infinity);
+    setPhoto(phone.key, true, true).then(() => photoAttempts.delete(catalog), () => {
+      photoAttempts.set(catalog, Date.now() + 5 * 60_000);
     });
   }
 }
@@ -1082,8 +1144,8 @@ function snapshot() {
   return {
     phones: groupDevices(connections, saved).map((phone) => {
       const model = phoneProfile(phone);
-      const { catalog, image } = phonePhotos(phone, model);
-      let attribution;
+      const { catalog, image, url, credit } = phonePhotos(phone, model);
+      let attribution = credit;
       if (image === catalog) {
         // The credit of a picture is read from the file next to it, and the
         // file is read once. The state is published every few seconds, and
@@ -1114,7 +1176,7 @@ function snapshot() {
       return {
         ...phone, title: model.title, style: model.style, brand: model.brand, retailBrand: model.retailBrand,
         brandLogo: logo(model.brand, phone.manufacturer), catalogPhoto: model.catalogPhoto, attribution,
-        photo: image ? '/photos/' + image : '',
+        photo: url,
         missing,
         connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => ({ ...connection, powerActions: power.actionsFor(connection.state) })),
       };
@@ -1125,14 +1187,14 @@ function snapshot() {
     // used, which is the difference between a mirror that works and a mirror
     // that looks broken to the person using it.
     engineFallback: engineFallbackState(),
-    usbModels,
+    usbModels, usbPhones: publicUsbPhones(),
     notificationFeeds: Object.fromEntries([...notificationFeeds].map(([key, feed]) => [
       key, { ...feed, active: feed.items.length, items: feed.items.map(item => ({...item, appName:notificationAppName(item.packageName)})), unread: feed.items.filter((item) => item.unread).length },
     ])),
-    sessions: [...sessions.values()].map(({ key, kind, slot, desktop, clock, options, finalizing, meters = [], mirror, physicalFallback, recordingStartedAt, screenSampleId, target, relay, primaryStartedAt, uhidAllowed, latency }) => {
+    sessions: [...sessions.values()].map(({ key, kind, slot, desktop, clock, options, finalizing, meters = [], mirror, physicalFallback, recordingStartedAt, streamStatus, broadcastOutputs, screenSampleId, target, relay, primaryStartedAt, uhidAllowed, latency }) => {
       const tracks = meters.map((meter) => meter.stats());
       return {
-        key, kind, slot: slot || '', desktop: Boolean(desktop), clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), recordingReady: Boolean(recordingStartedAt), captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
+        key, kind, slot: slot || '', desktop: Boolean(desktop), clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs, captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
         // Whether the device lets the app open the UHID device. Null means
         // the device has not answered yet.
         uhidAllowed: uhidAllowed === undefined ? null : uhidAllowed,
@@ -1159,7 +1221,7 @@ function snapshot() {
         stats: sessionStatRows({
           startedAt: primaryStartedAt,
           recordingStartedAt,
-          recordingReady: Boolean(recordingStartedAt),
+          recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs,
           down: tracks.reduce((sum, rate) => sum + rate.down, 0),
           up: tracks.reduce((sum, rate) => sum + rate.up, 0),
           options: { size: options.size, fps: options.fps, codec: options.codec, decoder: options.decoder, bitRate: options.bitRate },
@@ -1172,7 +1234,7 @@ function snapshot() {
     // Whether TalkBack is running on a phone, as it was last seen.
     talkBack: Object.fromEntries(talkBackStates),
     ...(callManager?.snapshot() || {}), tasks: taskQueue?.list() || [], error: latestError, lastRecording: lastRecording ? path.basename(lastRecording) : '',
-    downloads: downloads?.list() || [],
+    downloads: downloads?.list() || [], downloadParallel: downloads?.parallel() || 5,
     groupMirror: groupMirror ? { id: groupMirror.id, leader: groupMirror.leader, keys: groupMirror.keys,
       gestures: groupMirror.gestures, routes: Object.fromEntries(groupMirror.routes) } : null,
     transfers: [...transfers], lastBackups: [...lastBackups.keys()], backupFolders,
@@ -1225,7 +1287,7 @@ function snapshot() {
     // The connection problems, each one with the solution. The Logs page
     // shows them in their own panel, so a trouble of the connection is never
     // mixed up with a fault in the app.
-    connectionProblems,
+    connectionProblems, dismissedProblem,
     // The recent notices of the app. Each one names the phone it was about,
     // so a person with several phones connected knows which one it was.
     notices: notices_,
@@ -1242,7 +1304,11 @@ function snapshot() {
     // The live streaming platforms, with their ingest URLs and their
     // alternate servers. The list is published here for the same reason: the
     // page offers what the streaming module knows.
+    broadcastSites: streamSites?.list() || [],
+    pendingBroadcasts: [...pendingBroadcasts.keys()],
     streamPlatforms: STREAM_PLATFORMS,
+    streamKeyReady: Boolean(streamKey && streamKeyDestination === (privateStreamDestination?.url || streamUrl(settings.stream))),
+    privateStreamReady: Boolean(privateStreamDestination),
     // The custom streaming sites the user saved. The list holds the name,
     // the URL and the container format of each one. The key of a site is
     // never stored, so it is not in the list either.
@@ -1348,7 +1414,7 @@ function getTools() {
 }
 
 function adb(args, options) {
-  const { adb: executable, env } = getTools();
+  const { adb: executable, env } = platformTools ||= findTools(process.resourcesPath, { adbOnly: true });
   return run(executable, args, { env, ...options });
 }
 
@@ -1464,16 +1530,21 @@ async function discover() {
   // The scan publishes its own answer when it is done, so the list of the
   // fastboot phones arrives a moment after the list of the others.
   deferBootModeScan();
+  void scanUsbPhones().catch(() => {});
   if (discovery) return discovery;
   discovery = (async () => {
     try {
-      detected = readDevices(await adb(['devices', '-l']));
-      // The table of the phone models is read when a phone is found and not
-      // before, because a phone is what needs a name. The reading is done
-      // behind the window: the phone appears at once with the name it gave
-      // for itself, and the name of the maker's own table arrives a moment
-      // later, when the table has been read.
-      if (detected.length && !modelIndexRead) void readModelIndex().then(() => { void discover(); }).catch(() => {});
+      const listing = readDevices(await adb(['devices', '-l']));
+      if (JSON.stringify(listing) !== JSON.stringify(detected)) {
+        const previous = new Map(connections.map(route => [route.serial, route]));
+        connections = listing.map(route => {
+          const last = previous.get(route.serial);
+          if (last && last.transport === route.transport) return { ...last, ...route, model: last.model };
+          return { ...route, ...identityFor(route), ...profile(route.model, {}, modelIndex) };
+        });
+        detected = listing;
+        publish(); // Show every transport immediately, even if another phone's shell is slow.
+      }
       if (detected.some(device => device.kind === 'usb')) {
         usbModels = [];
         lastUsbProbe = 0;
@@ -1500,7 +1571,7 @@ async function discover() {
       for (const transport of identityCache.keys()) {
         if (!live.has(transport)) identityCache.delete(transport);
       }
-      connections = await Promise.all(detected.map(async (device) => {
+      const identified = await Promise.all(detected.map(async (device) => {
         let info = identityCache.get(identitySlot(device));
         if (!info && device.state === 'device') {
           try {
@@ -1555,9 +1626,15 @@ async function discover() {
           } catch { /* A device can disconnect while it is being detected. */ }
         }
         const model = info?.model || device.model;
-        return { ...device, ...(info || identityFor(device)), model,
-          ...profile(model, { ...info, device: info?.codename }, modelIndex), sdk: info?.sdk || 0 };
+        return { ...device, ...(info || identityFor(device)), model, sdk: info?.sdk || 0 };
       }));
+      const models = [...new Set([...identified, ...saved].map(phone => phone.model).filter(Boolean))];
+      if (models.length) {
+        try { modelIndex = await catalogClient.request('lookup', models); }
+        catch { /* ADB devices remain usable with their reported model code. */ }
+      }
+      connections = identified.map(device => ({ ...device,
+        ...profile(device.model, { ...device, device: device.codename }, modelIndex) }));
       const liveLinks = new Map(groupDevices(connections, []).flatMap((phone) => phone.connections.map((connection) => [
         phone.key + '|' + connection.kind, { key: phone.key, title: phone.title, kind: connection.kind, state: connection.state },
       ])));
@@ -1586,7 +1663,11 @@ async function discover() {
       }
       knownLinks = liveLinks;
       for (const link of connections) {
-        if (link.kind === 'wifi' && link.state === 'device') knownWireless.set(link.key, link.serial);
+        if (link.kind === 'wifi' && link.state === 'device') {
+          const service = nearbyWireless.find(s => s.kind === 'adb-tls-connect' && s.address === link.serial);
+          const name = service?.name || link.serial.split('._adb-tls-connect._tcp')[0];
+          knownWireless.set(link.key, { address: link.serial, name: name === link.serial ? knownWireless.get(link.key)?.name : name });
+        }
       }
       if (!workerOnly && !quitting) openUsbWireless().sync();
       // The pictures are fetched later, once the window is up.
@@ -1595,7 +1676,7 @@ async function discover() {
       const usb = new Set(connections.filter((device) => device.kind === 'usb' && device.state === 'device').map((d) => d.key));
       for (const key of autoAttempts) if (!usb.has(key)) autoAttempts.delete(key);
       for (const phone of saved) {
-        if (workerOnly || !phone.auto || !usb.has(phone.key) || autoAttempts.has(phone.key) || sessions.has(sessionID(phone.key, 'usb'))) continue;
+        if (workerOnly || !phone.auto || !usb.has(phone.key) || autoAttempts.has(phone.key) || [...pendingBroadcasts.values()].some(r => r.key === phone.key) || sessions.has(sessionID(phone.key, 'usb'))) continue;
         autoAttempts.add(phone.key);
         startSession(phone.key, 'usb', { ...settings, audio: 'off' }).catch((error) => logConnection(phone.title + ' · ' + error.message));
       }
@@ -1603,11 +1684,13 @@ async function discover() {
       if (latestError !== error.message) log('Error', 'Device detection failed. ' + error.message);
       latestError = error.message;
       tools = null;
+      platformTools = null;
     } finally {
       discovery = null;
-      publish();
     }
-    return snapshot();
+    const next = snapshot();
+    if (window && !window.isDestroyed()) window.webContents.send('state', next);
+    return next;
   })();
   return discovery;
 }
@@ -1863,8 +1946,12 @@ async function virtualKey(key, kind, keyId, modifiers = []) {
   }
   // The fallback sends the keycode with the metaState, so a chord still
   // reaches the phone as a chord.
-  const meta = metaState(held);
-  await targetSetting(['input keyevent ' + entry.android + (meta ? ' ' + meta : '')], target);
+  if (held.length === 1 && held[0] === 'shift' && entry.text) {
+    const { SHIFTED } = require('./virtual-keyboard.cjs');
+    await sendText(target, SHIFTED[keyId] || entry.text.toUpperCase());
+  } else if (held.length) {
+    await targetSetting(['input', 'keycombination', ...held.map(m => String(MODIFIERS[m].android)), String(entry.android)], target);
+  } else await targetSetting(['input', 'keyevent', String(entry.android)], target);
   return true;
 }
 
@@ -1909,7 +1996,7 @@ function inputHelp(target) {
   return 'Android blocked simulated input. Try Physical mouse (UHID) in OmniCast’s input settings.';
 }
 
-function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
+function childMirror(args, { legacyReady, onStreamStatus, disconnect, onInputDenied, onRecordStart, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
   const { scrcpy, env } = getTools();
   let command = scrcpy;
   if (process.platform === 'win32') {
@@ -1933,6 +2020,13 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
     try {
       args = [...args, ...streamArguments(stream)];
       streamEnv = streamEnvironment(stream, env);
+      streamEnv.OMNICAST_STREAM_COUNT = String(1 + stream.additional.length);
+      streamEnv.OMNICAST_STREAM_RETRY = stream.autoRetry ? '1' : '0';
+      stream.additional.forEach((dest, i) => {
+        streamEnv['OMNICAST_STREAM_URL_' + (i+1)] = dest.url;
+        streamEnv['OMNICAST_STREAM_KEY_' + (i+1)] = dest.key;
+        streamEnv['OMNICAST_STREAM_FORMAT_' + (i+1)] = dest.format;
+      });
     } catch (error) {
       // A stream that cannot be configured must not stop the mirror.
       log('Error', 'The live stream could not be configured. ' + error.message);
@@ -1942,21 +2036,30 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
   let child;
   try {
     child = spawn(command, args, {
-      env: { ...env, ...streamEnv, ...(directory && { SCRCPY_ICON_DIR: directory }), OMNICAST_GROUP_TOKEN: gestureToken || '' },
+      env: { ...env, ...streamEnv, ...(directory && { SCRCPY_ICON_DIR: directory }),
+        ...(pendingMirrorPhotos.has(directory) && { OMNICAST_PENDING_PHOTO: path.join(directory, 'model-photo.png') }), OMNICAST_GROUP_TOKEN: gestureToken || '' },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
   } catch (error) {
     removeMirrorIconDirectory(directory);
-    removeDockBundle(bundle);
+    removeDockBundle(bundle, deviceKey);
     throw error;
   }
   let output = '';
+  const outputStates = new Map();
   let reportedInput = false;
   let reportedRecording = false;
   let reportedDisplay = false;
   const append = (chunk) => {
     output = (output + chunk.toString()).slice(-8_000);
-    if (onRecordStart && !reportedRecording && /Recording started to /i.test(output)) {
+    if (stream && onStreamStatus) {
+      const latest = new Map();
+      for (const match of output.matchAll(/OmniCast output (\d+) (live|failed|retrying)\b/g)) latest.set(Number(match[1]), match[2]);
+      for (const [i, status] of latest) {
+        if (outputStates.get(i) !== status) { outputStates.set(i, status); onStreamStatus(i, status); }
+      }
+    }
+    if (onRecordStart && !reportedRecording && (/OmniCast recording media ready/.test(output) || (legacyReady && /Recording started to /i.test(output)))) {
       reportedRecording = true;
       onRecordStart();
     }
@@ -2000,7 +2103,7 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
       clearTimeout(killTimer);
       removeMirrorIconDirectory(directory);
       removeDockBundle(bundle, deviceKey);
-      resolve({ code, output });
+      resolve({ code, output: stream ? (code ? 'Live mirror exited with code ' + code : '') : output });
     });
   });
   if (displayTarget) {
@@ -2087,6 +2190,7 @@ function writeEngineOutput(name, result) {
 }
 
 async function finishSession(session, result) {
+  session.endedAt = Date.now();
   if (sessions.get(session.id) !== session) return;
   session.ending = true;
   clearTimeout(session.recordingStartupTimer);
@@ -2163,65 +2267,74 @@ async function finishSession(session, result) {
   }
   sessions.delete(session.id);
   publish();
-  if (unexpected && session.options.retry && !session.options.record
+  if (unexpected && session.options.retry && (!session.options.record || session.options.goLive)
     && !session.options.camera && session.options.audio !== 'mic' && !quitting) {
-    recoverSession(session).catch((error) => log('Error', error.message));
+    recoverSession(session).catch(error => log('Error', error.message));
   }
 }
 
 async function reconnectKnownWireless(key) {
   const previous = knownWireless.get(key);
-  if (!previous) return;
-  if (previous.includes('._adb-tls-connect._tcp')) {
-    const name = previous.split('._adb-tls-connect._tcp')[0];
-    const services = await wirelessServices().catch(() => []);
-    const match = services.find((service) => service.name === name && service.kind === 'adb-tls-connect');
-    if (match) await connectWireless(match.address).catch(() => {});
-    return;
-  }
-  await connectWireless(previous).catch(() => {});
+  const services = await wirelessServices().catch(() => []);
+  const serial = key.startsWith('serial:') ? key.slice(7) : '';
+  const service = services.find(s => s.kind === 'adb-tls-connect' && (s.name === previous?.name ||
+    (serial && (s.name === serial || s.name === 'adb-' + serial || s.name.startsWith('adb-' + serial + '-')))));
+  const address = service?.address || previous?.address;
+  if (address && !address.includes('._adb-tls-connect._tcp')) await connectWireless(address).catch(() => {});
 }
 
 async function recoverSession(session) {
-  if ((session.options.retryCount || 0) >= 3) return;
-  const token = Symbol();
+  const delays = session.broadcastPlan || session.kind === 'wifi' ? networkRetryDelays : [650, 1600, 3200];
+  const token = { key: session.key };
+  const first = session.options.retryCount || 0;
+  if (first >= delays.length) return;
   recoveries.set(session.id, token);
-  for (let attempt = session.options.retryCount || 0; attempt < 3; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, [650, 1_600, 3_200][attempt]));
-    if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
-    await discover();
-    let routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
-    if ((session.kind === 'wifi' || (session.kind === 'usb' && session.options.fallback))
-      && !routes.some((route) => route.state === 'device' && (route.kind === session.kind || route.kind === 'wifi'))) {
-      await reconnectKnownWireless(session.key);
-      if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
-      routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
-    }
-    if (session.kind === 'usb' && session.options.fallback && sessions.has(sessionID(session.key, 'wifi'))) {
-      log('Recovery', session.name + ' · existing Wi‑Fi mirror is still available');
-      recoveries.delete(session.id);
-      publish();
-      return;
-    }
-    const preferred = routes.find((route) => route.state === 'device' && route.kind === session.kind);
-    const fallback = session.kind === 'usb' && session.options.fallback
-      ? routes.find((route) => route.state === 'device' && route.kind === 'wifi') : null;
-    const route = preferred || fallback;
-    if (!route) continue;
-    recoveries.delete(session.id);
-    try {
-      await startSession(session.key, route.kind, { ...session.options, retryCount: attempt + 1 });
-      sendNotice('Reconnected over ' + transportName(route.kind) + '.', 'info', phoneOf(session));
-      log('Recovery', session.name + ' · reconnected over ' + transportName(route.kind));
-      publish();
-      return;
-    } catch {
-      recoveries.set(session.id, token);
-    }
-  }
-  recoveries.delete(session.id);
-  log('Recovery', session.name + ' · retry limit reached');
+  if (session.broadcastPlan) pendingBroadcasts.set(session.id, token);
   publish();
+  try {
+    for (let attempt = first; attempt < delays.length; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+      if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
+      await discover();
+      if (quitting || recoveries.get(session.id) !== token) return;
+      let routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
+      if ((session.kind === 'wifi' || (session.kind === 'usb' && session.options.fallback))
+        && !routes.some((route) => route.state === 'device' && (route.kind === session.kind || route.kind === 'wifi'))) {
+        await reconnectKnownWireless(session.key);
+        if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
+        routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
+      }
+      if (session.kind === 'usb' && session.options.fallback && sessions.has(sessionID(session.key, 'wifi'))) {
+        log('Recovery', session.name + ' · existing Wi‑Fi mirror is still available');
+        recoveries.delete(session.id);
+        publish();
+        return;
+      }
+      const preferred = routes.find((route) => route.state === 'device' && route.kind === session.kind);
+      const fallback = session.kind === 'usb' && session.options.fallback
+        ? routes.find((route) => route.state === 'device' && route.kind === 'wifi') : null;
+      const route = preferred || fallback || (session.broadcastPlan && session.options.fallback
+        ? routes.find(r => r.state === 'device') : null);
+      if (!route) continue;
+      if (quitting || recoveries.get(session.id) !== token) return;
+      if (session.broadcastPlan && !settings.stream.autoRetry) return;
+      try {
+        const started = await startSession(session.key, route.kind, { ...session.options, retryCount: attempt + 1 }, session.broadcastPlan, () => recoveries.get(session.id) === token);
+        if (!started || recoveries.get(session.id) !== token) return;
+        sendNotice('Reconnected over ' + transportName(route.kind) + '.', 'info', phoneOf(session));
+        log('Recovery', session.name + ' · reconnected over ' + transportName(route.kind));
+        publish();
+        return;
+      } catch {
+        if (recoveries.get(session.id) !== token) return;
+      }
+    }
+    log('Recovery', session.name + ' · retry limit reached');
+  } finally {
+    if (recoveries.get(session.id) === token) recoveries.delete(session.id);
+    if (pendingBroadcasts.get(session.id) === token) pendingBroadcasts.delete(session.id);
+    publish();
+  }
 }
 
 function externalDisplaysFor(target) {
@@ -2257,11 +2370,11 @@ async function mappingTableFor(target, startApp) {
   if (!packageName) return null;
 
   try {
-    return tableForSession({
-      packageName,
-      profiles,
-      directory: tableDirectory(app.getPath('userData')),
-    });
+    const profile = profiles.get(packageName);
+    if (!profile) return null;
+    return { gamepad: profile.gamepad, mappingTable: tableForSession({
+      packageName, profiles, directory: tableDirectory(app.getPath('userData')),
+    }) };
   } catch (error) {
     // A table that cannot be written must not cost the mirror.
     log('Gamepad', 'The controller mapping could not be written: ' + error.message);
@@ -2448,8 +2561,35 @@ function raiseMirror(session) {
   });
 }
 
-async function startSession(key, kind, request) {
+function broadcastPlan(key) {
+  const profiles = streamSites.list();
+  if (profiles.some(site => site.selected)) {
+    const selected = streamSites.selected(key);
+    if (!selected.length || selected.length > 3) throw new Error('Assign one to three selected destinations to this phone.');
+    return selected;
+  }
+  const url = privateStreamDestination?.url || streamUrl(settings.stream);
+  return [{ id: 'default', label: settings.stream.platform, ...settings.stream, url,
+    key: url === streamKeyDestination ? streamKey : '' }];
+}
+
+async function startSession(key, kind, request, previousPlan, recoveryActive) {
   const target = requireDevice(key, kind);
+  let outputs;
+  if (request.goLive === true) {
+    if (request.capture || request.callCapture || request.desktopMode || request.virtualDisplay) throw new Error('Choose the phone screen to start a live broadcast.');
+    outputs = broadcastPlan(key);
+    if (previousPlan && (outputs.length !== previousPlan.length || outputs.some(out => !previousPlan.some(old =>
+      old.id === out.id && old.url === out.url && old.key === out.key)))) throw new Error('The broadcast destinations changed. Start a new broadcast.');
+    const sameIngest = (a,b) => a.url === b.url && a.key === b.key;
+    if (outputs.some((out,i) => outputs.slice(0,i).some(other => sameIngest(out,other)))) throw new Error('Two selected sites use the same ingest URL and key.');
+    if ([...sessions.values()].some(s => s.broadcastPlan?.some(other => outputs.some(dest => sameIngest(dest,other))))) {
+      throw new Error('Another phone is already publishing to that destination.');
+    }
+    const tracks = settings.stream;
+    request = { ...request, source: 'screen', viewOnly: true, audio: tracks.audio ? 'output' : 'off', audioRoute: 'pc',
+      record: tracks.localCopy ? (tracks.video ? 'video' : 'audio') : '', retry: tracks.autoRetry, fallback: tracks.autoRetry };
+  }
   // The desktop mode is a second screen of the same phone, so it has its own
   // slot. The phone screen and the desktop mode can be open at the same time,
   // and each of them is closed on its own.
@@ -2459,7 +2599,7 @@ async function startSession(key, kind, request) {
   if (sessions.has(id)) throw new Error(desktop
     ? 'The desktop mode is already open for this connection.'
     : 'This connection already has an open session.');
-  recoveries.delete(id);
+  if (!recoveryActive) { recoveries.delete(id); pendingBroadcasts.delete(id); }
   const name = saved.find((phone) => phone.key === key)?.name || target.title || target.model;
   const audio = ['off', 'output', 'mic', 'both', 'voice-call', 'voice-call-uplink', 'voice-call-downlink', 'voip'].includes(request.audio) ? request.audio : 'off';
   // Where the sound is heard. It is separate from the source, which says
@@ -2467,7 +2607,7 @@ async function startSession(key, kind, request) {
   const audioRoute = normalizeAudioRoute(request.audioRoute);
   // The route is remembered, so the group wall uses the same choice as the
   // single mirror.
-  if (audioRoute !== settings.audioRoute) saveSettings({ audioRoute });
+  if (!outputs && audioRoute !== settings.audioRoute) saveSettings({ audioRoute });
   // A phone that cannot duplicate the audio keeps its own sound, so the
   // mirror is never silent because of a choice it cannot honour.
   const route = routeForPhone(audioRoute, target.sdk);
@@ -2538,7 +2678,7 @@ async function startSession(key, kind, request) {
   const details = request.callCapture ? callDetails({ ...request.callCapture, audio, mode: (audioOnly || captureAudioOnly) ? 'audio' : 'video' }) : null;
   if (details && (!recording || camera || virtualDisplay)) throw new Error('Call capture uses the phone screen or audio.');
   const session = {
-    key, id, kind, slot, desktop, target, name, clock: Date.now(), stopping: false, finalizing: false, meters: [],
+    key, id, kind, slot, desktop, target, name, broadcastPlan: outputs, clock: Date.now(), stopping: false, finalizing: false, meters: [],
     // Whether the device lets the app open the UHID device. It is null until
     // the device answers; false means the gamepad mode cannot work.
     uhidAllowed: null,
@@ -2548,12 +2688,12 @@ async function startSession(key, kind, request) {
     screenSampleId: external == null && !audioOnly && !captureAudioOnly && !camera && !virtualDisplay ? randomUUID() : undefined,
     options: {
       ...normalizePreferences({ ...settings, ...request }),
-      audio, audioRoute: route, audioOnly, camera, virtualDisplay, flex, startApp, webcam, callCapture: Boolean(details),
+      goLive: Boolean(outputs), audio, audioRoute: route, audioOnly, camera, virtualDisplay, flex, startApp, webcam, callCapture: Boolean(details),
       // The capture settings travel with the session, so the page can say
       // what is being recorded and the native flags can be built from them.
       capture: capture || undefined,
       viewOnly: external != null || request.viewOnly === true || audioOnly || captureAudioOnly || Boolean(camera),
-      retryCount: Number.isInteger(request.retryCount) ? Math.max(0, Math.min(request.retryCount, 3)) : 0,
+      retryCount: Number.isInteger(request.retryCount) ? Math.max(0, Math.min(request.retryCount, outputs || kind === 'wifi' ? networkRetryDelays.length : 3)) : 0,
     },
   };
   sessions.set(id, session);
@@ -2563,7 +2703,10 @@ async function startSession(key, kind, request) {
         session.callEntry = await callManager.prepare(details, { ...target, key }, name);
         session.clock = Date.now();
         if (session.callEntry) session.options.record = path.join(session.callEntry.directory, audioOnly ? 'media.m4a' : 'screen.mp4');
+      } else if (previousPlan && request.recordDirectory) {
+        session.options.record = path.join(request.recordDirectory, 'reconnected-' + randomUUID() + (audioOnly ? '.m4a' : '.mp4'));
       } else session.options.record = await chooseRecording(name, audioOnly || captureAudioOnly, captureSource?.id);
+      if (outputs && session.options.record) session.options.recordDirectory = path.dirname(session.options.record);
       if (!session.options.record) {
         sessions.delete(id);
         publish();
@@ -2599,11 +2742,28 @@ async function startSession(key, kind, request) {
     // The live stream is optional. When it is configured, the native client
     // pushes the device to the destination. A native client without stream
     // support ignores the option, so the mirror keeps working.
-    const streamSettings = primary.stream && canStream(primary.stream)
-      ? normalizeStreamSettings({ ...primary.stream, key: streamKey })
-      : null;
-    if (streamSettings) {
-      session.streaming = true;
+    let streamSettings;
+    if (outputs) {
+      const capabilities = await nativeCapabilities();
+      if (!capabilities.has('stream-av-v2')) throw new Error('Update the mirror engine to use live streaming.');
+      const formats = outputs.map(site => {
+        const dest = normalizeStreamSettings({ ...settings.stream, ...site, video: settings.stream.video, audio: settings.stream.audio });
+        dest.format = site.format || dest.format;
+        if (dest.format === 'srt') dest.format = 'mpegts';
+        if (!canStream(dest)) throw new Error(site.label + ' needs a valid destination and stream key.');
+        if (!capabilities.has('stream-mux:' + dest.format) || !capabilities.has('stream-protocol:' + new URL(dest.url).protocol.slice(0,-1)))
+          throw new Error(site.label + ' uses a protocol or format unavailable in this engine.');
+        return dest;
+      });
+      if (settings.stream.audio && formats.some(d => d.format === 'whip') && formats.some(d => d.format !== 'whip')) {
+        throw new Error('These destinations need different audio codecs. Choose compatible destinations or video only.');
+      }
+      streamSettings = { ...formats[0], additional: formats.slice(1), autoRetry: settings.stream.autoRetry };
+      session.streamStatus = 'connecting';
+      session.broadcastOutputs = outputs.map(site => ({ label: site.label, status: 'connecting' }));
+      primary.codec = 'h264';
+      primary.audioRoute = 'pc';
+      primary.liveAudioCodec = streamSettings.format === 'whip' ? 'opus' : 'aac';
     }
     if (target.brand === 'Xiaomi' && !primary.viewOnly && !primary.virtualDisplay
       && (primary.mouse !== 'physical' || primary.keyboard !== 'physical')) {
@@ -2656,7 +2816,7 @@ async function startSession(key, kind, request) {
     }
     session.meters.push(await createMeter());
     if (audio === 'both') session.meters.push(await createMeter());
-    if (session.stopping || quitting) {
+    if (session.stopping || quitting || (recoveryActive && !recoveryActive())) {
       session.far?.stop();
       if (session.callEntry) {
         session.callEntry.status = 'interrupted';
@@ -2722,16 +2882,27 @@ async function startSession(key, kind, request) {
     // on the phone decides the table, so a game without a profile leaves the
     // controller alone.
     if (!primary.viewOnly && !audioOnly && !camera) {
-      primary.mappingTable = await mappingTableFor(target, primary.startApp);
+      const gameInput = await mappingTableFor(target, primary.startApp);
+      if (gameInput) Object.assign(primary, gameInput);
     }
 
+    const legacyReady = recording && !(await nativeCapabilities()).has('stream-av-v2');
+    if (session.stopping || quitting || (recoveryActive && !recoveryActive())) throw new Error('Session startup was cancelled.');
     session.mirror = childMirror([
       ...mirrorArgs(target.serial, name + (primary.externalDisplay ? ' · ' + primary.externalDisplay.name : '')
         + (desktop ? ' · Desktop mode' : '') + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
-    ], { disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
+    ], { legacyReady, disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
       displayTarget: external == null && !audioOnly && !camera && !virtualDisplay ? target : undefined,
       relay: session.relay,
-      stream: streamSettings,
+      stream: streamSettings, onStreamStatus(index, status) {
+        const item = session.broadcastOutputs?.[index];
+        if (!item || session.stopping) return;
+        if (status === 'live') session.options.retryCount = 0;
+        item.status = status;
+        session.streamStatus = session.broadcastOutputs.some(o => o.status === 'live') ? 'live' : status;
+        if (status === 'failed') sendNotice(item.label + ' stopped receiving the stream.', 'error', phoneOf(session));
+        publish();
+      },
       // The desktop mode needs the number of the screen the client created,
       // because the app is started on that screen as a floating window.
       onDisplay: desktop ? displayId => {
@@ -2765,10 +2936,11 @@ async function startSession(key, kind, request) {
     if (audio === 'both') {
       session.mic = childMirror([...mirrorArgs(target.serial, name + ' microphone', {
         audio: 'mic', audioOnly: true, viewOnly: true, record: session.mix.mic, callCapture: Boolean(details),
-      }), ...micMeter.args], { disconnect: micMeter.close });
+      }), ...micMeter.args], { legacyReady, disconnect: micMeter.close, onRecordStart: () => { session.micStartedAt = Date.now(); } });
     }
     session.mirror.done.then((result) => finishSession(session, result));
     await Promise.all([session.mirror.started, session.mic?.started]);
+    if (!recording) session.primaryStartedAt = Date.now();
 
     if (saved.some((phone) => phone.key === key)) {
       writeSaved(saved.map((phone) => phone.key === key ? { ...phone, lastUsedAt: Date.now() } : phone));
@@ -2791,6 +2963,7 @@ async function startSession(key, kind, request) {
     throw error;
   }
   publish();
+  return true;
 }
 
 async function deviceInfo(key, kind) {
@@ -2820,10 +2993,10 @@ async function deviceInfo(key, kind) {
  */
 async function deviceMeters(key, kind) {
   const device = requireDevice(key, kind);
-  const output = await adb([...adbTarget(device), 'shell', meterCommand], { timeout: 5000 }).catch(() => '');
+  const output = await adb([...adbTarget(device), 'shell', meterCommand], { timeout: 7000 });
   const meters = parseMeters(output);
   // The rows are formatted here, so the page only shows them.
-  return { meters, rows: meterSummary(meters) };
+  return { meters, rows: meterSummary(meters), sampledAt: Date.now() };
 }
 
 /**
@@ -2836,7 +3009,7 @@ async function deviceCapabilities(key, kind) {
   const device = requireDevice(key, kind);
   const cached = capabilityCache.get(device.key);
   if (cached && Date.now() - cached.at < CAPABILITY_TTL) return cached.value;
-  const output = await adb([...adbTarget(device), 'shell', capabilityCommand], { timeout: 8000 }).catch(() => '');
+  const output = await adb([...adbTarget(device), 'shell', capabilityCommand], { timeout: 8000 });
   const value = parseCapabilities(output, {
     sdk: device.sdk,
     model: device.model,
@@ -3102,7 +3275,7 @@ async function screenshot(key, kind) {
 }
 
 async function screenBytes(target) {
-  const { adb: executable, env } = getTools();
+  const { adb: executable, env } = platformTools ||= findTools(process.resourcesPath, { adbOnly: true });
   const bytes = await new Promise((resolve, reject) => {
     execFile(executable, [...adbTarget(target), 'exec-out', 'screencap', '-p'],
       { env, timeout: 8000, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, windowsHide: true },
@@ -3389,6 +3562,7 @@ function handle(name, handler) {
     // and give the secret, and nothing else. A locked app that could still
     // start a mirror would not be locked at all.
     if (appLock && appLock.isLocked() && !LOCK_FREE_MESSAGES.has(name)) {
+      if (inputPanel) closeInputPanel();
       return { ok: false, error: 'OmniCast is locked.', kind: 'lock' };
     }
     try { return { ok: true, result: await handler(...args) }; }
@@ -3451,20 +3625,20 @@ function openWindow() {
     backgroundColor: '#10191e', title: 'OmniCast',
     // The same mark the dock uses. It is the window's mark on the platforms
     // that show one, and on macOS it is the mark of the app itself.
-    icon: findIcon(path.resolve(__dirname, '..'), app.getAppPath && app.getAppPath()) || undefined,
+    icon: findIcon(path.resolve(__dirname, '..'), process.resourcesPath) || undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
   window.removeMenu();
   window.webContents.on('render-process-gone', (_event, details) => {
     hdmiRecorder.discard();
     if (['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure'].includes(details.reason)) reporter.record('Renderer crash');
-    stopGroupMirror(); liveWall.stop(); stopAppleReceivers();
+    closeInputPanel(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers();
   });
   window.webContents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) { hdmiRecorder.discard(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); }
+    if (event.isMainFrame && !event.isSameDocument) { hdmiRecorder.discard(); closeInputPanel(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); }
   });
   window.on('close', event => finishHdmiBeforeClosing(event, false));
-  window.on('closed', () => { hdmiRecorder.discard(); terminal.close(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); });
+  window.on('closed', () => { hdmiRecorder.discard(); terminal.close(); closeInputPanel(); stopGroupMirror(); liveWall.stop(); stopAppleReceivers(); });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.once('ready-to-show', () => window.show());
@@ -3637,6 +3811,7 @@ if (isTheOnlyInstance) {
     if (window && !window.isDestroyed()) { window.restore(); window.focus(); }
   });
   app.whenReady().then(() => {
+    streamSites = require('./stream-sites.cjs').createStreamSites(path.join(app.getPath('userData'), 'stream-sites.json'), require('electron').safeStorage);
     reporter = require('./issue-report.cjs').createReporter({
       dir: path.join(app.getPath('userData'), 'issue-reporting'), version: app.getVersion(), openExternal: url => shell.openExternal(url)
     });
@@ -3661,8 +3836,11 @@ if (isTheOnlyInstance) {
       return true;
     });
     stateFile = path.join(app.getPath('userData'), 'devices.json');
-    tableFile = path.join(app.getPath('userData'), 'google-play-devices.index.json');
-    callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg });
+    catalogClient = createCatalogClient({
+      resources: process.resourcesPath, folder: app.getPath('userData'), packaged: app.isPackaged,
+      downloadUpdate: async () => (await download(catalogFetch, catalogUrl, 16 * 1024 * 1024)).data,
+    });
+    callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe });
     storageBrowser = createStorageBrowser({ adb, adbTarget, targetFor: groupTarget, getTools });
     receiptsFile = path.join(app.getPath('userData'), 'notification-read.json');
     if (fs.existsSync(receiptsFile)) {
@@ -3730,6 +3908,11 @@ if (isTheOnlyInstance) {
           const file = path.join(__dirname, 'ui', 'brands', brandLogo);
           if (fs.existsSync(file)) return net.fetch(pathToFileURL(file).href);
         }
+        const art = /^\/phone-art\/([a-z0-9_,().%-]+\.(?:png|jpe?g))$/i.exec(url.pathname);
+        if (art) {
+          const file = path.join(__dirname, 'phone-art', art[1]);
+          if (fs.existsSync(file)) return net.fetch(pathToFileURL(file).href);
+        }
         const filename = /^\/photos\/([a-f0-9]{64}\.png)$/.exec(url.pathname)?.[1];
         if (filename && fs.existsSync(photoPath(filename))) {
           return new Response(fs.readFileSync(photoPath(filename)), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } });
@@ -3748,6 +3931,42 @@ if (isTheOnlyInstance) {
     handle('hdmi-record-finish', (id, save) => hdmiRecorder.finish(id, save === true));
     handle('state', discover);
     // Clear the list of recent notices. The person asked for them to go.
+    handle('connection-dismiss', id => {
+      if (Number.isSafeInteger(id)) dismissedProblem = Math.max(dismissedProblem, Math.min(nextProblemId, id));
+      publish(); return snapshot();
+    });
+    const logSections = {events, failures, connectionProblems};
+    const {archive,readArchive} = require('./log-archive.cjs');
+    const logFilters = [{name:'OmniCast log archive',extensions:['json']}];
+    handle('logs-export', async () => {
+      const content = JSON.stringify(archive(logSections),null,2);
+      if (Buffer.byteLength(content) > 16*1024*1024) throw new Error('This history exceeds the 16 MiB archive limit.');
+      const choice = await dialog.showSaveDialog(window,{title:'Export local logs',defaultPath:'omnicast-logs.json',filters:logFilters});
+      if (choice.canceled) return false;
+      await fs.promises.writeFile(choice.filePath,content,{mode:0o600});
+      return true;
+    });
+    handle('logs-import', async () => {
+      const choice = await dialog.showOpenDialog(window,{title:'Open OmniCast log archive',properties:['openFile'],filters:logFilters});
+      return choice.canceled ? null : readArchive(choice.filePaths[0]);
+    });
+    handle('logs-delete', async (section, record) => {
+      if (!['all',...Object.keys(logSections)].includes(section)) throw new Error('Unknown log category.');
+      const title = record ? 'this log entry' : {all:'all local logs',events:'local events',failures:'local crash reports',connectionProblems:'local connection problems'}[section];
+      const lists = section === 'all' ? Object.values(logSections) : [logSections[section]];
+      const candidates = lists.flat();
+      const selected = new Set(record ? candidates.filter(row => row.time === record.time && (section === 'connectionProblems'
+        ? row.id === record.id : row.type === record.type && row.message === record.message && row.category === record.category)).slice(0,1) : candidates);
+      if (!selected.size) return false;
+      const choice = await dialog.showMessageBox(window,{type:'question',buttons:['Cancel','Delete'],defaultId:0,cancelId:0,message:'Delete '+title+'?',detail:record ? String(record.message || record.problem || '').slice(0,220) : 'This removes every entry currently in the selected category, including entries hidden by search filters.'});
+      if (choice.response !== 1) return false;
+      if (lists.includes(events)) {
+        fs.writeFileSync(logFile+'.tmp',JSON.stringify(events.filter(row=>!selected.has(row))),{mode:0o600});
+        fs.renameSync(logFile+'.tmp',logFile);
+      }
+      for (const list of lists) for (let i=list.length-1;i>=0;i--) if (selected.has(list[i])) list.splice(i,1);
+      publish(); return true;
+    });
     handle('notices-clear', () => {
       notices_ = [];
       publish();
@@ -3885,7 +4104,7 @@ if (isTheOnlyInstance) {
     // switch from one to the other: the desktop keeps running while the
     // phone screen is opened or brought to the front.
     handle('mobile-view', async (key, kind, options) => {
-      const target = requireDevice(key, kind);
+      requireDevice(key, kind);
       // The phone screen is the session without the desktop slot, so the
       // desktop mode is never mistaken for it.
       const id = sessionID(key, kind, '');
@@ -3893,12 +4112,14 @@ if (isTheOnlyInstance) {
       if (session && session.mirror) {
         // The window is already open, so it is brought to the front.
         const raised = await raiseMirror(session);
-        if (window && !window.isDestroyed()) { window.restore(); window.focus(); }
         return { opened: false, raised };
       }
       // The phone screen is not mirrored yet, so it is opened now, as a
       // window of its own, and the desktop mode keeps running.
-      await startSession(key, kind, options || {});
+      if (session) return { opened: false, opening: true };
+      await startSession(key, kind, {
+        ...normalizePreferences(options || {}), source: 'screen', audio: 'off', viewOnly: false,
+      });
       return { opened: true, raised: true };
     });
     handle('stop', (key, kind, slot) => {
@@ -4034,6 +4255,7 @@ if (isTheOnlyInstance) {
       }
       return downloads;
     };
+    if (fs.existsSync(path.join(app.getPath('userData'), 'downloads.json'))) openDownloads();
     handle('download-resolve', async url => {
       if (!openDownloads()) throw new Error(downloadsError);
       return downloads.resolve(url);
@@ -4096,6 +4318,14 @@ if (isTheOnlyInstance) {
     // A connection problem the page found. It goes to the Logs page with
     // the solution, and does not raise a popup.
     handle('quiet-failure', (problem, detail) => logQuiet(problem, detail));
+    handle('download-batch', urls => {
+      if (!openDownloads()) throw new Error(downloadsError);
+      return downloads.addBatch(urls, settings.downloadDestination);
+    });
+    handle('download-queue', (action, value) => {
+      if (!openDownloads()) throw new Error(downloadsError);
+      downloads.queueAction(action, value);
+    });
     handle('download-change', (id, action) => {
       if (!openDownloads()) throw new Error(downloadsError);
       return downloads.change(id, action);
@@ -4134,15 +4364,15 @@ if (isTheOnlyInstance) {
       // else, so no phone and no person is in it.
       // The export is of the whole catalogue, so the table is read here if it
       // has not been read yet.
-      const index = await readModelIndex();
-      if (!index || !index.size) throw new Error('The catalogue of phone models is not ready yet.');
+      const models = await catalogClient.request('size');
+      if (!models) throw new Error('The catalogue of phone models is not ready yet.');
       const choice = await dialog.showSaveDialog(window, {
         title: 'Export the catalogue of phone models',
         defaultPath: 'omnicast-phone-catalog.csv',
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
-      if (choice.canceled || !choice.filePath) return { saved: false, models: index.size };
-      const written = await catalogExport.write(choice.filePath, index, { version: app.getVersion() });
+      if (choice.canceled || !choice.filePath) return { saved: false, models };
+      const written = await catalogClient.request('export', { file: choice.filePath, version: app.getVersion() });
       return { saved: true, models: written.models, file: path.basename(choice.filePath) };
     });
     handle('group-health', keys => forGroup(keys, async key => {
@@ -4186,6 +4416,11 @@ if (isTheOnlyInstance) {
     });
     handle('control', deviceControl);
     handle('control-state', deviceControlState);
+    handle('hid-usb-list', () => scanUsbPhones(true));
+    handle('phone-rescan', async () => { await Promise.all([discover(),scanUsbPhones(true)]); return snapshot(); });
+    handle('hid-open', openInputPanel);
+    handle('hid-report', sendInputPanel);
+    handle('hid-close', closeInputPanel);
     handle('virtual-input', virtualInput);
     handle('virtual-key', virtualKey);
     handle('virtual-keyboard-layout', (type, options) => keyboardLayout(type, options));
@@ -4230,6 +4465,13 @@ if (isTheOnlyInstance) {
       return true;
     });
     handle('photo', (key, useCatalog) => setPhoto(key, useCatalog));
+    handle('phone-db', key => {
+      const phone = groupDevices(connections, saved).find(device => device.key === key);
+      if (!phone || !phone.model || phone.model === 'Android device') throw new Error('Select an identified model first.');
+      const page = new URL('https://phonedb.net/index.php');
+      page.search = new URLSearchParams({ m: 'device', s: 'list', search_exp: phone.model }).toString();
+      return shell.openExternal(page.href);
+    });
     handle('photo-credit', async (key, license) => {
       const { attribution } = snapshot().phones.find((phone) => phone.key === key) || {};
       if (!attribution) return;
@@ -4251,7 +4493,15 @@ if (isTheOnlyInstance) {
     handle('settings', (options) => {
       // The stream settings that are already stored are merged with the new
       // ones, so a partial update does not lose them.
-      const autoChanged = settings.autoWirelessOnUsb !== (options || {}).autoWirelessOnUsb;
+      const autoChanged = typeof options?.autoWirelessOnUsb === 'boolean' && settings.autoWirelessOnUsb !== options.autoWirelessOnUsb;
+      if (options?.stream) {
+        const platform = options.stream.platform || settings.stream.platform;
+        const url = options.stream.url?.trim();
+        if (url && (platform === 'cloudflare' || /[?@]/.test(url))) {
+          privateStreamDestination = { platform, url };
+          options = { ...options, stream: { ...options.stream, url: '' } };
+        } else if (url || privateStreamDestination?.platform !== platform) privateStreamDestination = undefined;
+      }
       const updated = saveSettings(options || {});
       if (autoChanged && !workerOnly) openUsbWireless().preferenceChanged();
       // The choices of the lock are kept in the lock itself as well, so that
@@ -4268,15 +4518,45 @@ if (isTheOnlyInstance) {
       // The defaults are written whole, so a setting that the page does not
       // know about is put back to what it was. The theme is one of them, so
       // the page goes back to the colours it was drawn with.
+      streamKey = '';
+      privateStreamDestination = undefined;
       const updated = saveSettings({ ...defaults, currentStream: settings.stream });
       applyTheme();
       publish();
       return updated;
     });
+    handle('broadcast-site', (action, value) => {
+      if (action === 'save') streamSites.save(value);
+      else if (action === 'remove') streamSites.remove(value);
+      else throw new Error('Choose a site action.');
+      publish();
+      return streamSites.list();
+    });
+    handle('broadcast-start', async () => {
+      const selected = streamSites.list().filter(site => site.selected);
+      if (!selected.length || selected.some(site => !site.device)) throw new Error('Assign a phone to every selected destination.');
+      const keys = [...new Set(selected.map(site => site.device))];
+      const phones = groupDevices(connections, saved);
+      return Promise.all(keys.map(async key => {
+        const phone = phones.find(p => p.key === key);
+        const route = phone?.connections.find(c => c.kind === 'usb' && c.state === 'device') || phone?.connections.find(c => c.state === 'device');
+        const name = phone?.name || phone?.title || 'Assigned phone';
+        try {
+          if (!route) throw new Error('Phone is disconnected.');
+          const started = await startSession(key, route.kind, { goLive: true });
+          return name + (started ? ' · started' : ' · cancelled');
+        } catch (e) { return name + ' · ' + e.message; }
+      }));
+    });
+    handle('broadcast-cancel-retry', id => {
+      if (pendingBroadcasts.has(id)) { recoveries.delete(id); pendingBroadcasts.delete(id); publish(); }
+    });
     handle('stream-key', (key) => {
       // The stream key is never written to disk: it lives in memory only, and
       // it is passed to the mirror through the environment.
       streamKey = typeof key === 'string' ? key.trim() : '';
+      streamKeyDestination = privateStreamDestination?.url || streamUrl(settings.stream);
+      publish();
       return true;
     });
     // The lock of the app.
@@ -4309,6 +4589,7 @@ if (isTheOnlyInstance) {
     });
     handle('app-lock-now', () => {
       const locked = appLock.lockNow();
+      if (locked) closeInputPanel();
       publish();
       return { ok: locked, message: locked ? 'The app is locked.' : 'There is no lock to close.' };
     });
@@ -4400,6 +4681,7 @@ if (isTheOnlyInstance) {
     if (!workerOnly && appLock) {
       const idleTimer = setInterval(() => {
         if (!quitting && appLock.settings.enabled && appLock.settings.mode === 'idle' && appLock.isLocked()) {
+          closeInputPanel();
           publish();
         }
       }, 30_000);
@@ -4431,6 +4713,7 @@ if (isTheOnlyInstance) {
       app.quit();
     });
     app.on('before-quit', (event) => {
+    closeInputPanel();
       if (finishHdmiBeforeClosing(event, true)) return;
       nativeDisplayWatch.close();
       storageBrowser?.close();

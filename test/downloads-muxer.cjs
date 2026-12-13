@@ -96,7 +96,7 @@ test('the merge arguments map the video of the first file and the audio of the s
   assert.equal(args[index('-i') + 3], '/a.m4a');
   assert.equal(args[index('-map') + 1], '0:v:0');
   assert.equal(args[index('-map') + 3], '1:a:0');
-  assert.ok(args.includes('-shortest'));
+  assert.ok(!args.includes('-shortest'), 'preserve the longer stream through the end');
 });
 
 test('the copy tier copies both streams', () => {

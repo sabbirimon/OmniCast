@@ -57,11 +57,10 @@ test('the number of files we wrote in the document is the number there are', () 
   walk(nativeDir);
   const patch = fs.readFileSync(path.join(root, 'scripts', 'omnicast-mirror.patch'), 'utf8');
   const edited = (patch.match(/^diff --git /gm) || []).length;
-  assert.ok(doc.includes('Sixteen files'), 'The document does not say how many files we wrote.');
+  assert.ok(doc.includes('files (' + files.length + ')'), 'The document does not say how many files we wrote.');
   assert.ok(doc.includes(String(files.length)),
     'The document does not carry the number of files in native/.');
-  assert.ok(doc.includes('Thirty-five upstream files'), 'The document does not say how many files are edited.');
-  assert.equal(edited, 35, 'The patch no longer edits thirty-five files.');
+  assert.ok(doc.includes('edits ' + edited + ' upstream files'), 'Update the upstream patch file count in UPSTREAM.md.');
 });
 
 test('the document names the release gate, and the gate exists', () => {
@@ -100,7 +99,8 @@ test('the capabilities in the document are the ones the real engine announces', 
   const said = String(result.stdout || '').split(/\r?\n/).map((line) => line.trim());
   for (const line of said) {
     if (!line || line.startsWith('version:')) continue;
-    assert.ok(doc.includes(line),
+    const documented = line.replace(/^stream-mux:.+$/, 'stream-mux:<format>').replace(/^stream-protocol:.+$/, 'stream-protocol:<protocol>');
+    assert.ok(doc.includes(documented),
       'The engine announces ' + line + ', which the document does not mention.');
   }
 });

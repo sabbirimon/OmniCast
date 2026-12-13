@@ -31,12 +31,12 @@ test('the meters are read in one call to the phone', () => {
 
 test('the load of the processor is the share that was not idle', () => {
   // 100 ticks in all, 60 of them idle. The work is the other 40.
-  const load = parseCpuLoad('cpu  60 0 30 0 10 0 0 0 0 0');
+  const load = parseCpuLoad('cpu  30 0 10 60 0 0 0 0 0 0');
   assert.ok(Math.abs(load - 0.4) < 0.001, 'the load was ' + load);
 });
 
 test('a processor that did nothing has no load', () => {
-  assert.equal(parseCpuLoad('cpu  1000 0 0 0 0 0 0 0 0 0'), 0);
+  assert.equal(parseCpuLoad('cpu  0 0 0 1000 0 0 0 0 0 0'), 0);
 });
 
 test('a line that is not the processor is refused', () => {
@@ -134,6 +134,7 @@ test('a reading that is not a temperature is left out', () => {
 test('the meters of a phone arrive together', () => {
   const output = [
     'STAT=cpu  600 0 300 0 100 0 0 0 0 0',
+    'ENDSTAT=cpu 640 0 300 60 100 0 0 0 0 0',
     'MEM=MemTotal:       8000000 kB',
     'MemFree:         1000000 kB',
     'MemAvailable:    2000000 kB',

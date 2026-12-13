@@ -22,6 +22,8 @@ private struct BroadcastPicker: UIViewRepresentable {
 
 private struct StudioView: View {
     @State private var link = ""
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("sharingQuality") private var quality = ShareQuality.balanced.rawValue
     @State private var paired = false
     @State private var feedback = ""
 
@@ -35,6 +37,7 @@ private struct StudioView: View {
             feedback = "Enable the same OmniCast App Group when signing the app and its Broadcast extension."
             return
         }
+        store.set(quality, forKey: ShareQuality.pendingKey)
         store.set(input, forKey: PairingStore.key)
         paired = true
         link = ""
@@ -50,6 +53,12 @@ private struct StudioView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Use pairing link") { pair(link) }.disabled(link.isEmpty)
                 }
+                Section("Picture quality") {
+                    Picker("Sharing preset", selection: $quality) {
+                        ForEach(ShareQuality.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                    }
+                    Text("Data saver uses less Wi-Fi bandwidth. High detail makes small text easier to read.")
+                }
                 if paired {
                     Section("Share this screen") {
                         BroadcastPicker().frame(width: 56, height: 56)
@@ -61,6 +70,16 @@ private struct StudioView: View {
                 if !feedback.isEmpty { Text(feedback).accessibilityLabel(feedback) }
             }
             .navigationTitle("OmniCast Mobile")
+            .onChange(of: quality) { value in
+                if paired { PairingStore.defaults?.set(value, forKey: ShareQuality.pendingKey) }
+            }
+            .onAppear { paired = PairingStore.defaults?.string(forKey: PairingStore.key) != nil }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    paired = PairingStore.defaults?.string(forKey: PairingStore.key) != nil
+                    if !paired { feedback = "" }
+                }
+            }
             .onOpenURL { pair($0.absoluteString) }
         }
     }

@@ -91,14 +91,20 @@ function taken(nodes, parent, name, exceptId) {
 // The phone is told to move the file, and the tree is told the same thing, so
 // the list on the page is true without waiting for a rescan. The new path is
 // returned, because that is what the phone should end up with.
-function renameInTree(nodes, id, name) {
+function renameDestination(nodes, id, name) {
   const node = nodeFor(nodes, id);
   const wanted = cleanName(name);
-  if (wanted === node.name) return { path: node.path, destination: node.path };
+  if (wanted === node.name) return node.path;
   if (taken(nodes, node.parent, wanted, node.id))
     throw new Error('That folder already has something called ' + wanted + '.');
   const parts = splitPath(node.path);
-  const destination = parts.folder + '/' + wanted;
+  return parts.folder + '/' + wanted;
+}
+
+function renameInTree(nodes, id, name) {
+  const node = nodeFor(nodes, id);
+  const destination = renameDestination(nodes, id, name);
+  const wanted = splitPath(destination).name;
   const before = node.path;
   refreshName(node, wanted);
   refreshUnder(nodes, node, before, node.path);
@@ -109,7 +115,7 @@ function renameInTree(nodes, id, name) {
 //
 // A folder may not be moved into itself or into one of its own folders, or
 // the tree would hold a folder inside itself forever.
-function moveInTree(nodes, id, destinationId) {
+function moveDestination(nodes, id, destinationId) {
   const node = nodeFor(nodes, id);
   const folder = directoryFor(nodes, destinationId);
   if (node.id === folder.id) throw new Error('A folder cannot be moved into itself.');
@@ -118,7 +124,13 @@ function moveInTree(nodes, id, destinationId) {
   const wanted = node.name;
   if (taken(nodes, folder.id, wanted, node.id))
     throw new Error('That folder already has something called ' + wanted + '.');
-  const destination = folder.path + '/' + wanted;
+  return folder.path + '/' + wanted;
+}
+
+function moveInTree(nodes, id, destinationId) {
+  const node = nodeFor(nodes, id);
+  const folder = directoryFor(nodes, destinationId);
+  const destination = moveDestination(nodes, id, destinationId);
   // The node leaves its old folder and joins the new one.
   const oldParent = nodes.get(node.parent);
   if (oldParent) oldParent.children = oldParent.children.filter(child => child !== node.id);
@@ -171,5 +183,5 @@ function folderList(nodes) {
 
 module.exports = {
   cleanName, directoryFor, folderList, moveInTree, nodeFor, quote, removeFromTree,
-  renameInTree, splitPath, taken,
+  renameInTree, renameDestination, moveDestination, splitPath, taken,
 };

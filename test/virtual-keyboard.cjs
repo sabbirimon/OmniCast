@@ -71,7 +71,7 @@ test('the shift modifier makes a letter uppercase', () => {
   const a = rows.flat().find(entry => entry.id === 'a');
   assert.equal(a.label, 'A');
   assert.equal(a.text, 'A');
-  assert.deepEqual(a.modifiers, []);
+  assert.deepEqual(a.modifiers, ['shift']);
 });
 
 test('the text of a key is the character it types', () => {

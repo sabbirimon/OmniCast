@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { callDetails, prepareCall, writeMetadata, inspectMedia, copyCall } = require('./call-recordings.cjs');
 
-function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevice, run, publish, localFFmpeg }) {
+function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe }) {
   const file = path.join(app.getPath('userData'), 'call-recordings.json');
   const library = new Map();
   const transfers = new Set();
@@ -62,41 +62,57 @@ function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevi
   }
   async function finish(session, result) {
     const entry = session.callEntry;
-    entry.endedAt = new Date().toISOString();
+    entry.endedAt = new Date(session.endedAt || Date.now()).toISOString();
     entry.durationKind = 'capture-session';
-    entry.durationSeconds = Math.max(0, Math.round((Date.now() - session.clock) / 1000));
+    entry.durationSeconds = Math.max(0, Math.round(((session.endedAt || Date.now()) - (session.recordingStartedAt || session.clock)) / 1000));
     const warnings = [];
     if (session.farError) warnings.push('Remote app voice was unavailable. ' + session.farError.slice(-500));
     if (session.farResult?.code) warnings.push('Remote app voice ended with an error. ' + session.farResult.output.slice(-500));
+    const ffprobe = localFFprobe?.();
+    const inspect = filename => inspectMedia(filename, { run, ffprobe });
     const files = [];
     for (const name of ['screen.mp4', 'media.m4a', 'mic.m4a', 'remote-voice.wav']) {
-      const media = await inspectMedia(path.join(entry.directory, name));
+      const media = await inspect(path.join(entry.directory, name));
       if (media) files.push(media);
     }
     if (entry.audio === 'voip' && files.some(f => f.name === 'remote-voice.wav')) {
       if (!session.mix) warnings.push('App-call tracks are separate. FFmpeg is needed to combine remote voice with the screen and microphone.');
       entry.audioChannels = { near: entry.mode === 'audio' ? 'media.m4a' : 'screen.mp4', remote: 'remote-voice.wav' };
     }
-    if (session.mix && files.filter(f => f.audio).length === 2) {
-      try {
+    if (session.mix) {
+      const primary = files.find(file => file.name === path.basename(session.mix.media));
+      const secondary = files.find(file => file.name === path.basename(session.mix.mic));
+      if (secondary?.audio && (primary?.audio || primary?.video)) {
         const combined = path.join(entry.directory, entry.mode === 'audio' ? 'combined.m4a' : 'combined.mp4');
-        const videoArgs = entry.mode === 'audio' ? [] : ['-map', '0:v:0', '-c:v', 'copy'];
-        const alignment = session.farStartedAt ? ['-ss', String(Math.max(0,(session.primaryStartedAt - session.farStartedAt)/1000))] : [];
-        if (alignment.length) entry.estimatedRemoteLeadMs = session.primaryStartedAt - session.farStartedAt;
-        await run(session.mix.ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-          '-i', session.mix.media, ...alignment, '-i', session.mix.mic, '-filter_complex',
-          '[0:a:0][1:a:0]amix=inputs=2:duration=longest:normalize=1[a]',
-          ...videoArgs, '-map', '[a]', '-c:a', 'aac', '-movflags', '+faststart', combined], { timeout: 300000 });
-        const media = await inspectMedia(combined);
-        if (media) files.unshift(media);
-      } catch (e) { warnings.push('Mixing failed. Original tracks were retained. ' + e.message.slice(-200)); }
-    } else if (session.mix) warnings.push('One or both requested audio tracks were unavailable. Available media was retained.');
+        const temporary = combined.replace(/(\.[^.]+)$/, '.partial$1');
+        try {
+          const videoArgs = primary.video ? ['-map', '0:v:0', '-c:v', 'copy'] : [];
+          const secondaryStart = session.farStartedAt || session.micStartedAt;
+          const offset = secondaryStart && session.primaryStartedAt ? Math.round(secondaryStart - session.primaryStartedAt) : 0;
+          const trim = offset < 0 ? ['-ss', String(-offset / 1000)] : [];
+          const delay = 'adelay=' + Math.max(0, offset) + ':all=1';
+          const filter = primary.audio ? '[1:a:0]' + delay + '[second];[0:a:0][second]amix=inputs=2:duration=longest:normalize=1[a]'
+            : '[1:a:0]' + delay + '[a]';
+          await run(session.mix.ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error',
+            '-i', session.mix.media, ...trim, '-i', session.mix.mic, '-filter_complex', filter,
+            ...videoArgs, '-map', '[a]', '-c:a', 'aac', '-movflags', '+faststart', temporary], { timeout: 300000 });
+          const media = await inspect(temporary);
+          if (!media?.audio || (primary.video && !media.video)) throw new Error('Combined file is missing a requested track.');
+          await fs.promises.rename(temporary, combined);
+          files.unshift({ ...media, name: path.basename(combined) });
+          if (secondaryStart) entry.secondaryOffsetMs = offset;
+          if (!primary.audio) warnings.push('Only the secondary audio source was available with the screen.');
+        } catch (e) { warnings.push('Mixing failed. Original tracks were retained. ' + e.message.slice(-200)); }
+        finally { await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } else warnings.push('One or both requested audio tracks were unavailable. Available media was retained.');
+    }
     if (entry.mode === 'video' && !files.some(f => f.video)) warnings.push('Android returned no usable video track.');
     if (entry.audio !== 'off' && !files.some(f => f.audio)) warnings.push('Android returned no usable audio track.');
     if (!session.stopping && result.code !== 0) warnings.push('Capture ended unexpectedly. Review the recovered media.');
     const errors = result.output.split(/\r?\n/).filter(l => /ERROR:|audio.*(fail|denied|disable)/i.test(l));
     entry.engineMessage = errors.length ? errors.slice(-4).join('\n').slice(-1600) : result.output.slice(-4000);
     entry.files = files;
+    if (files[0]?.durationSeconds) entry.mediaDurationSeconds = files[0].durationSeconds;
     entry.audioStatus = files.some(f => f.audio) ? 'track-present-unverified' : 'no-audio-track';
     const sound = files.find(f => f.audio);
     const ffmpeg = localFFmpeg?.();

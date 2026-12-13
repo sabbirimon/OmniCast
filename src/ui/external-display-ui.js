@@ -131,7 +131,15 @@ const showExternalDisplay = (() => {
       : 'Capture the phone screen directly over the current debugging connection. A USB data cable is sufficient.';
     controls();
   }
-  for (const radio of radios) radio.onchange = changeSource;
+  const remember = $('external-remember');
+  function rememberChoices() {
+    if (!target) return;
+    savePhoneChoices('external',target.key,remember.checked ? {
+      source:source(),size:$('external-size').value,app:$('external-app').value,sound:$('external-sound').checked
+    } : null);
+  }
+  for (const radio of radios) radio.onchange = () => { rememberChoices(); changeSource(); };
+  for (const field of [remember,$('external-size'),$('external-app'),$('external-sound')]) field.onchange=rememberChoices;
 
   for (const [id, name] of [['refresh', 'list'], ['present', 'presentation'], ['settings', 'settings']]) {
     $('external-' + id).onclick = () => perform(name);
@@ -176,9 +184,16 @@ const showExternalDisplay = (() => {
     list.replaceChildren();
     // The sound box belongs to the phone source, so it is asked about only
     // there, and it starts off.
-    $('external-sound').checked = false;
+    const saved = phoneChoices('external',phone.key);
+    remember.checked = Boolean(saved);
+    $('external-sound').checked = saved?.sound === true;
+    $('external-app').selectedIndex = 0;
+    restoreSelect($('external-app'),saved?.app);
     for (const radio of radios) radio.checked = radio.value === 'phone';
+    if (radios.some(r=>r.value===saved?.source)) radios.find(r=>r.value===saved.source).checked=true;
+    $('external-size').selectedIndex=0;
     fillSizes();
+    restoreSelect($('external-size'),saved?.size);
     dialog.showModal();
     changeSource();
   };
