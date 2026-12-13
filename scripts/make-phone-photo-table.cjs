@@ -39,6 +39,7 @@ const zlib = require('node:zlib');
 const { readCatalog } = require('../src/model-database.cjs');
 const { bundled } = require('../src/catalog-resource.cjs');
 const { findPhoto, nameRank, showableName, tight } = require('../src/photo-search.cjs');
+const { aboutThePhone, categoriesOf } = require('../src/photo-categories.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -59,6 +60,24 @@ function creditIsSound(photo) {
     if (!/^https:\/\/creativecommons\.org\//i.test(photo.licenseUrl || '')) return false;
   }
   return true;
+}
+
+// The mark that says what a file is.
+//
+// The name of the file in the table is the name without the mark, because
+// that is the name a person reads. The server, on the other hand, answers
+// "missing" for a title that does not carry the mark, so the mark has to
+// be put back when the file is asked for by its title.
+//
+// The mark is taken from the address of the page of the file, which is the
+// one place the true mark is written down.
+//
+// @param {object} photo the row of the table
+// @return {string} the mark, with the dot, or nothing
+function extensionOf(photo) {
+  const source = String((photo || {}).source || '');
+  const match = source.match(/\.([a-z0-9]+)$/i);
+  return match ? '.' + match[1] : '';
 }
 
 // The pause between two requests.
@@ -253,16 +272,37 @@ async function main() {
   // before the tightening holds pictures that the new rules refuse. Without
   // this step those pictures would stay in the table for ever, because a
   // name that is in the table is not looked for again.
+  //
+  // The categories of the file are asked for as well, because the rule that
+  // reads them is a rule that was tightened too. A file that is of something
+  // else — of a person, of a landscape, of a painting — is dropped and
+  // looked for again, and the name is then written down as one that has no
+  // picture, so that a later run does not find the same picture again.
   let dropped = 0;
+  let droppedByCategories = 0;
   for (const entry of wanted) {
     const photo = table[tight(entry.title)];
     if (!photo) continue;
     if (showableName(photo.file || '') && nameRank(photo.file || '', entry.title, entry.brand) < 9
-      && creditIsSound(photo)) continue;
+      && creditIsSound(photo)) {
+      // The categories are asked for only when the rest of the rules pass,
+      // so that a file that is refused for its name is not asked for twice.
+      const categories = await categoriesOf(ask, 'File:' + photo.file + extensionOf(photo));
+      if (aboutThePhone(photo.file, entry.title, categories)) {
+        // The categories travel with the row, so that the check can prove
+        // that the rule still holds without asking the server for anything.
+        table[tight(entry.title)] = { ...photo, categories };
+        continue;
+      }
+      droppedByCategories += 1;
+    }
     delete table[tight(entry.title)];
     dropped += 1;
   }
   if (dropped) console.log('dropped, because the rules now refuse them:', dropped);
+  if (droppedByCategories) {
+    console.log('of which the categories say the picture is of something else:', droppedByCategories);
+  }
 
   // The names that are left are the ones that are not in the table yet and
   // that were not looked for before either.
@@ -297,6 +337,7 @@ async function main() {
   let found = 0;
   let missed = 0;
   let refused = 0;
+  let refusedPicture = 0;
   let done = 0;
 
   // The look for one name, with a cap on the time it may take.
@@ -308,6 +349,14 @@ async function main() {
   // The answer says whether the name was looked for or not, because a name
   // the server would not answer for is not a name without a picture. It is
   // looked for again in a later run.
+  //
+  // A picture that is found is not put in the table straight away. The
+  // categories of the file are asked for, and the categories say what the
+  // picture is of: a photograph of a person, of a landscape, of a painting,
+  // is not a photograph of the phone, whatever the name of the file says.
+  // The picture is refused and the name is looked for again, and the answer
+  // is that there is no picture of this phone — the file that was found is
+  // not one.
   const look = async (entry) => {
     let timer;
     const guard = new Promise((done) => { timer = setTimeout(() => done(undefined), nameLimit); });
@@ -327,7 +376,17 @@ async function main() {
         findPhoto(ask, entry.title, entry.brand, { pause: 0, queries: 1 }),
         guard,
       ]);
-      return { photo, asked: true };
+      if (!photo) return { photo: undefined, asked: true };
+      // The categories of the file say what the picture is of. The title
+      // has to be the exact title of the file, with the mark that says
+      // what it is, or the server says the file is missing.
+      const categories = await categoriesOf(ask, 'File:' + photo.file + extensionOf(photo));
+      if (!aboutThePhone(photo.file, entry.title, categories)) {
+        return { photo: undefined, asked: true, refused: photo.file };
+      }
+      // The categories travel with the row, so that the check can prove that
+      // the rule still holds without asking the server for anything.
+      return { photo: { ...photo, categories }, asked: true };
     } catch (error) {
       console.log('  the server said no:', entry.title, '-', error.message);
       return { photo: undefined, asked: false };
@@ -357,8 +416,10 @@ async function main() {
         delete looked[tight(entry.title)];
         found += 1;
       } else if (answer.asked) {
-        // The name was looked for and the server had no picture of it. It is
-        // written down, so that a later run does not ask about it again.
+        // The name was looked for and the server had no picture of it, or
+        // the picture it had was of something else. It is written down, so
+        // that a later run does not ask about it again.
+        if (answer.refused) refusedPicture += 1;
         looked[tight(entry.title)] = entry.title;
         missed += 1;
       } else {
@@ -370,6 +431,7 @@ async function main() {
       done += 1;
       if (done % 25 === 0 || done === list.length) {
         console.log('  ' + done + '/' + list.length + '  found ' + found + '  missed ' + missed
+          + (refusedPicture ? '  not the phone ' + refusedPicture : '')
           + (refused ? '  refused ' + refused : ''));
       }
       // The table is written every so often, so that a run that is stopped
@@ -390,6 +452,9 @@ async function main() {
   console.log('written to:', settings.out);
   console.log('the names that were looked for and had no picture:',
     Object.keys(looked).length, 'names, written to:', settings.looked);
+  if (refusedPicture) {
+    console.log(refusedPicture + ' of them had a picture that the categories say is of something else.');
+  }
   if (refused) {
     console.log(refused + ' names were not looked for, because the server would not answer.');
     console.log('They are not names without a picture. Run the script again with --resume to look for them.');

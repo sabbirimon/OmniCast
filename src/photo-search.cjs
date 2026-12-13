@@ -19,11 +19,15 @@
 //     picture of a locomotive;
 //   - the file has to be a photograph of a phone, and not a logo, a
 //     diagram, a video frame, or a picture of a row of phones;
+//   - the categories the file is filed under have to say the picture is of
+//     a phone, and not of a person, a landscape or a painting;
 //   - the licence has to be one that lets the app show the picture and name
 //     the person who made it.
 //
 // A picture that fails any of these is not used, and the app falls back to
 // the next place it looks.
+
+const { aboutThePhone, categoriesOf } = require('./photo-categories.cjs');
 
 const commons = 'https://commons.wikimedia.org';
 const userAgent = 'OmniCast device catalog (+https://github.com/sabbirimon/OmniCast)';
@@ -561,7 +565,18 @@ async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, lim
   for (const { page } of candidates) {
     const photo = licensedPhoto(page.imageinfo?.[0]);
     if (!photo) continue;
-    return { file: fileName(page.title), ...photo };
+    // The categories of the file say what the picture is of. A file that is
+    // filed under a person, a landscape, a painting or a building is not a
+    // picture of the phone, whatever its name says, and the next candidate
+    // is tried.
+    //
+    // The categories are only asked for when the picture is otherwise
+    // sound, so that a file that is refused for its name or its licence
+    // costs no extra request.
+    const name = fileName(page.title);
+    const categories = await categoriesOf(fetch, 'File:' + page.title, { limit });
+    if (!aboutThePhone(name, String(title || '').trim(), categories)) continue;
+    return { file: name, ...photo };
   }
   return undefined;
 }

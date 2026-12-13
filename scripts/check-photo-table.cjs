@@ -17,6 +17,7 @@ const { app } = require('electron');
 const { exitWith } = require('./electron-exit.cjs');
 const photoTable = require('../src/photo-table.cjs');
 const { tight } = require('../src/photo-search.cjs');
+const { aboutThePhone } = require('../src/photo-categories.cjs');
 
 app.setName('OmniCast');
 
@@ -50,6 +51,29 @@ async function main() {
     }
   }
   report(!bad.length, 'every picture in the table may be shown', bad.slice(0, 5).join(' / '));
+
+  // Every picture in the table is a picture *of the phone*.
+  //
+  // The categories of the file on Commons say what the picture shows, and
+  // the rule that reads them is the rule that kept the pictures of other
+  // things out of the table. Each row carries its categories, so the rule
+  // can be run over the whole table here, offline.
+  //
+  // A row whose categories say the picture is of a person, or of a
+  // landscape, or of a painting, is a row that should never have been in
+  // the table, and the check is where that is caught.
+  const notThePhone = [];
+  for (const row of rows) {
+    const list = Array.isArray(row.categories) ? row.categories : [];
+    // The name of the row as it is written, and not the key it is found
+    // under: the rule compares the name with the name of the file as they
+    // are written.
+    const name = row.name || row.key;
+    if (!list.length) { notThePhone.push(name + ': no categories'); continue; }
+    if (!aboutThePhone(row.file, name, list)) notThePhone.push(name + ': ' + row.file);
+  }
+  report(!notThePhone.length, 'every picture in the table is of the phone',
+    notThePhone.slice(0, 5).join(' / '));
 
   // The table is asked the way the app asks it.
   const sample = rows.slice(0, 12);

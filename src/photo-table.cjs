@@ -19,6 +19,12 @@
 // named is never put in the table, so the credit the app shows is always
 // backed by the licence that allows it.
 //
+// Each row also carries the *categories* of the file on Commons — the things
+// the file is filed under, which say what the picture shows. The rule that
+// reads them is what kept the pictures of other things out of the table, and
+// keeping the categories with the row means the check can prove that the
+// rule still holds, offline and without asking the server for anything.
+//
 // The table is read from a packed file beside the packed catalogue of the
 // names, so it is read the same way and it is packed the same way.
 
@@ -116,7 +122,11 @@ function keyIndex() {
         // A row without a file or without a licence is not a picture the app
         // may show, so it is left out.
         if (!photo.file || !photo.license) continue;
-        keys.set(tight(name), photo);
+        // The name is kept as it is written, because the rule that reads the
+        // categories compares the name of the row with the name of the file
+        // as they are written: "Galaxy Watch6 Classic" and not
+        // "galaxywatch6classic".
+        keys.set(tight(name), { ...photo, name });
       }
     }
   }
@@ -144,12 +154,21 @@ function lookup(title, brand = '') {
   if (maker && !tight(clean).startsWith(tight(maker))) names.push(maker + ' ' + clean);
   for (const name of names) {
     const photo = table.get(tight(name));
-    if (photo) return photo;
+    // The name the row is written under is the table's own business, and
+    // the app is given the picture and its credit and nothing else.
+    if (photo) {
+      const { name: written, ...shown } = photo;
+      return shown;
+    }
   }
   return undefined;
 }
 
 // The rows of the table, for the builder and for the check.
+//
+// The row carries the key it is found under and the name as it is written,
+// because the two are not the same: the key has the spaces and the marks
+// taken out.
 function rows() {
   return [...keyIndex().entries()].map(([key, photo]) => ({ key, ...photo }));
 }
