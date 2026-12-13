@@ -1752,9 +1752,13 @@ function renderDetail() {
     // another one. The two are open at the same time, so the button is only
     // there when the desktop mode is on: that is when the phone screen has
     // a window of its own to be opened in, or to be brought to the front.
+    //
+    // The button is never greyed out. Whether the phone screen is already
+    // mirrored is decided by the app, and the press opens the window or
+    // brings it to the front. A grey button would say "no" without saying
+    // why, and the answer is never "no".
     + (desktopSession
-      ? '<button type="button" class="button secondary" data-action="mobileView"'
-        + (active ? '' : ' data-start="1"') + '>Mobile view</button>'
+      ? '<button type="button" class="button secondary" data-action="mobileView">Mobile view</button>'
       : '')
     + '<button type="button" class="button secondary" data-action="checkDisplay"' + disabled + '>Check screen</button>'
     + '<button type="button" class="button secondary" data-action="talkBack"' + disabled

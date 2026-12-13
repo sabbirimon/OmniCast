@@ -96,3 +96,14 @@ test('the mobile view says so when the window could not be raised', () => {
   // it worked.
   assert.ok(renderer.includes("raised === false"));
 });
+
+test('the mobile view button is never greyed out', () => {
+  // The button does the right thing in both states: it opens the phone
+  // screen when it is not mirrored, and brings it to the front when it is.
+  // So it is never greyed out, because a grey button says "no" without
+  // saying why, and the answer is never "no".
+  const button = renderer.match(/data-action="mobileView"[^>]*>/);
+  assert.ok(button, 'the mobile view button is not there.');
+  assert.ok(!button[0].includes('disabled'), 'the mobile view button is greyed out.');
+  assert.ok(!button[0].includes('data-start'), 'the mobile view button carries a mark that is read by nobody.');
+});
