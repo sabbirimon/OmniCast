@@ -150,7 +150,7 @@ const vendors = new Map([
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
-const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js']);
+const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js', '/session-view.js']);
 let window;
 let tools;
 const hdmiRecorder = require('./hdmi-recorder.cjs').createHdmiRecorder(async () => {

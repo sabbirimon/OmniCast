@@ -2,6 +2,11 @@
 
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+// The sessions of a phone, and which of them the page is about. The rule is
+// in a file of its own so that it can be proved by a test.
+const sessionView = typeof require === 'function'
+  ? require('./session-view.js')
+  : window.omniSessionView;
 const nameOf = (phone) => phone.name || phone.title || phone.model;
 const routes = { usb: 'USB', wifi: 'Wi‑Fi', emulator: 'Emulator' };
 const silhouettes = new Set(['aquos', 'galaxy', 'pixel', 'tablet', 'tv']);
@@ -159,14 +164,13 @@ async function invoke(promise, options = {}) {
 const invokeKind = invoke;
 
 function current() {
-  const phone = state.phones.find((item) => item.key === selected);
-  const route = phone?.connections.find((item) => item.kind === transport);
   // A phone can have two sessions: the phone screen, and the desktop mode.
   // The page shows the phone screen, and the desktop has its own button.
-  const sessions = state.sessions.filter((item) => item.key === selected && item.kind === transport);
-  const active = sessions.find((item) => !item.desktop) || sessions[0];
-  const desktop = sessions.find((item) => item.desktop);
-  return { phone, route, active, desktop };
+  //
+  // The desktop mode is never the phone screen. When the desktop is the only
+  // session that is open, the phone screen is not mirrored, and the button
+  // that starts it stays ready to be pressed.
+  return sessionView.selection(state, selected, transport);
 }
 
 const nativeHint = createNativeDarkHint({
