@@ -8,5 +8,6 @@ license="custom"
 depends="electron android-tools ffmpeg yt-dlp sdl3 libusb"
 options="!check !strip"
 package() {
+    mkdir -p "$pkgdir"
     cp -a /tmp/root/. "$pkgdir"/
 }

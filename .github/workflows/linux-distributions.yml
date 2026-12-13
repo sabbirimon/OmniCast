@@ -30,6 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y meson ninja-build nasm automake autoconf libtool pkg-config libv4l-dev libusb-1.0-0-dev libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libva-dev libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
       - run: npm ci --omit=dev
       - run: bash scripts/build-mirror-engine.sh --tests
