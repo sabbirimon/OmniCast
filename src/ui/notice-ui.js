@@ -44,10 +44,11 @@
 
   // Show a popup.
   //
-  // The kind says what happened, the message says what failed, and the detail
-  // is the technical line that goes under it — the error the phone gave, or
-  // the reason the app could not do it.
-  function show(message, kind = 'info', detail = '') {
+  // The kind says what happened, the message says what failed, the detail is
+  // the technical line that goes under it — the error the phone gave, or the
+  // reason the app could not do it — and the tag names the phone it was
+  // about, so a person with several phones connected knows which one.
+  function show(message, kind = 'info', detail = '', tag = '') {
     if (!container) return;
     const popup = document.createElement('div');
     popup.className = 'popup popup-' + kind;
@@ -63,6 +64,13 @@
     const title = document.createElement('strong');
     title.className = 'popup-title';
     title.textContent = TITLES[kind] || TITLES.info;
+    // The name of the phone, as a tag above the message.
+    if (tag) {
+      const named = document.createElement('span');
+      named.className = 'popup-tag';
+      named.textContent = String(tag);
+      body.append(named);
+    }
     const text = document.createElement('p');
     text.className = 'popup-text';
     text.textContent = String(message || '');

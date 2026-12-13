@@ -142,4 +142,6 @@ contextBridge.exposeInMainWorld('omni', {
   adbScreenshot: (key, kind) => ipcRenderer.invoke('adb-screenshot', key, kind),
   onState: (callback) => ipcRenderer.on('state', (_event, data) => callback(data)),
   onNotice: (callback) => ipcRenderer.on('notice', (_event, data) => callback(data)),
+  // Clear the list of recent notices. The person asked for them to go.
+  clearNotices: () => ipcRenderer.invoke('notices-clear'),
 });

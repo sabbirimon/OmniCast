@@ -68,8 +68,28 @@ const showDesktopMode = (() => {
   }
 
   // The words for a phone that cannot run the desktop mode.
+  //
+  // The reason comes from the main process, so the sentence the person reads
+  // is the same one the popup shows, and it names the phone.
   function unsupportedText() {
-    return 'This phone is older than Android 10, so it has no desktop mode. The phone screen is still mirrored as usual.';
+    return missingFeature()?.reason
+      || 'This phone is older than Android 10, so it has no desktop mode. The phone screen is still mirrored as usual.';
+  }
+
+  // What this phone cannot do.
+  function missingFeature() {
+    return state.phones?.find((item) => item.key === target?.key)?.missing?.desktopMode || null;
+  }
+
+  // Tell the person that this phone cannot open the desktop mode.
+  //
+  // The button is not greyed out. It says why, so the person is told what is
+  // missing instead of finding a button that does nothing.
+  function warnUnsupported() {
+    const feature = missingFeature();
+    if (!feature) return false;
+    window.omniPopup?.show(feature.reason, 'caution', feature.detail || '');
+    return true;
   }
 
   function controls() {
@@ -80,8 +100,11 @@ const showDesktopMode = (() => {
     const sessions = state.sessions || [];
     const open = sessions.find(item => item.key === target.key && item.kind === target.kind && item.desktop);
     const main = sessions.find(item => item.key === target.key && item.kind === target.kind && !item.desktop);
-    openButton.disabled = busy || !online || !mode.supported || Boolean(open);
-    toggleButton.disabled = busy || !online || !mode.supported;
+    // A phone that is too old for the desktop mode does not get a grey
+    // button. The button stays ready to be pressed, and the press says why
+    // the phone cannot do it.
+    openButton.disabled = busy || !online || Boolean(open);
+    toggleButton.disabled = busy || !online;
     toggleButton.textContent = mode.enabled ? 'Turn desktop mode off' : 'Turn desktop mode on';
     options.hidden = !mode.supported;
     if (!mode.supported) {
@@ -103,6 +126,9 @@ const showDesktopMode = (() => {
 
   async function perform(action) {
     if (!target || busy || !displayRouteMatches(target)) return;
+    // A phone that is too old for the desktop mode says so, rather than
+    // refusing in silence.
+    if ((action === 'open' || action === 'toggle') && !mode.supported && warnUnsupported()) return;
     const pending = target;
     busy = true;
     controls();

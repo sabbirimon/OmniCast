@@ -114,6 +114,26 @@ dialog{padding:21px;width:min(440px,calc(100vw - 40px));border:1px solid #405b63
 .popup-close:hover{opacity:1;background:#ffffff14}
 @keyframes popup-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.popup{animation:none}.popup.closing{transition:none}}
+/* The name of the phone a message is about, as a tag above the text.
+   A person can have several phones connected, so a message that does not
+   say which phone it was is a message they cannot act on. */
+.popup-tag{display:inline-block;margin-bottom:4px;padding:2px 7px;border-radius:999px;background:#0004;font-size:11px;font-weight:650;letter-spacing:.01em}
+/* The list of notifications. The popups come and go, so the list keeps what
+   was said, and a message that was missed when it arrived is still readable. */
+.notifications{border-top:1px solid var(--line);padding-top:11px;font-size:12px}
+.notifications[hidden]{display:none}
+.notifications-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
+.notifications-head h2{font-size:12px;letter-spacing:.01em;text-transform:uppercase;color:var(--muted)}
+.notifications-list{display:grid;gap:6px;max-height:240px;overflow:auto}
+.notice-row{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:7px;align-items:baseline;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:#152229;line-height:1.4}
+.notice-row time{color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.notice-row-body{display:grid;gap:2px;min-width:0}
+.notice-row-body b{font-size:12px}
+.notice-row-body small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.notice-row-error{border-color:#6b4149;background:#2a1c20}
+.notice-row-caution{border-color:#7a6234;background:#2a2418}
+.notice-row-success{border-color:#3d6656;background:#16291f}
+.notice-tag{padding:2px 7px;border-radius:999px;background:#ffffff12;font-size:10px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px}
 @media(max-width:830px){.topbar{padding:0 16px;gap:7px}.topbar .button{padding:8px}.tab{padding:8px 9px}.page#devices{grid-template-columns:235px minmax(0,1fr)}.device-sidebar{padding:18px 12px}.device-detail{padding:18px 15px}.detail-top{flex-wrap:wrap}.steps{gap:7px}}
 @media(prefers-reduced-motion:no-preference){button{transition:background-color .15s,border-color .15s,opacity .15s}}
 .topbar{position:sticky;top:0;z-index:2}.options label.checkbox,dialog label.checkbox{display:flex;gap:7px}

@@ -104,9 +104,12 @@ const pendingSessions = new Set();
 // A failure is a popup that stays on the screen until it is closed, because a
 // message that fades away is a message nobody reads. A success is a popup
 // that fades on its own.
-function showNotice(message, kind = 'info', detail = '') {
+//
+// The tag names the phone the message is about, so a person with several
+// phones connected knows which one it was.
+function showNotice(message, kind = 'info', detail = '', tag = '') {
   const popup = window.omniPopup;
-  if (popup?.show) return popup.show(message, kind, detail);
+  if (popup?.show) return popup.show(message, kind, detail, tag);
   // The popup module is not there yet, so the old line is used instead.
   const element = $('notice');
   if (!element) return;
@@ -123,6 +126,30 @@ function showNotice(message, kind = 'info', detail = '') {
 // say so rather than doing nothing.
 function showUnsupported(message, detail = '') {
   showNotice(message, 'caution', detail);
+}
+
+// What this phone cannot do.
+//
+// The main process publishes the answer, so the page does not have to know
+// the Android versions itself, and the two cannot disagree. A button for a
+// function the phone lacks stays enabled, and the person who presses it is
+// told why, in a popup that says what is missing and what to do instead.
+function missingFeature(phone, id) {
+  return phone?.missing?.[id] || null;
+}
+
+// Tell the person that this phone cannot do what the button asks for.
+//
+// The popup carries the name of the phone, the reason and the technical line
+// under it, so the person learns *which* phone cannot do it and *why*.
+//
+// The message is built by the main process, which knows the phone, so every
+// warning says the same thing about the same phone.
+function warnUnsupported(phone, id) {
+  const feature = missingFeature(phone, id);
+  if (!feature) return false;
+  showUnsupported(feature.reason, feature.detail || '');
+  return true;
 }
 
 // Send a request to the main process and show what happened.
@@ -481,6 +508,37 @@ function renderConnectionBanner() {
   if (label) {
     label.textContent = count + (count === 1 ? ' connection problem' : ' connection problems');
   }
+}
+
+// The notifications of the app.
+//
+// A notification says what happened, and it names the phone it was about, so
+// a person with several phones connected knows which one it was.
+//
+// The popups come and go, so the list is here as well: a notification the
+// person did not see when it arrived is still readable.
+function renderNotifications() {
+  const panel = $('notifications');
+  if (!panel) return;
+  const list = state.notices || [];
+  panel.hidden = !list.length;
+  const box = $('notifications-list');
+  if (!box) return;
+  if (!list.length) {
+    box.replaceChildren();
+    return;
+  }
+  box.innerHTML = list.map((entry) => {
+    const phone = entry.phone
+      ? '<span class="notice-tag" title="The phone this is about">' + esc(entry.phone) + '</span>'
+      : '';
+    const title = entry.title ? '<b>' + esc(entry.title) + '</b>' : '';
+    const detail = entry.detail ? '<small>' + esc(entry.detail) + '</small>' : '';
+    return '<div class="notice-row notice-row-' + esc(entry.kind) + '">'
+      + '<time>' + esc(new Date(entry.time).toLocaleTimeString()) + '</time>'
+      + phone + '<span class="notice-row-body">' + title
+      + '<span>' + esc(entry.message) + '</span>' + detail + '</span></div>';
+  }).join('');
 }
 
 // The engine the app is using.
@@ -1683,7 +1741,11 @@ function renderDetail() {
     + '<button type="button" class="button secondary" data-action="externalDisplay"' + disabled + '>External display</button>'
     // The button says what it does next, so the user can tell from the label
     // whether the desktop mode is already open.
-    + '<button type="button" class="button secondary" data-action="desktopMode"' + disabled
+    //
+    // The button is not greyed out when the phone is too old for the desktop
+    // mode: it stays ready to be pressed, and the press says why the phone
+    // cannot do it. A grey button says "no" without saying why.
+    + '<button type="button" class="button secondary" data-action="desktopMode" data-feature="desktopMode"' + disabled
     + ' aria-pressed="' + (desktopSession ? 'true' : 'false') + '">'
     + (desktopSession ? 'Close desktop mode' : 'Desktop mode') + '</button>'
     + '<button type="button" class="button secondary" data-action="checkDisplay"' + disabled + '>Check screen</button>'
@@ -2318,6 +2380,7 @@ function applyState(next) {
   renderLogs();
   renderConnectionBanner();
   renderEngineState();
+  renderNotifications();
   renderDownloads();
   updateNotificationView();
   document.dispatchEvent(new Event('omni-selection'));
@@ -2488,6 +2551,12 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (button.id === 'recording') return invoke(window.omni.reveal());
+  // Clear the list of notifications. The person asked for them to go.
+  if (button.id === 'notifications-clear') {
+    const result = await invoke(window.omni.clearNotices());
+    if (result) applyState(result.result);
+    return;
+  }
   const { phone, route } = current();
   if (button.dataset.power) {
     const loader = state.bootDevices?.fastboot.find(link => link.serial === button.dataset.loader);
@@ -2515,6 +2584,10 @@ document.addEventListener('click', async (event) => {
     return;
   }
   const action = button.dataset.action;
+  // A button for a function this phone does not have says so, rather than
+  // doing nothing. The button is not greyed out, so the person who presses
+  // it is told what is missing and what to do instead.
+  if (button.dataset.feature && phone && warnUnsupported(phone, button.dataset.feature)) return;
   if (action === 'externalDisplay' && phone && route) return showExternalDisplay(phone, route);
   if (action === 'desktopMode' && phone && route) {
     // The button closes the desktop mode when it is already open, so the
@@ -2957,7 +3030,7 @@ document.addEventListener('omni-selection', nativeHint.refresh);
 document.addEventListener('visibilitychange', nativeHint.refresh);
 setInterval(nativeHint.refresh, 2000);
 window.omni.onState(applyState);
-window.omni.onNotice(({ message, kind }) => showNotice(message, kind));
+window.omni.onNotice((entry) => showNotice(entry.message, entry.kind, entry.detail || '', entry.phone || ''));
 renderDetail();
 invoke(window.omni.state()).then((result) => { if (result) applyState(result.result); });
 

@@ -37,6 +37,11 @@ const { DIAL_KEYS, KEYS, MODIFIERS, modifierBits, metaState } = require('./keyma
 const { LAYERS: KEYBOARD_LAYERS, layout: keyboardLayout } = require('./virtual-keyboard.cjs');
 const { defaults, normalizePreferences } = require('./preferences.cjs');
 const { kindFor, unsupported } = require('./unsupported.cjs');
+// What a phone is able to do. The page asks this, so a button for a
+// function the phone lacks stays enabled and says why when it is pressed.
+const featureSupport = require('./feature-support.cjs');
+// The notifications of the app. Each one names the phone it was about.
+const notices = require('./notices.cjs');
 const { isFailure, REPORT_CATEGORIES, rules: logRules } = require('./log-view.cjs');
 const {
   AUDIO_ROUTE_HINTS,
@@ -243,6 +248,12 @@ const failures = [];
 // page never has to guess whether a line of the log is about the connection
 // or about the app.
 const connectionProblems = [];
+// The recent notices of the app.
+//
+// A notice is something that happened and that the person may not have been
+// looking at when it did. They are kept in a short list, so a notice they
+// missed is still readable, and each one names the phone it was about.
+let notices_ = [];
 const photoAttempts = new Set();
 let modelIndex = new Map();
 const notificationFeeds = new Map();
@@ -385,8 +396,62 @@ function saveSettings(changes) {
   return settings;
 }
 
-function sendNotice(message, kind = 'info') {
-  if (window && !window.isDestroyed()) window.webContents.send('notice', { message, kind });
+// The phone of a session.
+//
+// A notice about a session names the phone, so a person with several phones
+// connected knows which one the notice is about.
+function phoneOf(session) {
+  if (!session) return null;
+  return phoneForKey(session.key);
+}
+
+// The phone of a connection.
+//
+// A notice about a connection names the phone, so a person with several
+// phones connected knows which one the notice is about.
+function phoneOfTarget(target) {
+  if (!target) return null;
+  return phoneForKey(target.key);
+}
+
+// The phone behind a key, with the name and the model that are shown.
+//
+// The phone is the grouped shape: it carries the name the person gave the
+// phone, the model the phone reports, and every connection it has. A notice
+// that names it says both the name and the model, so a person with several
+// phones connected knows which one it was about.
+function phoneForKey(key) {
+  if (!key) return null;
+  const phone = groupDevices(connections, saved).find((item) => item.key === key);
+  if (!phone) return null;
+  const route = phone.connections.find((item) => item.state === 'device') || phone.connections[0];
+  if (!route) return null;
+  const model = phoneProfile(phone);
+  return {
+    key: phone.key,
+    name: phone.name || phone.title || phone.model || '',
+    title: model.title || phone.title || phone.model || '',
+    model: route.model || phone.model || model.model || '',
+    manufacturer: phone.manufacturer || route.manufacturer || '',
+  };
+}
+
+// Say that something happened.
+//
+// The notice is kept in the list of recent notices, so a notice the person
+// missed is still readable. A failure and a caution also come up as a popup,
+// because they are the ones a person has to act on.
+//
+// A notice about a phone carries the name of the phone and its model, so a
+// person with several phones connected knows which one it was about.
+function sendNotice(message, kind = 'info', phone = null, detail = '') {
+  const entry = notices.notice({ message, kind, phone, detail });
+  notices_ = notices.add(notices_, entry);
+  if (notices.worthPopup(entry) && window && !window.isDestroyed()) {
+    window.webContents.send('notice', entry);
+  }
+  publish();
+  return entry;
 }
 
 // The biometric that opens the app.
@@ -481,7 +546,10 @@ function log(type, message) {
 //
 // The event is written as well, so the ordinary event list still says what
 // the app did.
-function logConnection(problem, state = '', detail = '') {
+//
+// The problem is also a notice, so it is in the list of recent notices and
+// says which phone it was about.
+function logConnection(problem, state = '', detail = '', phone = null) {
   const help = connectionHelp(problem, state);
   const text = String(problem || '').trim();
   const entry = {
@@ -500,6 +568,22 @@ function logConnection(problem, state = '', detail = '') {
   connectionProblems.unshift(entry);
   if (connectionProblems.length > 40) connectionProblems.pop();
   log('Connection', (text || help.title) + (entry.detail ? ' · ' + entry.detail : ''));
+  // The notice names the phone, so a person with several phones connected
+  // knows which one the trouble is about. The name is the tag of the entry,
+  // so the message itself does not say it a second time.
+  //
+  // A trouble with a connection is something the person has to act on, so it
+  // comes up as a popup and not only as a line in the list.
+  const kind = entry.kind === 'caution' ? 'caution' : 'error';
+  const notice = notices.notice({
+    kind,
+    message: text || help.title,
+    title: entry.title,
+    detail: entry.solution || entry.detail,
+    phone,
+  });
+  notices_ = notices.add(notices_, notice);
+  if (window && !window.isDestroyed()) window.webContents.send('notice', notice);
   publish();
   return entry;
 }
@@ -515,7 +599,11 @@ function logQuiet(problem, detail = '') {
   if (!text) return null;
   if (isConnectionProblem(text)) return logConnection(text, '', detail);
   log('Error', text + (detail ? ' · ' + detail : ''));
-  publish();
+  // A failure the app found on its own is a failure the person has to know
+  // about, so it is in the list of recent notices as well as in the Logs
+  // page. It comes up as a popup, because it is the kind of thing that is
+  // missed when it is only a line in a list.
+  sendNotice(text, 'error', null, detail);
   return null;
 }
 
@@ -748,6 +836,18 @@ function loadCatalogPhotos() {
   }
 }
 
+// The Android version of a phone.
+//
+// A phone can have more than one connection, and they are all the same phone,
+// so the version is the one of the connection that is in use, and the newest
+// one the app knows of otherwise. A phone whose version is not known has a
+// version of 0, and a phone of an unknown version is not refused any
+// function: the app does not know that the function is missing.
+function phoneSdk(phone) {
+  const versions = (phone?.connections || []).map((connection) => Number(connection.sdk) || 0).filter(Boolean);
+  return versions.length ? Math.max(...versions) : 0;
+}
+
 function snapshot() {
   return {
     phones: groupDevices(connections, saved).map((phone) => {
@@ -758,10 +858,26 @@ function snapshot() {
         try { attribution = JSON.parse(fs.readFileSync(photoPath(catalog) + '.json', 'utf8')); }
         catch { /* Manufacturer photos and pre-existing uploads need no Commons credit. */ }
       }
+      // What this phone cannot do. The buttons for these functions stay
+      // enabled, and the page says why when the button is pressed, so the
+      // person is told what is missing instead of finding a grey button.
+      //
+      // The warning names the phone, because a person can have several
+      // phones connected at the same time and has to know which one is
+      // meant.
+      const shown = { ...phone, title: model.title, model: model.model || phone.model };
+      const missing = {};
+      for (const feature of featureSupport.missing(phoneSdk(phone))) {
+        missing[feature.id] = {
+          ...feature,
+          reason: featureSupport.warningMessage(shown, feature),
+        };
+      }
       return {
         ...phone, title: model.title, style: model.style, brand: model.brand, retailBrand: model.retailBrand,
         brandLogo: logo(model.brand, phone.manufacturer), catalogPhoto: model.catalogPhoto, attribution,
         photo: image ? '/photos/' + image : '',
+        missing,
         connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => ({ ...connection, powerActions: power.actionsFor(connection.state) })),
       };
     }),
@@ -872,6 +988,9 @@ function snapshot() {
     // shows them in their own panel, so a trouble of the connection is never
     // mixed up with a fault in the app.
     connectionProblems,
+    // The recent notices of the app. Each one names the phone it was about,
+    // so a person with several phones connected knows which one it was.
+    notices: notices_,
     // The themes the page offers, and the choices of each one. The page
     // cannot require() the module, so the list is published here and the
     // page reads it from here: the dropdown and the module cannot disagree.
@@ -1160,7 +1279,7 @@ async function discover() {
           ...profile(model, { ...info, device: info?.codename }, modelIndex), sdk: info?.sdk || 0 };
       }));
       const liveLinks = new Map(groupDevices(connections, []).flatMap((phone) => phone.connections.map((connection) => [
-        phone.key + '|' + connection.kind, { title: phone.title, kind: connection.kind, state: connection.state },
+        phone.key + '|' + connection.kind, { key: phone.key, title: phone.title, kind: connection.kind, state: connection.state },
       ])));
       for (const [id, link] of knownLinks) if (!liveLinks.has(id)) log('Disconnected', link.title + ' · ' + transportName(link.kind));
       for (const [id, link] of liveLinks) {
@@ -1170,8 +1289,20 @@ async function discover() {
         // Logs page with the solution rather than to a popup: nobody asked
         // for it, and a popup that arrives on its own interrupts whatever
         // the person was doing.
-        if (link.state === 'device') log('Connection', link.title + ' · ' + transportName(link.kind) + ' · ' + link.state);
-        else logConnection(link.title + ' · ' + transportName(link.kind) + ' · ' + link.state, link.state);
+        //
+        // Both are notices, so the person can see at once which phone
+        // connected and which one did not.
+        // The notice names the phone and its model, so the phone is taken
+        // through the same helper the other notices use.
+        const phone = phoneForKey(link.key);
+        if (link.state === 'device') {
+          log('Connection', link.title + ' · ' + transportName(link.kind) + ' · ' + link.state);
+          // The message does not name the phone: the tag carries the name and
+          // the model, and saying it twice reads like a stutter.
+          sendNotice('Connected over ' + transportName(link.kind) + '.', 'info', phone);
+        } else {
+          logConnection(link.title + ' · ' + transportName(link.kind) + ' · ' + link.state, link.state, '', phone);
+        }
       }
       knownLinks = liveLinks;
       for (const link of connections) {
@@ -1697,8 +1828,8 @@ async function finishSession(session, result) {
     try {
       const media = await callManager.finish(session, result);
       if (media) lastRecording = media;
-      sendNotice(media ? 'Call capture saved. Review audio in the call library.' : 'Call capture failed. Open the call library for details.', media ? 'success' : 'error');
-    } catch (e) { sendNotice('Call media remains in ' + session.callEntry.directory + '. Metadata could not be finalized. ' + e.message, 'error'); }
+      sendNotice(media ? 'Call capture saved. Review audio in the call library.' : 'Call capture failed. Open the call library for details.', media ? 'success' : 'error', phoneOf(session));
+    } catch (e) { sendNotice('Call media remains in ' + session.callEntry.directory + '. Metadata could not be finalized. ' + e.message, 'error', phoneOf(session)); }
   } else if (session.options.record) {
     session.finalizing = true;
     publish();
@@ -1724,18 +1855,22 @@ async function finishSession(session, result) {
       lastRecording = session.options.record;
       try { fs.rmSync(session.recordDirectory, { recursive: true }); } catch { /* The recording was already saved. */ }
       log('Recording', session.name + ' · recording saved');
-      sendNotice('Saved ' + path.basename(lastRecording), 'success');
+      sendNotice('Saved ' + path.basename(lastRecording), 'success', phoneOf(session));
     } catch (error) {
       log('Error', session.name + ' · recording could not be finalized');
       const where = session.recordDirectory ? ' Source files: ' + session.recordDirectory : '';
       const detail = error.code === 'ENOENT' && reported ? reported : error.message;
-      sendNotice('Could not finish the recording. ' + detail + where, 'error');
+      sendNotice('Could not finish the recording. ' + detail + where, 'error', phoneOf(session));
     }
   } else if (unexpected) {
     // The mirror dropped. This is a trouble of the connection rather than a
     // fault in the app, so it goes to the Logs page with the solution and
     // does not raise a popup.
-    logConnection(session.name + ' · ' + (reported || 'The mirror disconnected.'), '', reported || '');
+    //
+    // The notice names the phone, so a person with several phones connected
+    // knows which one dropped.
+    const phone = connections.find((device) => device.key === session.key);
+    logConnection(session.name + ' · ' + (reported || 'The mirror disconnected.'), '', reported || '', phone);
   }
   sessions.delete(session.id);
   publish();
@@ -1787,7 +1922,7 @@ async function recoverSession(session) {
     recoveries.delete(session.id);
     try {
       await startSession(session.key, route.kind, { ...session.options, retryCount: attempt + 1 });
-      sendNotice(session.name + ' reconnected over ' + transportName(route.kind) + '.');
+      sendNotice('Reconnected over ' + transportName(route.kind) + '.', 'info', phoneOf(session));
       log('Recovery', session.name + ' · reconnected over ' + transportName(route.kind));
       publish();
       return;
@@ -1888,7 +2023,7 @@ async function enableDesktopMode(target) {
     await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
   }
   log('Desktop', 'The desktop mode was turned on. The phone restarts for it to take effect.');
-  sendNotice('The desktop mode is on. The phone restarts now.');
+  sendNotice('The desktop mode is on. The phone restarts now.', 'info', phoneOfTarget(target));
   await adb([...adbTarget(target), 'shell', 'am', 'broadcast', '-a', 'android.intent.action.REBOOT']).catch(() => {});
 }
 
@@ -1901,7 +2036,7 @@ async function disableDesktopMode(target) {
     await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
   }
   log('Desktop', 'The desktop mode was turned off. The phone restarts for it to take effect.');
-  sendNotice('The desktop mode is off. The phone restarts now.');
+  sendNotice('The desktop mode is off. The phone restarts now.', 'info', phoneOfTarget(target));
   await adb([...adbTarget(target), 'shell', 'am', 'broadcast', '-a', 'android.intent.action.REBOOT']).catch(() => {});
 }
 
@@ -1962,7 +2097,7 @@ async function startSession(key, kind, request) {
   // mirror is never silent because of a choice it cannot honour.
   const route = routeForPhone(audioRoute, target.sdk);
   if (route !== audioRoute && audioRoute === 'device+pc') {
-    sendNotice('This phone is older than Android 13, so the sound stays on the phone.');
+    sendNotice('This phone is older than Android 13, so the sound stays on the phone.', 'caution', phoneOfTarget(target));
   }
   const audioOnly = request.record === 'audio';
   // The capture section names its own sources, and a capture that asks for a
@@ -1982,7 +2117,7 @@ async function startSession(key, kind, request) {
   // of a desktop.
   if (desktop) {
     if (!supportsDesktopMode(target.sdk)) {
-      throw unsupported('This phone is older than Android 10, so it has no desktop mode.');
+      throw unsupported(featureSupport.reasonFor(target.sdk, 'desktopMode'));
     }
     if (audioOnly || captureAudioOnly || camera) throw new Error('The desktop mode shows a screen, not a camera or an audio source.');
     if (request.externalDisplay) throw new Error('The desktop mode opens its own window.');
@@ -2004,10 +2139,18 @@ async function startSession(key, kind, request) {
     && /^\/dev\/video\d{1,3}$/.test(request.webcam) ? request.webcam : '';
   if (request.webcam && !webcam) throw new Error('Choose a Linux loopback device such as /dev/video2. Flex displays need a fixed-size source to use a webcam sink.');
   if ((audioOnly || captureAudioOnly) && audio === 'off') throw new Error('Choose an audio source for an audio-only recording.');
-  if (audio !== 'off' && target.sdk > 0 && target.sdk < 30) throw new Error('Audio forwarding needs Android 11 or later.');
-  if (camera && target.sdk > 0 && target.sdk < 31) throw new Error('Camera mirroring needs Android 12 or later.');
+  // A phone that is too old for what was asked for says so in a caution, and
+  // not as a failure: the person is told what the phone cannot do.
+  if (audio !== 'off' && !featureSupport.supports(target.sdk, 'audioForwarding')) {
+    throw unsupported(featureSupport.reasonFor(target.sdk, 'audioForwarding'));
+  }
+  if (camera && !featureSupport.supports(target.sdk, 'cameraMirror')) {
+    throw unsupported(featureSupport.reasonFor(target.sdk, 'cameraMirror'));
+  }
   if (audio === 'both' && !recording) throw new Error('Choose screen or audio recording to mix media and microphone.');
-  if (audio === 'voip' && target.sdk < 34) throw new Error('App-call voice loopback requires Android 14 or later. Choose another available source on this phone.');
+  if (audio === 'voip' && !featureSupport.supports(target.sdk, 'appCallAudio')) {
+    throw unsupported(featureSupport.reasonFor(target.sdk, 'appCallAudio'));
+  }
   const ffmpeg = ['both','voip'].includes(audio) ? localFFmpeg() : null;
   if (audio === 'both' && !ffmpeg) throw new Error('Install FFmpeg and reopen OmniCast to mix phone audio with its microphone.');
   const external = request.externalDisplay;
@@ -2070,7 +2213,7 @@ async function startSession(key, kind, request) {
           await adb([...adbTarget(target), 'shell', ...command]).catch(() => {});
         }
         session.options.desktopReboot = true;
-        sendNotice('The desktop mode was turned on. Restart the phone for it to take effect, then open it again.', 'error');
+        sendNotice('The desktop mode was turned on. Restart the phone for it to take effect, then open it again.', 'error', phoneOfTarget(target));
       }
     }
     const primary = { ...session.options };
@@ -2119,7 +2262,7 @@ async function startSession(key, kind, request) {
           session.stopping = true;
           session.mirror?.stop();
           session.mic?.stop();
-          sendNotice(session.options.captureWarning, 'error');
+          sendNotice(session.options.captureWarning, 'error', phoneOf(session));
           publish();
         }).catch(error => {
           session.farResult = { code: -1, output: error.message };
@@ -2184,7 +2327,7 @@ async function startSession(key, kind, request) {
             if (allowed !== null && session.uhidAllowed !== allowed) {
               session.uhidAllowed = allowed;
               if (!allowed) {
-                sendNotice('This phone does not allow a gamepad. The controller is not forwarded to it.', 'caution');
+                sendNotice('This phone does not allow a gamepad. The controller is not forwarded to it.', 'caution', phoneOf(session));
               }
               publish();
             }
@@ -2207,7 +2350,7 @@ async function startSession(key, kind, request) {
     session.mirror = childMirror([
       ...mirrorArgs(target.serial, name + (primary.externalDisplay ? ' · ' + primary.externalDisplay.name : '')
         + (desktop ? ' · Desktop mode' : '') + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
-    ], { disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution'), deviceKey: audioOnly ? undefined : key,
+    ], { disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
       displayTarget: external == null && !audioOnly && !camera && !virtualDisplay ? target : undefined,
       relay: session.relay,
       stream: streamSettings,
@@ -2216,7 +2359,7 @@ async function startSession(key, kind, request) {
       onDisplay: desktop ? displayId => {
         launchDesktopApp(target, primary.startApp, displayId).catch(error => {
           session.options.captureWarning = error.message;
-          sendNotice(error.message, 'error');
+          sendNotice(error.message, 'error', phoneOfTarget(target));
           publish();
         });
       } : undefined,
@@ -2227,7 +2370,7 @@ async function startSession(key, kind, request) {
         if (session.callEntry && !session.ending) {
           session.callEntry.recordingReadyAt = new Date().toISOString();
           session.callEntry.status = 'recording';
-          callManager.save(session.callEntry).catch(e => sendNotice('Capture is running. Metadata save failed. ' + e.message, 'error'));
+          callManager.save(session.callEntry).catch(e => sendNotice('Capture is running. Metadata save failed. ' + e.message, 'error', phoneOf(session)));
         }
         publish();
       } : undefined,
@@ -2238,7 +2381,7 @@ async function startSession(key, kind, request) {
       session.stopping = true;
       session.mirror?.stop();
       session.far?.stop();
-      sendNotice(session.options.captureWarning, 'error');
+      sendNotice(session.options.captureWarning, 'error', phoneOf(session));
       publish();
     }, 30000);
     if (audio === 'both') {
@@ -3223,6 +3366,12 @@ if (isTheOnlyInstance) {
     handle('hdmi-record-chunk', hdmiRecorder.append);
     handle('hdmi-record-finish', (id, save) => hdmiRecorder.finish(id, save === true));
     handle('state', discover);
+    // Clear the list of recent notices. The person asked for them to go.
+    handle('notices-clear', () => {
+      notices_ = [];
+      publish();
+      return true;
+    });
     handle('restart-usb', () => {
       if (usbRestart) return usbRestart;
       usbRestart = (async () => {
@@ -3339,7 +3488,9 @@ if (isTheOnlyInstance) {
     handle('desktop-mode-toggle', async (key, kind, on) => {
       const target = requireDevice(key, kind);
       if (!supportsDesktopMode(target.sdk)) {
-        throw new Error('This phone is older than Android 10, so it has no desktop mode.');
+        // The phone is too old, so this is a caution and not a failure: the
+        // popup says what the phone cannot do.
+        throw unsupported(featureSupport.reasonFor(target.sdk, 'desktopMode'));
       }
       if (on) await enableDesktopMode(target);
       else await disableDesktopMode(target);

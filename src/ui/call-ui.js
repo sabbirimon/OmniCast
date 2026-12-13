@@ -29,7 +29,10 @@
     const r = target();
     const active = state.sessions.find(s => s.key === r?.key && s.kind === r?.kind);
     const unsupportedVoip = $('call-audio').value === 'voip' && r?.sdk < 34;
-    $('call-start').disabled = unsupportedVoip || opening || !r || Boolean(active) || ($('call-mode').value === 'audio' && $('call-audio').value === 'off') ||
+    // The button is not greyed out when the phone is too old for an app call.
+    // It stays ready to be pressed, and the press says why the phone cannot
+    // do it, in a popup that carries the reason and the way out of it.
+    $('call-start').disabled = opening || !r || Boolean(active) || ($('call-mode').value === 'audio' && $('call-audio').value === 'off') ||
       ($('call-audio').value === 'both' && !state.canMix);
     $('call-detect').disabled = !r;
     $('call-status').textContent = opening ? 'Starting capture…' : unsupportedVoip ? 'App-call loopback needs Android 14+. Choose another source for this phone.' : active ? (active.finalizing ? 'Saving capture…' : active.callCapture ? (active.recordingReady ? 'Call capture active · use Stop & save above.' : 'Starting the screen/audio recorder…') : 'This connection has a session open. Stop it before starting call capture.') :
@@ -58,6 +61,13 @@
     event.preventDefault();
     const r = target();
     if (!r || opening) return;
+    // A phone that is too old for an app call says so in a popup, rather
+    // than the button doing nothing when it is pressed.
+    if ($('call-audio').value === 'voip' && r.sdk < 34) {
+      const feature = state.phones.find(p => p.key === r.key)?.missing?.appCallAudio;
+      showNotice(feature?.reason || 'App-call loopback needs Android 14+. Choose another source for this phone.', 'caution', feature?.detail || '');
+      return;
+    }
     opening = true;
     updateControls();
     const details = { type: $('call-type').value, app: $('call-app').value, package: $('call-package').value,
