@@ -155,8 +155,8 @@ send_frame(struct sc_omnicast_relay *relay, const void *data, size_t len) {
     sc_write32be(header, (uint32_t) len);
 
     sc_mutex_lock(&relay->mutex);
-    bool ok = net_send_all(relay->socket, header, sizeof(header))
-              && net_send_all(relay->socket, data, len);
+    bool ok = net_send_all(relay->socket, header, sizeof(header)) == (ssize_t) sizeof(header)
+              && net_send_all(relay->socket, data, len) == (ssize_t) len;
     sc_mutex_unlock(&relay->mutex);
 
     return ok;
@@ -228,9 +228,11 @@ sc_omnicast_relay_start(struct sc_omnicast_relay *relay,
     assert(port > 0 && port <= 65535);
 
     memset(relay, 0, sizeof(*relay));
+    relay->socket = SC_SOCKET_NONE;
+    atomic_init(&relay->stopped, false);
 
     sc_socket socket = net_socket();
-    if (!socket) {
+    if (socket == SC_SOCKET_NONE) {
         LOGE("Could not create the relay socket");
         return false;
     }
@@ -280,7 +282,7 @@ sc_omnicast_relay_stop(struct sc_omnicast_relay *relay) {
 
     relay->stopped = true;
 
-    if (relay->socket) {
+    if (relay->socket != SC_SOCKET_NONE) {
         // Unblock the reader thread, then wait for it to finish.
         net_interrupt(relay->socket);
     }
@@ -290,9 +292,9 @@ sc_omnicast_relay_stop(struct sc_omnicast_relay *relay) {
         sc_thread_join(&relay->thread, &status);
     }
 
-    if (relay->socket) {
+    if (relay->socket != SC_SOCKET_NONE) {
         net_close(relay->socket);
-        relay->socket = NULL;
+        relay->socket = SC_SOCKET_NONE;
     }
 
     sc_mutex_destroy(&relay->mutex);

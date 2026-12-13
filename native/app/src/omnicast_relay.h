@@ -6,6 +6,7 @@
 #include "common.h"
 
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "controller.h"
@@ -47,7 +48,7 @@ struct sc_omnicast_relay {
     // The OmniCast virtual keyboard, which handles the key extension.
     struct sc_omnicast_keyboard *keyboard;
 
-    bool stopped;
+    atomic_bool stopped;
 };
 
 /**
