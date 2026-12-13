@@ -192,6 +192,10 @@ if [[ "$platform" == darwin-* ]]; then
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   mv "$tools/omnicast-mirror" "$bundle/Contents/MacOS/omnicast-mirror"
   cp "$root/assets/omnicast.icns" "$bundle/Contents/Resources/omnicast.icns"
+  # The version of the bundle is the version of the app, read from the
+  # package file, so that the mirror window can never say a version that is
+  # a release behind the rest of the app.
+  app_version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$root/package.json','utf8')).version)")
   cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -202,8 +206,8 @@ if [[ "$platform" == darwin-* ]]; then
   <key>CFBundleExecutable</key><string>omnicast-mirror</string>
   <key>CFBundleIconFile</key><string>omnicast.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.1.4</string>
-  <key>CFBundleVersion</key><string>2.1.4</string>
+  <key>CFBundleShortVersionString</key><string>$app_version</string>
+  <key>CFBundleVersion</key><string>$app_version</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

@@ -76,7 +76,7 @@ app.whenReady().then(() => {
     return;
   }
 
-  const bundle = dockBundle(client, mark, phonePicture());
+  const bundle = dockBundle(client, mark, phonePicture(), 'check');
   report(Boolean(bundle), 'the bundle of the mirror is made');
   if (!bundle) {
     exitWith(1);

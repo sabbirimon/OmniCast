@@ -7,6 +7,21 @@ const { execFileSync } = require('node:child_process');
 
 const { ICON_SIZES, icnsFile: writeIcns } = require('./icns.cjs');
 
+// The version of the app.
+//
+// The bundle of the mirror says what version it is, so that a person who
+// looks at the mirror window can tell which build it came from. It is read
+// from the package file, so that it cannot be a version that is one release
+// behind the rest of the app.
+const appVersion = (() => {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    return String(manifest.version || '').trim() || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
+
 // The mark that the mirror window wears in the dock.
 //
 // The window of a mirror belongs to the native client, which is an
@@ -109,17 +124,28 @@ function icnsFile(png) {
 /**
  * A bundle of the mirror client that wears the picture of the phone.
  *
+ * The folder is not a fresh temporary one every time. The computer groups
+ * the mirror windows by the bundle they run out of, and a bundle that is at
+ * a new path every time is a new application to the computer until it is
+ * told otherwise. So the folder is named after the phone, and the same phone
+ * always uses the same folder — the phone screen and the desktop mode of
+ * that phone run out of one bundle, and the computer shows one mark for
+ * both of them.
+ *
  * @param {string} client the path of the client inside its own bundle
  * @param {Buffer} icns the mark of the bundle
+ * @param {string} key the key of the phone, which names the folder
  * @return {string} the path of the bundle, or nothing when it cannot be made
  */
-function phoneBundle(client, icns) {
+function phoneBundle(client, icns, key) {
   try {
     const marker = '.app' + path.sep + 'Contents' + path.sep + 'MacOS' + path.sep;
     const at = client.indexOf(marker);
     if (at === -1) return undefined;
-    const source = path.dirname(client.slice(0, at + '.app'.length));
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-dock-'));
+    // The name of the folder is made of things that cannot be a path, so a
+    // phone cannot be put outside the folder it belongs to.
+    const name = String(key || 'phone').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 60) || 'phone';
+    const folder = path.join(os.tmpdir(), 'omnicast-dock', name);
     const bundle = path.join(folder, 'OmniCast Mirror.app');
     const contents = path.join(bundle, 'Contents');
     const macos = path.join(contents, 'MacOS');
@@ -143,8 +169,8 @@ function phoneBundle(client, icns) {
       '  <key>CFBundleExecutable</key><string>omnicast-mirror</string>',
       '  <key>CFBundleIconFile</key><string>omnicast.icns</string>',
       '  <key>CFBundlePackageType</key><string>APPL</string>',
-      '  <key>CFBundleShortVersionString</key><string>2.1.4</string>',
-      '  <key>CFBundleVersion</key><string>2.1.4</string>',
+      '  <key>CFBundleShortVersionString</key><string>' + appVersion + '</string>',
+      '  <key>CFBundleVersion</key><string>' + appVersion + '</string>',
       '  <key>NSHighResolutionCapable</key><true/>',
       '</dict></plist>',
     ].join('\n'));
@@ -166,16 +192,17 @@ function phoneBundle(client, icns) {
  * @param {string} client the path of the client inside its own bundle
  * @param {import('electron').NativeImage} appMark the mark of the app
  * @param {import('electron').NativeImage} photo the picture of the phone
+ * @param {string} key the key of the phone, which names the folder
  * @return {{binary: string, folder: string}|undefined} the bundle to run
  */
-function dockBundle(client, appMark, photo) {
+function dockBundle(client, appMark, photo, key) {
   if (process.platform !== 'darwin') return undefined;
   if (!client || !appMark || !photo) return undefined;
   try {
     if (appMark.isEmpty() || photo.isEmpty()) return undefined;
     const png = phoneMark(appMark, photo);
     if (!png) return undefined;
-    const bundle = phoneBundle(client, icnsFile(png));
+    const bundle = phoneBundle(client, icnsFile(png), key);
     if (!bundle) return undefined;
     return {
       binary: path.join(bundle, 'Contents', 'MacOS', 'omnicast-mirror'),
@@ -186,4 +213,25 @@ function dockBundle(client, appMark, photo) {
   }
 }
 
-module.exports = { dockBundle, phoneMark, icnsFile };
+/**
+ * Forget the bundles of the phones.
+ *
+ * The bundles live in the temporary folder of the computer, so they are
+ * cleared when the app ends. The folder of a phone is only removed when no
+ * window of that phone is running any more, so that the phone screen and the
+ * desktop mode of one phone can share one bundle.
+ *
+ * @param {Set<string>} keys the keys of the phones that are still mirrored
+ */
+function clearDockBundles(keys = new Set()) {
+  try {
+    const root = path.join(os.tmpdir(), 'omnicast-dock');
+    if (!fs.existsSync(root)) return;
+    for (const name of fs.readdirSync(root)) {
+      if (keys.has(name)) continue;
+      fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    }
+  } catch { /* The temporary folder is cleaned by the computer anyway. */ }
+}
+
+module.exports = { dockBundle, phoneMark, icnsFile, clearDockBundles };

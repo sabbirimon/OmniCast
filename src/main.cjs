@@ -108,7 +108,7 @@ const { FLAGS: ADVANCED_FLAGS } = require('./advanced-flags.cjs');
 const { canRaise, frontmostScript, mirrorPid } = require('./mirror-focus.cjs');
 const { desktopCapability, shellNote } = require('./dext-mode.cjs');
 const { themeStyle, themeTable, themeVariables } = require('./theme.cjs');
-const { buildInfo } = require('./build-info.cjs');
+const { buildInfo, commitOf } = require('./build-info.cjs');
 const {
   PLATFORMS: STREAM_PLATFORMS,
   streamArguments,
@@ -128,7 +128,7 @@ const {
 } = require('./capture-section.cjs');
 const { connectionHelp, isConnectionProblem } = require('./connection-help.cjs');
 const { findIcon } = require('./app-icon.cjs');
-const { dockBundle } = require('./dock-icon.cjs');
+const { dockBundle, clearDockBundles } = require('./dock-icon.cjs');
 const { AppLock, LOCK_KINDS, LOCK_MODES, IDLE_MINUTES } = require('./app-lock.cjs');
 const biometric = require('./biometric.cjs');
 
@@ -210,6 +210,9 @@ let build = buildInfo({
   node: process.versions.node,
   platform: process.platform,
   arch: process.arch,
+  // The commit this build was made from. The version alone cannot tell two
+  // builds apart, because a version only moves when there is a release.
+  commit: commitOf(path.join(__dirname, '..')),
 });
 let connections = [];
 let discovery;
@@ -940,7 +943,7 @@ function mirrorDockBundle(scrcpy, deviceKey) {
     if (!mark) return undefined;
     const appMark = nativeImage.createFromPath(mark);
     if (appMark.isEmpty()) return undefined;
-    const bundle = dockBundle(scrcpy, appMark, photo);
+    const bundle = dockBundle(scrcpy, appMark, photo, deviceKey);
     if (!bundle) return undefined;
     return bundle;
   } catch (error) {
@@ -949,8 +952,18 @@ function mirrorDockBundle(scrcpy, deviceKey) {
   }
 }
 
-function removeDockBundle(bundle) {
+// The bundle of the mirror of a phone is not removed when one session ends,
+// because the other session of the same phone may still be running out of it.
+// The folder is removed when the phone is no longer mirrored at all, and the
+// rest is cleared when the app ends.
+function removeDockBundle(bundle, key) {
   if (!bundle || !bundle.folder) return;
+  // Another window of the same phone is still using the bundle.
+  if (key) {
+    const stillRunning = [...sessions.values()].some((session) =>
+      session.key === key && session.mirror && session.mirror.bundleFolder === bundle.folder);
+    if (stillRunning) return;
+  }
   try { fs.rmSync(bundle.folder, { recursive: true, force: true }); }
   catch { /* Leave temporary files for the OS to clean up if removal fails. */ }
 }
@@ -1986,7 +1999,7 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
       clearTimeout(disconnectTimer);
       clearTimeout(killTimer);
       removeMirrorIconDirectory(directory);
-      removeDockBundle(bundle);
+      removeDockBundle(bundle, deviceKey);
       resolve({ code, output });
     });
   });
@@ -2003,6 +2016,10 @@ function childMirror(args, { disconnect, onInputDenied, onRecordStart, deviceKey
     // own, so this is the only thing that can tell its window from the window
     // of the desktop mode, which runs the very same program.
     pid: child.pid,
+    // The folder of the bundle the client runs out of. The bundle is the
+    // mark the dock shows, and the phone screen and the desktop mode of one
+    // phone share it.
+    bundleFolder: bundle?.folder,
     stop() {
       if (killTimer || child.exitCode !== null || child.signalCode !== null) return;
       if (process.platform === 'win32') child.stdin.end('stop\n');
@@ -4419,6 +4436,10 @@ if (isTheOnlyInstance) {
       liveWall.stop();
       stopAppleReceivers();
       otg?.stop();
+      // The bundles of the mirrors live in the temporary folder of the
+      // computer, so they are cleared when the app ends. Nothing is left
+      // behind, and the computer forgets them.
+      clearDockBundles();
       if (quitting || !sessions.size) return;
       event.preventDefault();
       quitting = true;
