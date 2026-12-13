@@ -308,6 +308,12 @@ Under **Settings → Advanced mirror options**, lock capture orientation before 
 
 For phone-to-Studio sharing, Android Settings offers separate picture detail, frame rate and resolution controls. On iPhone and iPad, select **Data saver**, **Balanced** or **High detail** before starting the system broadcast. These choices persist across sessions. Each broadcast still uses a fresh Studio pairing link.
 
+## Platform builds
+
+The private build workflows produce downloadable artifacts. **Package desktop apps** builds Intel and Apple Silicon macOS archives and Windows x64 and ARM64 archives. On Windows ARM64 the Studio runtime, mirror engine and window helper are native. The bundled FFmpeg and yt-dlp download helpers use Windows 11 x64 emulation.
+
+**Linux distribution packages** builds Debian 13 DEB and Enterprise Linux 10 RPM packages for x86-64 and ARM64. They use the distribution's ADB and media tools. Alpine Edge packages use the distribution's musl Electron from the testing repository. Each Alpine build provides its public signing key alongside the APK. The Alpine APK is a Linux desktop package. The Android companion is a separate Android APK.
+
 ## Phone terminal and diagnostics
 
 In **ADB tools → Ghostty device terminal**, choose the platform and target. The terminal uses a locally bundled Ghostty VT engine through the ghostty-web WebAssembly integration.

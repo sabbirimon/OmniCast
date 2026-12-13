@@ -1,9 +1,21 @@
 name: Package desktop apps
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Platforms to build
+        type: choice
+        options: [all, windows, unix]
+        default: all
+      windows_engine_run:
+        description: Reuse a Windows x64 engine artifact from this repository
+        required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   unix:
+    if: inputs.targets != 'windows'
     strategy:
       fail-fast: false
       matrix:
@@ -36,12 +48,21 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
   windows-engine:
+    if: inputs.targets != 'unix'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
-      - run: |
+      - if: inputs.windows_engine_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-engine
+          path: windows-engine
+          run-id: ${{ inputs.windows_engine_run }}
+          github-token: ${{ github.token }}
+      - if: inputs.windows_engine_run == ''
+        run: |
           sudo apt-get update
           sudo apt-get install -y meson ninja-build nasm mingw-w64 mingw-w64-tools libz-mingw-w64-dev automake autoconf libtool
           engine="$RUNNER_TEMP/engine"
@@ -73,6 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: studio-win32, path: dist/*.zip, if-no-files-found: error }
   windows-arm:
+    if: inputs.targets != 'unix'
     runs-on: windows-11-arm
     timeout-minutes: 100
     steps:

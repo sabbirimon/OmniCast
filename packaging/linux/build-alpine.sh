@@ -8,7 +8,7 @@ mkdir -p /tmp/engine /tmp/recipe dist/alpine
 git -C third_party/scrcpy archive HEAD | tar -x -C /tmp/engine
 cp -R native/. /tmp/engine/
 patch -s -d /tmp/engine -p1 < scripts/omnicast-mirror.patch
-meson setup /tmp/build /tmp/engine -Dcompile_server=false -Dportable=true -Dtests=true --buildtype=release
+CFLAGS="-include sys/types.h" meson setup /tmp/build /tmp/engine -Dcompile_server=false -Dportable=true -Dtests=true --buildtype=release
 ninja -C /tmp/build
 meson test -C /tmp/build --print-errorlogs
 npm ci --omit=dev

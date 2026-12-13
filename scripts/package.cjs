@@ -174,6 +174,14 @@ function nameTheIcon(app) {
   } catch { /* The bundle keeps the old name, which still works. */ }
 }
 
+function extractZip(archive, destination) {
+  if (process.platform === 'win32') {
+    execute(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', archive, '-C', destination]);
+  } else {
+    execute('unzip', ['-qo', archive, '-d', destination]);
+  }
+}
+
 async function download(asset, url, sha) {
   const target = path.join(cache, asset);
   async function valid() {
@@ -302,7 +310,7 @@ async function stageHelpers(tools, platform, arch) {
   const zip = await download(build.ytDlp.asset, build.ytDlp.url, build.ytDlp.sha);
   const unpack = fs.mkdtempSync(path.join(cache, 'yt-dlp-'));
   try {
-    execute('unzip', ['-q', '-o', zip, '-d', unpack]);
+    extractZip(zip, unpack);
     const source = path.join(unpack, build.ytDlp.binary);
     if (!fs.existsSync(source)) throw new Error('The yt-dlp archive does not hold ' + build.ytDlp.binary + '.');
     const target = path.join(tools, 'yt-dlp' + suffix);
@@ -326,7 +334,7 @@ async function packagePlatform(target) {
   const engineArchive = await download(config.archive, 'https://github.com/Genymobile/scrcpy/releases/download/v' + engine + '/' + config.archive, config.sha);
   const unpack = fs.mkdtempSync(path.join(cache, platform + '-'));
   try {
-    if (platform === 'win32') execute('unzip', ['-q', engineArchive, '-d', unpack]);
+    if (platform === 'win32') extractZip(engineArchive, unpack);
     else execute('tar', ['-xf', engineArchive, '-C', unpack]);
     const tools = path.join(unpack, 'tools');
     const engineFolder = fs.readdirSync(unpack).find((name) => name.startsWith('scrcpy-'));
@@ -395,7 +403,7 @@ async function packagePlatform(target) {
       execute('tar', ['-czf', archive, '-C', path.dirname(bundle), path.basename(bundle)]);
     } else {
       if (fs.existsSync(archive)) fs.unlinkSync(archive);
-      if (process.platform === 'win32') execute('tar', ['-a', '-cf', archive, '-C', path.dirname(bundle), path.basename(bundle)]);
+      if (process.platform === 'win32') execute(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf', archive, '-C', path.dirname(bundle), path.basename(bundle)]);
       else execute('zip', ['-qr', archive, path.basename(bundle)], { cwd: path.dirname(bundle) });
     }
     console.log(archive);

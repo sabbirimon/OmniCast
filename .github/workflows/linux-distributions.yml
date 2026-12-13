@@ -1,8 +1,16 @@
 name: Linux distribution packages
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Package family
+        type: choice
+        options: [all, glibc, alpine]
+        default: all
 permissions: { contents: read }
 jobs:
   glibc:
+    if: inputs.family != 'alpine'
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "linux-packages-${{ matrix.arch }}", path: 'dist/OmniCast-*', if-no-files-found: error }
   alpine:
+    if: inputs.family != 'glibc'
     strategy:
       fail-fast: false
       matrix:
