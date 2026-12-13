@@ -185,19 +185,37 @@ async function download(asset, url, sha) {
 function stageMirror(tools, platform, arch) {
   const base = platform === 'win32' ? 'scrcpy.exe' : 'scrcpy';
   const original = path.join(tools, base);
-  const cached = path.join(cache, 'engines', platform + '-' + arch, 'tools', 'omnicast-mirror' + (platform === 'win32' ? '.exe' : ''));
+  // Where the engine that was built from source is kept.
+  //
+  // On macOS the client lives inside a bundle of its own, because the
+  // computer groups the mirror windows by the bundle they run out of, and a
+  // bare program has no bundle identifier. So the path of the built engine
+  // is not the same on macOS as it is on the other systems, and both are
+  // looked for. The engine that is not ours — the stock one that was
+  // downloaded from upstream — must never be shipped in its place, so a
+  // build that cannot be found is an error rather than a quiet fallback.
+  const engineFolder = path.join(cache, 'engines', platform + '-' + arch, 'tools');
+  const cached = [
+    path.join(engineFolder, 'omnicast-mirror' + (platform === 'win32' ? '.exe' : '')),
+    path.join(engineFolder, 'OmniCast Mirror.app', 'Contents', 'MacOS', 'omnicast-mirror'),
+  ].find((file) => fs.existsSync(file));
   const build = process.env['OMNICAST_MIRROR_BINARY_' + platform.toUpperCase() + '_' + arch.toUpperCase()]
     || (arch === 'x64' && process.env['OMNICAST_MIRROR_BINARY_' + platform.toUpperCase()])
     || (platform === process.platform && arch === process.arch && process.env.OMNICAST_MIRROR_BINARY)
-    || (fs.existsSync(cached) && cached);
-  if (platform === 'darwin') execute('lipo', [build || original, '-verify_arch', arch === 'arm64' ? 'arm64' : 'x86_64']);
-  if (build) {
-    fs.copyFileSync(build, original);
-    fs.copyFileSync(path.join(root, 'docs', 'SCRCPY.md'), path.join(tools, 'OmniCast-Mirror-credits.md'));
+    || cached;
+  if (!build) {
+    throw new Error(
+      'The OmniCast engine for ' + platform + '-' + arch + ' was not found in ' + engineFolder + '. '
+      + 'Run scripts/build-mirror-engine.sh first, so that the shipped client is ours and not the stock one.');
   }
+  if (platform === 'darwin') execute('lipo', [build, '-verify_arch', arch === 'arm64' ? 'arm64' : 'x86_64']);
+  fs.copyFileSync(build, original);
+  fs.copyFileSync(path.join(root, 'docs', 'SCRCPY.md'), path.join(tools, 'OmniCast-Mirror-credits.md'));
   fs.copyFileSync(path.join(root, 'src', 'ui', 'omnicast.png'), path.join(tools, 'scrcpy.png'));
   if (platform !== 'darwin') {
-    fs.renameSync(original, path.join(tools, 'omnicast-mirror' + (platform === 'win32' ? '.exe' : '')));
+    const renamed = path.join(tools, 'omnicast-mirror' + (platform === 'win32' ? '.exe' : ''));
+    fs.renameSync(original, renamed);
+    verifyEngine(renamed);
     return;
   }
 
@@ -221,6 +239,32 @@ function stageMirror(tools, platform, arch) {
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>\n`);
   if (process.platform === 'darwin') execute('codesign', ['--force', '--sign', '-', mirror]);
+  verifyEngine(path.join(contents, 'MacOS', 'omnicast-mirror'));
+}
+
+// The engine that is shipped has to be ours.
+//
+// The stock client from upstream answers a question that only our client
+// answers — the list of what it can do — so asking it is how a stock client
+// is caught before it is shipped. A stock client has none of the features
+// the app uses, and the app would fall over on the first one it reached:
+// the live stream, the gesture groups, the relay.
+//
+// This is a hard error and not a warning. A build that quietly ships the
+// stock client looks like it works, and the failure shows up later, on the
+// user's phone, as a mirror that will not open.
+function verifyEngine(binary) {
+  const result = spawnSync(binary, ['--omnicast-capabilities'], { encoding: 'utf8', timeout: 30000 });
+  const output = String(result.stdout || '') + String(result.stderr || '');
+  // The answer of our client is a list of the features it has. The stock one
+  // refuses the question, so it says nothing at all.
+  const answered = result.status === 0 && /(^|\n)group-gestures-v1(\n|$)/.test(output);
+  if (!answered) {
+    throw new Error(
+      'The engine that would be shipped is not the OmniCast client. It does not answer '
+      + '"--omnicast-capabilities", so it is the stock one from upstream. Build the engine '
+      + 'first with scripts/build-mirror-engine.sh.');
+  }
 }
 
 // The download manager needs three helpers on the user's machine: ffmpeg and

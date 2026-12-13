@@ -170,8 +170,19 @@ test('the default settings are usable', () => {
 });
 
 test('a stream without a destination cannot be started', () => {
-  assert.equal(canStream({ platform: 'custom', url: '' }), false);
-  assert.equal(canStream({ platform: 'custom', url: 'rtmp://a.b/live' }), true);
+  assert.equal(canStream({ platform: 'custom', url: '', key: 'abc' }), false);
+  assert.equal(canStream({ platform: 'custom', url: 'rtmp://a.b/live', key: 'abc' }), true);
+});
+
+test('a stream without a key cannot be started', () => {
+  // The key is the credential the destination asks for, so a destination on
+  // its own is not a stream. Telling the mirror to stream without one makes
+  // the client refuse the whole command line, and the mirror never opens —
+  // which looks like a dropped connection rather than a setting that is off.
+  assert.equal(canStream({ platform: 'custom', url: 'rtmp://a.b/live', key: '' }), false);
+  assert.equal(canStream({ platform: 'custom', url: 'rtmp://a.b/live', key: '   ' }), false);
+  assert.equal(canStream({ platform: 'youtube', key: '' }), false);
+  assert.equal(canStream({ platform: 'youtube', key: 'abc' }), true);
 });
 
 test('a stream without video and without audio cannot be started', () => {

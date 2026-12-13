@@ -416,13 +416,25 @@ function streamArguments(settings) {
 
 /**
  * Whether the settings describe a usable stream.
+ *
+ * A destination URL on its own is not enough. The key is the credential the
+ * destination asks for, so a platform whose key is empty cannot be streamed
+ * to, and the mirror must not be told to try.
+ *
+ * This matters because a native client that has no stream support refuses
+ * the whole command line when it is given the stream option. So a stream
+ * that is not really configured stops the mirror from opening at all, which
+ * looks like a dropped connection rather than a setting that is off.
  */
 function canStream(settings) {
   const normalized = normalizeStreamSettings(settings);
   if (!normalized.video && !normalized.audio) {
     return false;
   }
-  return Boolean(streamUrl(normalized));
+  if (!streamUrl(normalized)) {
+    return false;
+  }
+  return Boolean(normalized.key.trim());
 }
 
 module.exports = {
