@@ -76,6 +76,44 @@ function capability(preferences = {}, storage = null) {
   return { available: false, method: '', label: '', reason: REASON };
 }
 
+// What the computer can do, asked once.
+//
+// Asking the operating system what it can do is not free. On a Mac, the
+// question about Touch ID is a round trip through the system's own
+// processes, and it takes several milliseconds. The app asks the question
+// every time it publishes its state, and it publishes every few seconds,
+// so the answer was being paid for again and again for something that never
+// changes: the reader of a computer does not change while the app is open.
+//
+// The answer is therefore kept. `forgetCapability()` throws it away when
+// the answer may have changed — when the person has just been asked to
+// turn the biometric on, or the computer has just woken up.
+let cached = null;
+
+/**
+ * What the computer can do, asked once and kept.
+ *
+ * @param {object} preferences the preferences of Electron
+ * @param {object} storage the safe storage of Electron
+ * @return {{available: boolean, method: string, label: string, reason: string}}
+ *   what the computer can do
+ */
+function knownCapability(preferences = {}, storage = null) {
+  if (!cached) cached = capability(preferences, storage);
+  return cached;
+}
+
+/**
+ * Throw the answer away, so that it is asked for again.
+ *
+ * The answer can change while the app is open: a fingerprint reader can be
+ * plugged in, and the system can be told to forget it. The places where
+ * that matters call this.
+ */
+function forgetCapability() {
+  cached = null;
+}
+
 /**
  * The label of the biometric, for the page.
  *
@@ -88,4 +126,4 @@ function label(method) {
   return '';
 }
 
-module.exports = { BIOMETRIC_METHODS, REASON, KEY_NAME, capability, label };
+module.exports = { BIOMETRIC_METHODS, REASON, KEY_NAME, capability, forgetCapability, knownCapability, label };

@@ -460,9 +460,14 @@ function sendNotice(message, kind = 'info', phone = null, detail = '') {
 // where it can work. A Mac with Touch ID says Touch ID; a computer with a
 // sealed store but no fingerprint reader says "Your computer", because the
 // store is what asks the person.
+//
+// The question is asked of the operating system, and on a Mac that is a
+// round trip that takes several milliseconds. The state is published every
+// few seconds, so the answer is kept rather than asked for again: a
+// fingerprint reader does not change while the app is open.
 function biometricCapability() {
   const { systemPreferences, safeStorage } = require('electron');
-  const ability = biometric.capability(systemPreferences, safeStorage);
+  const ability = biometric.knownCapability(systemPreferences, safeStorage);
   return {
     ...ability,
     // Whether the lock has a master secret that the biometric can open.
@@ -487,6 +492,9 @@ async function enableBiometric() {
     const problem = appLock.enableBiometric(sealed.toString('base64'));
     if (problem) return { ok: false, message: problem };
     saveSettings({ appLock: { ...settings.appLock, biometric: true } });
+    // The answer about the reader may have changed while the biometric was
+    // being turned on, so it is asked for again.
+    biometric.forgetCapability();
     publish();
     return { ok: true, message: 'The biometric is on.', state: appLock.describe() };
   } catch (error) {
@@ -673,15 +681,46 @@ function phoneProfile(phone) {
   }, modelIndex);
 }
 
+// The picture of a phone.
+//
+// The answer is kept, because finding it is not cheap: the file has to be
+// read and decoded, and a decoded picture is a megabyte or two of memory
+// that is thrown away again. The state is published every few seconds, and
+// the picture of a phone does not change while the app is open.
+//
+// The cache is thrown away when the app writes a new picture, which is the
+// only time the answer can be a different one.
+const photoCache = new Map();
+
+// The credit of each picture, read from the file beside it.
+//
+// The credit is shown on the page, and the page is redrawn every few
+// seconds, so the file is read once and the answer kept.
+const attributionCache = new Map();
+
 function phonePhotos(phone, model) {
   const custom = photoKey('device\n' + phone.key);
   const catalog = photoKey(['catalog', model.retailBrand, model.title, phone.model].join('\n'));
   const legacy = photoKey(phone.model);
+  const cached = photoCache.get(phone.key);
+  if (cached) return cached;
   const image = [custom, catalog, legacy].find((name) => {
     try { return fs.statSync(photoPath(name)).size > 0 && !nativeImage.createFromPath(photoPath(name)).isEmpty(); }
     catch { return false; }
   });
-  return { custom, catalog, image };
+  const answer = { custom, catalog, image };
+  photoCache.set(phone.key, answer);
+  return answer;
+}
+
+// Throw the pictures away, so that they are looked for again.
+//
+// The app writes a picture when the person uploads one or when it fetches
+// the picture of a phone from the maker, and those are the only times the
+// answer can be a different one.
+function forgetPhotos() {
+  photoCache.clear();
+  attributionCache.clear();
 }
 
 function mirrorIconDirectory(key, defaultDirectory) {
@@ -816,6 +855,9 @@ async function setPhoto(key, useCatalog, automatic = false) {
     const { source, license, licenseUrl, author } = attribution;
     fs.writeFileSync(filename + '.json', JSON.stringify({ source, license, licenseUrl, author }), { mode: 0o600 });
   }
+  // The picture of the phone has changed, so the answer about which file it
+  // is in is no longer the right one.
+  forgetPhotos();
   publish();
 }
 
@@ -855,8 +897,16 @@ function snapshot() {
       const { catalog, image } = phonePhotos(phone, model);
       let attribution;
       if (image === catalog) {
-        try { attribution = JSON.parse(fs.readFileSync(photoPath(catalog) + '.json', 'utf8')); }
-        catch { /* Manufacturer photos and pre-existing uploads need no Commons credit. */ }
+        // The credit of a picture is read from the file next to it, and the
+        // file is read once. The state is published every few seconds, and
+        // the credit of a picture does not change.
+        if (!attributionCache.has(catalog)) {
+          let credit = null;
+          try { credit = JSON.parse(fs.readFileSync(photoPath(catalog) + '.json', 'utf8')); }
+          catch { /* Manufacturer photos and pre-existing uploads need no Commons credit. */ }
+          attributionCache.set(catalog, credit);
+        }
+        attribution = attributionCache.get(catalog) || undefined;
       }
       // What this phone cannot do. The buttons for these functions stay
       // enabled, and the page says why when the button is pressed, so the
@@ -3912,6 +3962,9 @@ if (isTheOnlyInstance) {
     handle('app-lock-biometric-disable', () => {
       appLock.disableBiometric();
       saveSettings({ appLock: { ...settings.appLock, biometric: false } });
+      // The computer may have been asked about its reader while the
+      // biometric was being turned on, so the answer is asked for again.
+      biometric.forgetCapability();
       publish();
       return { ok: true, message: 'The biometric is off.', state: appLock.describe() };
     });
