@@ -23,6 +23,7 @@ const path = require('node:path');
 const { app } = require('electron');
 const { exitWith } = require('./electron-exit.cjs');
 const cdp = require('./cdp.cjs');
+const { killTree } = require('./kill-tree.cjs');
 
 // The build is made absolute before it is used. The child is started with the
 // build as its working directory, so a relative path would be looked up
@@ -183,6 +184,6 @@ child.stderr.on('data', (chunk) => { log += chunk; });
     measures.error = error.message;
     measures.log = log.split('\n').filter(Boolean).slice(-6).join(' | ');
   }
-  if (child && !child.killed) child.kill('SIGTERM');
+  if (child && !child.killed) killTree(child);
   setTimeout(() => report({ ok: !measures.error, ...measures }), 400);
 })();

@@ -37,6 +37,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { killTree } = require('./kill-tree.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -234,9 +235,9 @@ async function measureRun(options) {
     await waitFor(() => stamps.some(stamp => TEXTURE.test(stamp.line)), RUN_TIMEOUT);
     await new Promise(done => setTimeout(done, 1500));
   } finally {
-    child.kill('SIGTERM');
+    killTree(child);
     await new Promise(done => {
-      const timer = setTimeout(() => { child.kill('SIGKILL'); done(); }, 4000);
+      const timer = setTimeout(() => { killTree(child); done(); }, 4000);
       child.on('close', () => { clearTimeout(timer); done(); });
     });
   }

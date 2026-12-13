@@ -1,9 +1,6 @@
 'use strict';
 
 const power = require('./power.cjs');
-const { rustDesk } = require('./rustdesk.cjs');
-const { openRemoteComputer } = require('./remote-computer.cjs');
-const { createUsbWireless } = require('./usb-wireless.cjs');
 const { listExternalDisplays, selectedExternalDisplay } = require('./external-displays.cjs');
 const {
   disableCommands,
@@ -25,9 +22,7 @@ const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs,
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
 const { createCallManager, callDetails } = require('./call-manager.cjs');
-const { createDownloads } = require('./downloads/index.cjs');
 const { clearStaleLock } = require('./single-instance.cjs');
-const { createGameProfiles } = require('./game-profiles.cjs');
 const { tableDirectory, tableForSession } = require('./game-mapping-session.cjs');
 const { hasAudioTrack } = require('./recording.cjs');
 const { markNotificationsRead, notificationAppName, notificationCommand, notificationsUnlocked, readNotifications, updateFeed } = require('./notifications.cjs');
@@ -90,7 +85,16 @@ const { LatencyMeter, rows: latencyRows } = require('./input-latency.cjs');
 const { pullArrivals } = require('./auto-pull-service.cjs');
 const { INTERVALS: AUTO_PULL_INTERVALS, WATCHED_FOLDERS, intervalLabel } = require('./auto-pull.cjs');
 
-const { createReceiver, interfaces: iosInterfaces } = require('./ios-receiver.cjs');
+// The receiver of an Apple phone.
+//
+// The receiver builds a certificate of its own, and the library that builds
+// it is heavy — it is a third of the time the app takes to read its own
+// code. It is not read until an Apple phone is paired, which is a thing the
+// person asks for and not a thing the app does on its own.
+let iosReceiver;
+function appleReceiver() {
+  return iosReceiver ||= require('./ios-receiver.cjs');
+}
 const { createTaskQueue, validateSequence } = require('./task-queue.cjs');
 const { readSetup, applySetup } = require('./group-setup.cjs');
 const { createLiveWall } = require('./live-wall.cjs');
@@ -230,6 +234,21 @@ async function scanBootModes() {
     publish();
   } finally { modeScan = false; nextModeScan = Date.now() + 5000; }
 }
+
+// The boot modes are scanned once the list of the phones is on the screen.
+//
+// The scan waits for the window, so that the work of the two programs it
+// starts sits behind the work of the window and not in front of it.
+let bootScanDeferred = false;
+
+function deferBootModeScan() {
+  if (bootScanDeferred || quitting) return;
+  bootScanDeferred = true;
+  setTimeout(() => {
+    bootScanDeferred = false;
+    void scanBootModes().catch(() => {});
+  }, 1_000).unref();
+}
 let usbRestart;
 let latestError = '';
 let lastRecording;
@@ -263,7 +282,6 @@ const connectionProblems = [];
 // missed is still readable, and each one names the phone it was about.
 let notices_ = [];
 const photoAttempts = new Set();
-let modelIndex = new Map();
 const notificationFeeds = new Map();
 const notificationReceipts = new Map();
 let receiptsFile;
@@ -292,14 +310,29 @@ const lastBackups = new Map();
 const autoPullState = new Map();
 let nearbyWireless = [];
 let wirelessScan;
-const usbWireless = createUsbWireless({
-  shell: (target, args) => targetSetting(args, target, { timeout: 5000 }),
-  lookupCompanion: target => targetSetting(['am', 'broadcast', '--receiver-foreground',
-    '-n', 'com.omnicast.mobile/tech.devline.scropy_ui.WirelessEndpointReceiver',
-    '-a', 'com.omnicast.mobile.QUERY_TLS_ENDPOINT', '--es', 'serial', target.hardwareSerial], target, { timeout: 6500 }),
-  adb, getRoutes: () => connections, services: () => nearbyWireless,
-  auto: () => settings.autoWirelessOnUsb && !quitting, publish,
-});
+// The wireless over the cable: the part of the app that looks for the
+// companion app on a phone that is plugged in.
+//
+// It is made when it is needed and not when the app opens, because reading
+// its own file is a cost of thirty milliseconds and a person who never
+// plugs a phone in never pays it.
+//
+// The making is behind a function, so that the file is read at the moment
+// of the first use and not at the moment of the reading of the code.
+let usbWireless;
+function openUsbWireless() {
+  if (!usbWireless) {
+    usbWireless = require('./usb-wireless.cjs').createUsbWireless({
+      shell: (target, args) => targetSetting(args, target, { timeout: 5000 }),
+      lookupCompanion: target => targetSetting(['am', 'broadcast', '--receiver-foreground',
+        '-n', 'com.omnicast.mobile/tech.devline.scropy_ui.WirelessEndpointReceiver',
+        '-a', 'com.omnicast.mobile.QUERY_TLS_ENDPOINT', '--es', 'serial', target.hardwareSerial], target, { timeout: 6500 }),
+      adb, getRoutes: () => connections, services: () => nearbyWireless,
+      auto: () => settings.autoWirelessOnUsb && !quitting, publish,
+    });
+  }
+  return usbWireless;
+}
 let groupMirror;
 let groupBusy = false;
 let taskQueue;
@@ -309,7 +342,16 @@ const screenSizes = new ScreenSizeCache();
 let downloads;
 // The game profiles: the settings that belong to a game rather than to a
 // phone. They are shared between the phones of the same account.
+//
+// They are made when a game is played, not when the app opens. A person who
+// only mirrors a phone never has them.
 let gameProfiles;
+function openGameProfiles() {
+  if (!gameProfiles) {
+    gameProfiles = require('./game-profiles.cjs').createGameProfiles({ file: path.join(app.getPath('userData'), 'game-profiles.json') });
+  }
+  return gameProfiles;
+}
 // The live stream key. It is held in memory only: it is never written to
 // the preferences file, and it never appears in the process list.
 let streamKey = '';
@@ -354,6 +396,7 @@ function relayFor(key, kind) {
 
 const clipboardService = createClipboard({ relayFor });
 async function pairAppleTarget(address) {
+  const { createReceiver, interfaces: iosInterfaces } = appleReceiver();
   if (!iosInterfaces().some(item=>item.address===address)) throw new Error('Choose a local network interface.');
   const owner = window.webContents;
   let waiting = false;
@@ -474,6 +517,15 @@ function sendNotice(message, kind = 'info', phone = null, detail = '') {
 // few seconds, so the answer is kept rather than asked for again: a
 // fingerprint reader does not change while the app is open.
 function biometricCapability() {
+  // The question is only asked when the lock is on, because the answer is
+  // about the lock and a computer with no lock has no use for it.
+  //
+  // The question is a round trip into the operating system, and on a Mac it
+  // takes several milliseconds. It is asked once and kept, so it is paid for
+  // once and not once for every state that is published.
+  if (!appLock?.settings?.enabled) {
+    return { available: false, method: '', label: '', reason: biometric.REASON, ready: false, enabled: false };
+  }
   const { systemPreferences, safeStorage } = require('electron');
   const ability = biometric.knownCapability(systemPreferences, safeStorage);
   return {
@@ -643,62 +695,131 @@ function photoPath(filename) {
 
 const catalogFetch = (...args) => net.fetch(...args);
 
-async function refreshModelIndex() {
-  const file = path.join(app.getPath('userData'), 'google-play-devices.csv');
-  // The list that was fetched earlier is better than the one that comes with
-  // the app, because it is the newer of the two, so it is read over it when
-  // it is there.
-  //
-  // The list that was fetched is written as a table, because a table is read
-  // in a third of the time a list is read in, and the table of a list that
-  // does not change is the same table every time the app starts.
-  const fetched = (() => {
-    try {
-      modelIndex = readCatalog(fs.readFileSync(tableFile));
-      return Date.now() - fs.statSync(tableFile).mtimeMs < 7 * 24 * 60 * 60 * 1000;
-    } catch { return false; }
-  })();
-  if (fetched) return;
-  // The table that comes with the app is read when there is no fetched list
-  // to use, so that a phone is named correctly whether there is a network
-  // or not.
-  //
-  // The table is large and the reading of it takes a moment, so it is done
-  // after the app has opened and never in front of the window.
-  const table = bundledTable(process.resourcesPath);
-  if (table) {
-    try { modelIndex = readCatalog(table); }
-    catch { /* The table that comes with the app is unreadable; the phone still shows its own name. */ }
-    await discovery;
-    void discover();
-  } else {
-    // There is no table in the app, so the list is read instead. The app
-    // that was made before the table was carried still works this way.
-    const packed = bundledCatalog(process.resourcesPath);
-    if (packed) {
-      try { modelIndex = readCatalog(packed); }
-      catch { /* The list that comes with the app is unreadable; the phone still shows its own name. */ }
-      await discovery;
-      void discover();
-    }
+// The table of the phone models.
+//
+// The table is a large thing — forty-five thousand rows — and reading it
+// costs a moment: the file is unpacked and every row is read into a map.
+//
+// It is read once, and it is read once only. There are three places a table
+// can come from: the one that was fetched earlier, the list that comes from
+// the network, and the one that comes with the app. Only one of them is
+// read, because reading two would do the same work twice and the second one
+// would throw the first away.
+//
+// Which one it is, in the order of the choice:
+//
+//   1. The table that was fetched earlier, when it is there and it is not
+//      older than a week. It is the newest of the three and it is already on
+//      the disk, so it costs one reading and no network.
+//   2. The list that comes from the network, when the network answers. It is
+//      read once, into the map, and the table is written beside it for the
+//      next time.
+//   3. The table that comes with the app, when the network does not answer.
+//      It is the oldest of the three, but it is always there, so a phone is
+//      named whether there is a network or not.
+//
+// It is not read before the window is up. A phone that is not connected does
+// not need a name, and a person who opens the app and looks at it has not
+// asked for a phone yet. So the reading waits until a phone is actually
+// found, and then it happens behind the window rather than in front of it.
+//
+// Every phone after the first one is named from the map that the first one
+// made.
+let modelIndex = new Map();
+let modelIndexRead = false;
+let modelIndexReading;
+
+// The table that was fetched earlier is read when it is there and it is not
+// older than a week.
+//
+// The age is checked before the reading, so that an old table is not read
+// and then thrown away.
+function readFetchedTable() {
+  try {
+    if (Date.now() - fs.statSync(tableFile).mtimeMs >= 7 * 24 * 60 * 60 * 1000) return undefined;
+    const index = readCatalog(fs.readFileSync(tableFile));
+    return index?.size ? index : undefined;
+  } catch { return undefined; }
+}
+
+// The table is read once, and the answer is remembered.
+//
+// The reading is the work of the main thread, because the map it builds is
+// the map the app uses. It happens after the window is up, so the cost of it
+// is behind the window rather than in front of it.
+function readModelIndex() {
+  if (modelIndexRead) return Promise.resolve(modelIndex);
+  if (!modelIndexReading) {
+    modelIndexReading = (async () => {
+      // The table that was fetched earlier is the best of the three: it is
+      // the newest and it is already on the disk, so it costs one reading
+      // and no network.
+      const fetched = readFetchedTable();
+      if (fetched) {
+        modelIndex = fetched;
+        modelIndexRead = true;
+        return modelIndex;
+      }
+      // The network answers with a list, which is read once, into the map,
+      // and the table is written beside it so that the next run of the app
+      // costs one reading and no network.
+      const fresh = await fetchModelList();
+      if (fresh) {
+        modelIndex = fresh;
+        modelIndexRead = true;
+        return modelIndex;
+      }
+      // The network did not answer, so the table that comes with the app is
+      // read, so that a phone is named correctly whether there is a network
+      // or not.
+      const table = bundledTable(process.resourcesPath);
+      if (table) {
+        try { modelIndex = readCatalog(table); }
+        catch { /* The table that comes with the app is unreadable; the phone still shows its own name. */ }
+      } else {
+        // There is no table in the app, so the list is read instead. The
+        // app that was made before the table was carried still works this
+        // way.
+        const packed = bundledCatalog(process.resourcesPath);
+        if (packed) {
+          try { modelIndex = readCatalog(packed); }
+          catch { /* The list that comes with the app is unreadable; the phone still shows its own name. */ }
+        }
+      }
+      modelIndexRead = true;
+      return modelIndex;
+    })();
   }
+  return modelIndexReading;
+}
+
+// The list of the phone models is fetched and read.
+//
+// The list is read once, into the map that the app uses, and the table is
+// written from that same map. The map is not read back: reading it again
+// would do the same work twice and throw the first answer away.
+async function fetchModelList() {
+  const file = path.join(app.getPath('userData'), 'google-play-devices.csv');
   try {
     const { data } = await download(catalogFetch, catalogUrl, 16 * 1024 * 1024);
-    modelIndex = readCatalog(data);
-    await discovery;
-    void discover();
+    const index = readCatalog(data);
+    if (!index?.size) return undefined;
     // The list is written as it comes, because it is the list Google
     // publishes and a later run of the app must be able to read it again.
-    // The table is written beside it, because that is what the app reads.
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temporary = file + '.' + process.pid + '.tmp';
     fs.writeFileSync(temporary, data, { mode: 0o600 });
     fs.renameSync(temporary, file);
-    const table = writeIndex(modelIndex);
+    // The table is written beside it, because a table is read in a third of
+    // the time a list is read in, and the table of a list that does not
+    // change is the same table every time the app starts.
+    const table = writeIndex(index);
     const tableTemporary = tableFile + '.' + process.pid + '.tmp';
     fs.writeFileSync(tableTemporary, table, { mode: 0o600 });
     fs.renameSync(tableTemporary, tableFile);
+    return index;
   } catch { /* Keep the last usable index while offline. */ }
+  return undefined;
 }
 
 function phoneProfile(phone) {
@@ -907,6 +1028,31 @@ function loadCatalogPhotos() {
   }
 }
 
+// The pictures of the phones, fetched later.
+//
+// The picture of a phone is fetched from the network and decoded into a
+// picture of the app's own. Both cost something, and the decode costs a
+// hundred milliseconds on a slow machine.
+//
+// The first discovery happens while the app is still opening, so the fetch
+// is not done then. It is done once the window is up and the list of the
+// phones has settled, which is the first moment where the work of the
+// network sits behind the work of the window rather than in front of it.
+//
+// The pictures arrive a second later, which is what the person sees when
+// they plug a phone in: the phone is on the list at once, and its picture
+// comes when it has been fetched.
+let photosDeferred = false;
+
+function deferCatalogPhotos() {
+  if (photosDeferred || quitting) return;
+  photosDeferred = true;
+  setTimeout(() => {
+    photosDeferred = false;
+    loadCatalogPhotos();
+  }, 1_000).unref();
+}
+
 // The Android version of a phone.
 //
 // A phone can have more than one connection, and they are all the same phone,
@@ -1041,7 +1187,7 @@ function snapshot() {
         error: state.error,
       }])),
     },
-    usbWireless: usbWireless.snapshot(),
+    usbWireless: openUsbWireless().snapshot(),
     nearbyWireless: describeWireless(nearbyWireless).map(({ name, ...service }) => service),
     canMix: Boolean(localFFmpeg()), events, controlLibrary, settings, platform: process.platform, otg: Boolean(otg),
     // The failures, on their own. The Logs page shows them in a list of
@@ -1197,6 +1343,10 @@ function adb(args, options) {
 //
 // A stale client (one built before a feature existed) simply does not list
 // the capability, and the app degrades instead of failing.
+//
+// The probe costs a thousand milliseconds, because it starts the client and
+// asks it a question. It is asked once, and the answer is kept, so that the
+// second thing that wants it waits for the first instead of asking again.
 let capabilitiesPromise = null;
 
 function nativeCapabilities() {
@@ -1212,6 +1362,21 @@ function nativeCapabilities() {
     })();
   }
   return capabilitiesPromise;
+}
+
+// The output of the probe, kept beside it, so that the version of the client
+// is read out of the same answer as the capabilities.
+//
+// The client is asked one question and it answers with everything it knows,
+// so the version is in that answer already. Asking a second time would
+// start the client a second time, for nothing.
+let capabilitiesOutput = null;
+
+function nativeCapabilityLines() {
+  if (capabilitiesOutput === null) {
+    capabilitiesOutput = nativeCapabilities().then(set => [...set]);
+  }
+  return capabilitiesOutput;
 }
 
 // The cameras of a phone.
@@ -1251,16 +1416,10 @@ let engineVersionPromise = null;
 
 function nativeEngineVersion() {
   if (!engineVersionPromise) {
-    engineVersionPromise = (async () => {
-      try {
-        const { scrcpy, env } = getTools();
-        const output = await run(scrcpy, ['--omnicast-capabilities'], { env });
-        const line = output.split(/\r?\n/).find(item => item.startsWith('version:'));
-        return line ? line.slice('version:'.length).trim() : '';
-      } catch {
-        return '';
-      }
-    })();
+    engineVersionPromise = nativeCapabilityLines().then((lines) => {
+      const line = lines.find(item => item.startsWith('version:'));
+      return line ? line.slice('version:'.length).trim() : '';
+    });
   }
   return engineVersionPromise;
 }
@@ -1280,19 +1439,48 @@ async function currentBuildInfo() {
 }
 
 async function discover() {
-  void scanBootModes().catch(() => {});
+  // The boot modes are scanned after the devices have been found, and not
+  // before.
+  //
+  // The scan starts two programs of its own — one that asks the system for
+  // the USB devices and one that asks for the fastboot ones — and each of
+  // them costs about a second. A person who opens the app is waiting for
+  // the list of the phones, not for the list of the phones that are in the
+  // loader, so the scan is put behind the discovery.
+  //
+  // The scan publishes its own answer when it is done, so the list of the
+  // fastboot phones arrives a moment after the list of the others.
+  deferBootModeScan();
   if (discovery) return discovery;
   discovery = (async () => {
     try {
       detected = readDevices(await adb(['devices', '-l']));
+      // The table of the phone models is read when a phone is found and not
+      // before, because a phone is what needs a name. The reading is done
+      // behind the window: the phone appears at once with the name it gave
+      // for itself, and the name of the maker's own table arrives a moment
+      // later, when the table has been read.
+      if (detected.length && !modelIndexRead) void readModelIndex().then(() => { void discover(); }).catch(() => {});
       if (detected.some(device => device.kind === 'usb')) {
         usbModels = [];
         lastUsbProbe = 0;
       } else if (process.platform === 'darwin' && Date.now() - lastUsbProbe > 5000) {
         lastUsbProbe = Date.now();
-        const registry = await run('/usr/sbin/ioreg', ['-r', '-c', 'IOUSBHostInterface', '-d', '1', '-w0', '-l'])
-          .catch(() => '');
-        usbModels = macUsbDebuggingModels(registry);
+        // The system is asked which USB devices are there, so that a phone
+        // that is plugged in but not allowed to be used can be offered to
+        // the person.
+        //
+        // The question costs about a second, because the system program it
+        // asks is a big one. The list of the phones is not held back for
+        // it: the answer is wanted by nobody who is waiting for a phone to
+        // appear, so the question is asked behind the discovery and its
+        // answer is published when it comes.
+        void run('/usr/sbin/ioreg', ['-r', '-c', 'IOUSBHostInterface', '-d', '1', '-w0', '-l'])
+          .then((registry) => {
+            usbModels = macUsbDebuggingModels(registry);
+            publish();
+          })
+          .catch(() => {});
       }
       const identitySlot = device => JSON.stringify([device.transport, device.serial]);
       const live = new Set(detected.map(identitySlot));
@@ -1387,8 +1575,9 @@ async function discover() {
       for (const link of connections) {
         if (link.kind === 'wifi' && link.state === 'device') knownWireless.set(link.key, link.serial);
       }
-      if (!workerOnly && !quitting) usbWireless.sync();
-      loadCatalogPhotos();
+      if (!workerOnly && !quitting) openUsbWireless().sync();
+      // The pictures are fetched later, once the window is up.
+      deferCatalogPhotos();
       latestError = '';
       const usb = new Set(connections.filter((device) => device.kind === 'usb' && device.state === 'device').map((d) => d.key));
       for (const key of autoAttempts) if (!usb.has(key)) autoAttempts.delete(key);
@@ -2030,7 +2219,15 @@ function externalDisplaysFor(target) {
 //
 // The table is written to the user data directory, so it never travels.
 async function mappingTableFor(target, startApp) {
-  if (!gameProfiles) return null;
+  // The profiles are made here rather than at the start of the app, because
+  // a mirror without a gamepad mapping does not need them.
+  let profiles;
+  try {
+    profiles = openGameProfiles();
+  } catch {
+    return null;
+  }
+  if (!profiles) return null;
 
   let packageName = typeof startApp === 'string' ? startApp.trim() : '';
   if (!packageName) {
@@ -2045,7 +2242,7 @@ async function mappingTableFor(target, startApp) {
   try {
     return tableForSession({
       packageName,
-      profiles: gameProfiles,
+      profiles,
       directory: tableDirectory(app.getPath('userData')),
     });
   } catch (error) {
@@ -2790,7 +2987,7 @@ function scheduleAutoPull() {
 }
 
 function describeWireless(services) {
-  return describeServices(services, connections, saved, usbWireless.snapshot());
+  return describeServices(services, connections, saved, openUsbWireless().snapshot());
 }
 
 async function wirelessServices() {
@@ -3490,7 +3687,9 @@ if (isTheOnlyInstance) {
       const previous = JSON.parse(fs.readFileSync(logFile, 'utf8'));
       if (Array.isArray(previous)) events.push(...previous.slice(0, 100));
     } catch { /* A new install has no connection history. */ }
-    void refreshModelIndex();
+    // The table of the phone models is not read here. It is read when a phone
+    // is found, and only one of the three places it can come from is read,
+    // so that the work of reading it is not done twice.
     const studioPermission = (contents, permission, origin, details) =>
       (origin === 'omnicast://app' || origin === 'omnicast://app/') &&
       ((permission === 'fullscreen' && contents === window?.webContents) ||
@@ -3713,10 +3912,10 @@ if (isTheOnlyInstance) {
       if (groupMirror) throw new Error('Close the native group windows first.');
       return liveWall.start(id,keys,quality);
     });
-    handle('ios-interfaces',iosInterfaces);
+    handle('ios-interfaces', () => appleReceiver().interfaces());
     handle('ios-pair',pairAppleTarget);
     handle('ios-stop',id=>iosReceivers.get(id)?.close());
-    handle('rustdesk', (action, id) => rustDesk(action, id));
+    handle('rustdesk', (action, id) => require('./rustdesk.cjs').rustDesk(action, id));
     handle('power-action', async (key, kind, transport, mode, action) => {
       const args = power.powerArgs(mode, action);
       const target = connections.find(link => link.key === key && link.kind === kind && link.transport === transport && link.state === mode);
@@ -3747,7 +3946,7 @@ if (isTheOnlyInstance) {
       void discover();
       return true;
     });
-    handle('remote-computer', (protocol, hostname, port) => openRemoteComputer(protocol, hostname, port, {
+    handle('remote-computer', (protocol, hostname, port) => require('./remote-computer.cjs').openRemoteComputer(protocol, hostname, port, {
       tempDir: app.getPath('temp'),
       async openVnc(uri) {
         const name = app.getApplicationNameForProtocol(uri);
@@ -3790,32 +3989,37 @@ if (isTheOnlyInstance) {
       return taskQueue.manage(id, action);
     });
     let downloadsError;
-    try {
-      const userData = app.getPath('userData');
-      downloads = createDownloads({
-        file: path.join(userData, 'downloads.json'),
-        root: path.join(userData, 'downloads'),
-        run,
-        ffmpeg: localFFmpeg(),
-        ffprobe: localFFprobe(),
-        ytDlp: localYtDlp(),
-        publish,
-        // The folder the files are saved in when the user did not choose one.
-        defaultDirectory: settings.downloadDestination || app.getPath('downloads'),
-      });
-    } catch (e) {
-      downloadsError = 'Could not load downloads.json: ' + e.message;
-      log('Error', downloadsError);
-    }
-    // The game profiles are the settings that belong to a game rather than to
-    // a phone, so they are shared between the phones of the same account.
-    gameProfiles = createGameProfiles({ file: path.join(app.getPath('userData'), 'game-profiles.json') });
+    // The download manager is made when the app opens, but it is not asked
+    // for until a download is wanted. Making it later means the file of the
+    // downloads and the library that fetches them are read at that moment
+    // and not at every start of the app.
+    const openDownloads = () => {
+      if (downloads || downloadsError) return downloads;
+      try {
+        const userData = app.getPath('userData');
+        downloads = require('./downloads/index.cjs').createDownloads({
+          file: path.join(userData, 'downloads.json'),
+          root: path.join(userData, 'downloads'),
+          run,
+          ffmpeg: localFFmpeg(),
+          ffprobe: localFFprobe(),
+          ytDlp: localYtDlp(),
+          publish,
+          // The folder the files are saved in when the user did not choose one.
+          defaultDirectory: settings.downloadDestination || app.getPath('downloads'),
+        });
+      } catch (e) {
+        downloadsError = 'Could not load downloads.json: ' + e.message;
+        log('Error', downloadsError);
+      }
+      return downloads;
+    };
     handle('download-resolve', async url => {
-      if (!downloads) throw new Error(downloadsError);
+      if (!openDownloads()) throw new Error(downloadsError);
       return downloads.resolve(url);
     });
     handle('download-add', async job => {
-      if (!downloads) throw new Error(downloadsError);
+      if (!openDownloads()) throw new Error(downloadsError);
       // The folder that is in use is applied here, so a download always lands
       // where the user chose, even if the page was opened before the choice
       // was made.
@@ -3873,11 +4077,11 @@ if (isTheOnlyInstance) {
     // the solution, and does not raise a popup.
     handle('quiet-failure', (problem, detail) => logQuiet(problem, detail));
     handle('download-change', (id, action) => {
-      if (!downloads) throw new Error(downloadsError);
+      if (!openDownloads()) throw new Error(downloadsError);
       return downloads.change(id, action);
     });
     handle('download-reveal', id => {
-      if (!downloads) throw new Error(downloadsError);
+      if (!openDownloads()) throw new Error(downloadsError);
       const output = downloads.outputOf(id);
       if (!output) throw new Error('That download no longer exists.');
       shell.showItemInFolder(output);
@@ -3908,14 +4112,17 @@ if (isTheOnlyInstance) {
       // exported: the fetched one when it is there, and the one that comes
       // with the app otherwise. The export is of the catalogue and of nothing
       // else, so no phone and no person is in it.
-      if (!modelIndex || !modelIndex.size) throw new Error('The catalogue of phone models is not ready yet.');
+      // The export is of the whole catalogue, so the table is read here if it
+      // has not been read yet.
+      const index = await readModelIndex();
+      if (!index || !index.size) throw new Error('The catalogue of phone models is not ready yet.');
       const choice = await dialog.showSaveDialog(window, {
         title: 'Export the catalogue of phone models',
         defaultPath: 'omnicast-phone-catalog.csv',
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
-      if (choice.canceled || !choice.filePath) return { saved: false, models: modelIndex.size };
-      const written = await catalogExport.write(choice.filePath, modelIndex, { version: app.getVersion() });
+      if (choice.canceled || !choice.filePath) return { saved: false, models: index.size };
+      const written = await catalogExport.write(choice.filePath, index, { version: app.getVersion() });
       return { saved: true, models: written.models, file: path.basename(choice.filePath) };
     });
     handle('group-health', keys => forGroup(keys, async key => {
@@ -4017,7 +4224,7 @@ if (isTheOnlyInstance) {
     });
     handle('connect', connectWireless);
     handle('disconnect', disconnectWireless);
-    handle('usb-wireless', usbWireless.action);
+    handle('usb-wireless', (...args) => openUsbWireless().action(...args));
     handle('wireless-scan', wirelessServices);
     handle('wireless-qr-new', () => qrCredentials().payload);
     handle('wireless-qr-poll', pollPairingQR);
@@ -4026,7 +4233,7 @@ if (isTheOnlyInstance) {
       // ones, so a partial update does not lose them.
       const autoChanged = settings.autoWirelessOnUsb !== (options || {}).autoWirelessOnUsb;
       const updated = saveSettings(options || {});
-      if (autoChanged && !workerOnly) usbWireless.preferenceChanged();
+      if (autoChanged && !workerOnly) openUsbWireless().preferenceChanged();
       // The choices of the lock are kept in the lock itself as well, so that
       // the page does not have to be open for the change to take effect.
       if (appLock && updated.appLock) {
@@ -4065,6 +4272,10 @@ if (isTheOnlyInstance) {
       // the page shows them and a reset of the settings does not throw the
       // secret away.
       saveSettings({ appLock: { ...settings.appLock, enabled: true, kind: appLock.settings.kind } });
+      // The computer is asked about its reader now that there is a lock for
+      // it to open, and the answer is asked for again because the reader may
+      // have been plugged in since the last time.
+      biometric.forgetCapability();
       publish();
       return { ok: true, message: 'The lock is on.', state: appLock.describe() };
     });
@@ -4072,6 +4283,7 @@ if (isTheOnlyInstance) {
       const problem = appLock.clearSecret(secret);
       if (problem) return { ok: false, message: problem };
       saveSettings({ appLock: { ...settings.appLock, enabled: false } });
+      biometric.forgetCapability();
       publish();
       return { ok: true, message: 'The lock is off.', state: appLock.describe() };
     });
@@ -4105,12 +4317,12 @@ if (isTheOnlyInstance) {
     });
     handle('app-lock-biometric-unlock', () => unlockWithBiometric());
     handle('capture-cameras', async (key, kind) => cameraList(requireDevice(key, kind)));
-    handle('game-profiles', () => gameProfiles.list());
-    handle('game-profile', (packageName) => gameProfiles.ensure(packageName));
-    handle('game-profile-change', (packageName, changes) => gameProfiles.update(packageName, changes || {}));
-    handle('game-profile-remove', (packageName) => { gameProfiles.remove(packageName); return true; });
-    handle('game-profile-export', (packageName) => gameProfiles.export(gameProfiles.ensure(packageName)));
-    handle('game-profile-import', (data) => gameProfiles.adopt(data));
+    handle('game-profiles', () => openGameProfiles().list());
+    handle('game-profile', (packageName) => openGameProfiles().ensure(packageName));
+    handle('game-profile-change', (packageName, changes) => openGameProfiles().update(packageName, changes || {}));
+    handle('game-profile-remove', (packageName) => { openGameProfiles().remove(packageName); return true; });
+    handle('game-profile-export', (packageName) => openGameProfiles().export(openGameProfiles().ensure(packageName)));
+    handle('game-profile-import', (data) => openGameProfiles().adopt(data));
     handle('otg', startOtg);
     handle('otg-stop', () => otg?.stop());
     handle('terminal-start', (key, kind) => terminal.start(requireDevice(key, kind)));

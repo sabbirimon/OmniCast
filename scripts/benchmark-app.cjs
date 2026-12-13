@@ -50,6 +50,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { killTree } = require('./kill-tree.cjs');
 
 const root = path.resolve(__dirname, '..');
 
@@ -111,9 +112,10 @@ function runOnce(build, round) {
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.stdout.on('data', (chunk) => { stderr += chunk; });
-    const timer = setTimeout(() => child.kill('SIGKILL'), RUN_TIMEOUT);
+    const timer = setTimeout(() => killTree(child), RUN_TIMEOUT);
     child.on('close', (code) => {
       clearTimeout(timer);
+      killTree(child);
       let report = null;
       try { report = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* The run failed. */ }
       fs.rmSync(userData, { recursive: true, force: true });
