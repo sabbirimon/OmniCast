@@ -287,6 +287,52 @@ test('the search asks for every query when it is not told to stop', () => {
   });
 });
 
+test('a name of nothing but digits is never the picture of a phone', () => {
+  // The catalogue holds rows whose name is a bare number: "102017" of
+  // Wishtel, "666770" of Bergstrom, "100071486" of onn. Those are the
+  // numbers of devices, not names, and the numbers of many other things on
+  // Commons. The table held a photograph of a windmill for one of them, a
+  // video effect for another, and a basketball game for the third.
+  assert.equal(nameRank('Wilton Windmill - geograph.org.uk - 666770', '666770'), 9);
+  assert.equal(nameRank('Effect 20190609 102017', '102017'), 9);
+  assert.equal(nameRank('Milwaukee Bucks vs Seattle SuperSonics - February 14th, 2006 (100071486)', '100071486'), 9);
+  assert.equal(aboutPhone('Wilton Windmill - geograph.org.uk - 666770', '666770', 'BERGSTROM'), false);
+  // The maker does not save it, because the maker of such a row is a bare
+  // code as well.
+  assert.equal(aboutPhone('onn. 100071486', '100071486', 'onn.'), false);
+});
+
+test('the server is not asked about a name of nothing but digits', () => {
+  // A search for "666770" is a search for a number of the catalogue, and the
+  // server answers it with a photograph of a windmill. The request is not
+  // made at all.
+  let calls = 0;
+  const fetch = async () => {
+    calls += 1;
+    return Response.json({ query: { pages: {} } });
+  };
+  return findPhoto(fetch, '666770', 'BERGSTROM').then((photo) => {
+    assert.equal(photo, undefined, 'a picture was found for a name of nothing but digits.');
+    assert.equal(calls, 0, 'the server was asked about a name of nothing but digits.');
+  });
+});
+
+test('a name that carries a digit and a word is still looked for', () => {
+  // The rule is about names of nothing but digits, and not about names that
+  // begin with one. "5-Inches" and "50 Platinum" are names.
+  assert.ok(nameRank('5 inches', '5-Inches') < 9, 'the name "5-Inches" was refused.');
+  assert.ok(nameRank('Phone archos 50 platinum', '50 Platinum') < 9, 'the name "50 Platinum" was refused.');
+  assert.ok(aboutPhone('5 inches', '5-Inches', 'Upserve'), true);
+});
+
+test('the table holds no name of nothing but digits', () => {
+  // The table that ships with the app must not hold a number as a name of a
+  // phone. A row like that shows the picture of something else.
+  const rows = JSON.parse(zlib.gunzipSync(fs.readFileSync(tableFile)).toString('utf8'));
+  const numbers = Object.keys(rows).filter((name) => /^[0-9]+$/.test(name.trim()));
+  assert.deepEqual(numbers, [], 'the table holds names of nothing but digits: ' + numbers.join(', '));
+});
+
 test('the table is a file of names and pictures', () => {
   assert.ok(fs.existsSync(tableFile), 'the table of the pictures is not there.');
   const rows = JSON.parse(zlib.gunzipSync(fs.readFileSync(tableFile)).toString('utf8'));

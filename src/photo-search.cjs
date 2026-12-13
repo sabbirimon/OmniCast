@@ -93,6 +93,24 @@ function licensedPhoto(photo) {
 // other thing on the server is called.
 const shortestName = 6;
 
+// The names that are nothing but digits.
+//
+// The catalogue holds rows whose name is a bare number: "102017" of
+// Wishtel, "666770" of Bergstrom, "100071486" of onn. These are not names at
+// all — they are the numbers the catalogue gives a device, and they are the
+// numbers of many other things on Commons. A search for "666770" found a
+// photograph of a windmill in Wilton, "102017" found a video effect, and
+// "100071486" found a photograph of a basketball game.
+//
+// The maker does not save them either: the maker of such a row is a bare
+// code as well ("onn."), so there is no file on the server that carries both
+// the maker and the number. A name of nothing but digits is therefore never
+// looked for, and the phone is shown without a picture.
+//
+// A name that carries a digit and a word — "5-Inches", "50 Platinum" — is a
+// name, and is looked for as one.
+const onlyDigits = /^[0-9]+$/;
+
 // The words that tell two models of the same family apart.
 //
 // A maker puts the word at the end of the name: "Galaxy S24 Ultra", "Redmi
@@ -135,6 +153,10 @@ function nameRank(name, wanted, brand = '') {
   const flat = tight(name);
   const target = tight(wanted);
   if (!target || !flat.includes(target)) return 9;
+  // A name of nothing but digits is the number of a device and not a name,
+  // and the number is the number of many other things on the server. It is
+  // never the picture of the phone.
+  if (onlyDigits.test(target)) return 9;
   if (flat === target) return 0;
   // The name of the phone must be a whole name and not the front of another
   // one. The file "Samsung Galaxy A50 screen" carries "Galaxy A50s" in the
@@ -322,6 +344,10 @@ function aboutPhone(name, wanted, brand) {
   const flat = tight(name);
   const target = tight(wanted);
   if (!target || !flat.includes(target)) return false;
+  // A name of nothing but digits is not a name. It cannot stand on its own,
+  // and the maker of such a row is a bare code as well, so there is no file
+  // that could be about this phone.
+  if (onlyDigits.test(target)) return false;
   // A name that carries a number is known on its own, and so is a name that
   // is long enough to be told from the other names.
   const standsAlone = target.length >= shortestName && /\d/.test(target);
@@ -434,6 +460,10 @@ function queriesFor(title, brand) {
 // @return {Promise<object|undefined>} the picture, or nothing when there is
 //   none
 async function findPhoto(fetch, title, brand = '', { width = 500, pause = 0, limit = requestLimit, queries = 0 } = {}) {
+  // A name of nothing but digits is not a name, so it is not looked for at
+  // all: the server is not asked about it, and the phone is shown without a
+  // picture rather than with the picture of a windmill.
+  if (onlyDigits.test(tight(title))) return undefined;
   const all = queriesFor(title, brand);
   // A cap of zero means every query is asked, which is the whole search.
   const asked = queries > 0 ? all.slice(0, queries) : all;
