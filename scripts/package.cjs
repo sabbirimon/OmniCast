@@ -32,6 +32,13 @@ const engine = '5.1';const platforms = {
     sha: 'c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4',
     title: 'Windows-x64', extension: 'zip',
   },
+  'win32-arm64': {
+    platform: 'win32', arch: 'arm64',
+    electron: '86a22b905a56566a221dfc225750317e50be326b33d8bf29292bc883b78661e3',
+    archive: 'scrcpy-winarm64-v5.1.zip',
+    sha: 'd8ef91552640f896fd79a8d09e0ed7b8dac7fc43263e26e4203b680c7a287ddc',
+    title: 'Windows-ARM64', extension: 'zip',
+  },
   linux: {
     electron: '0a63ce0e2b6a69d6ced7194949934b8414a6dadeca82910f88dc8720a1433269',
     archive: 'scrcpy-linux-x86_64-v5.1.tar.gz',
@@ -280,7 +287,7 @@ function verifyEngine(binary) {
 // them through the resources directory and never through the PATH.
 async function stageHelpers(tools, platform, arch) {
   const key = platform + '-' + arch;
-  const build = helperBuilds[key];
+  const build = helperBuilds[key === 'win32-arm64' ? 'win32-x64' : key];
   if (!build) throw new Error('No bundled helpers are known for ' + key + '.');
   const suffix = platform === 'win32' ? '.exe' : '';
   for (const name of ['ffmpeg', 'ffprobe']) {
@@ -328,7 +335,7 @@ async function packagePlatform(target) {
     await stageHelpers(tools, platform, arch);
     if (platform === 'win32') {
       execute('go', ['build', '-trimpath', '-o', path.join(tools, 'mirror-host.exe'), path.join(root, 'scripts', 'mirror-host-windows.go')], {
-        env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
+        env: { ...process.env, GOOS: 'windows', GOARCH: arch === 'arm64' ? 'arm64' : 'amd64', CGO_ENABLED: '0' },
       });
     }
     const source = path.join(unpack, 'source');

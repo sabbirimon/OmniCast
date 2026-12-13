@@ -72,3 +72,37 @@ jobs:
           node scripts/package.cjs win32
       - uses: actions/upload-artifact@v4
         with: { name: studio-win32, path: dist/*.zip, if-no-files-found: error }
+  windows-arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, architecture: arm64 }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: true
+          install: >-
+            base-devel unzip wget autoconf automake libtool patch
+            mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-gcc-compat
+            mingw-w64-clang-aarch64-meson mingw-w64-clang-aarch64-ninja
+            mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-zlib
+      - name: Compile native ARM64 engine and FFmpeg
+        shell: 'msys2 {0}'
+        run: |
+          engine=$(mktemp -d)
+          git -C third_party/scrcpy archive HEAD | tar -xf - -C "$engine"
+          cp -R native/. "$engine/"
+          patch -s -d "$engine" -p1 < scripts/omnicast-mirror.patch
+          VERSION=5.1 bash "$engine/release/build_windows.sh" arm64
+          out=.cache/engines/win32-arm64/tools
+          mkdir -p "$out"
+          cp "$engine/release/work/build-winarm64/dist/scrcpy.exe" "$out/omnicast-mirror.exe"
+          cp "$engine/release/work/build-winarm64/dist/"*.dll "$out/"
+      - run: npm ci
+      - shell: bash
+        run: node scripts/package.cjs win32-arm64
+      - uses: actions/upload-artifact@v4
+        with: { name: studio-win32-arm64, path: dist/*.zip, if-no-files-found: error }

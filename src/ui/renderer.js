@@ -3327,7 +3327,9 @@ $('virtual-form').addEventListener('submit', async (event) => {
     $('virtual-field').value = '';
   }
 });
-$('virtual-dialog').addEventListener('close', () => { virtualTarget = null; $('virtual-field').value = ''; });
+$('virtual-dialog').addEventListener('close', () => {
+  if (!$('virtual-dialog').open) { virtualTarget = null; $('virtual-field').value = ''; }
+});
 setInterval(refreshControls, 3000);
 // The live readings of the device panel: the meters of the phone and the
 // state of its quick settings tiles.

@@ -17,6 +17,10 @@ const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+// A distribution-provided Electron (Alpine) locates its runtime separately from the app resources.
+const appResourceDirectory = path.resolve(__dirname, '..', '..');
+const studioResources = process.defaultApp && fs.existsSync(path.join(appResourceDirectory, 'tools', 'omnicast-mirror'))
+  ? appResourceDirectory : process.resourcesPath;
 const { pathToFileURL } = require('node:url');
 const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress, engineFallbackState } = require('./devices.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
@@ -143,7 +147,7 @@ app.setName('OmniCast');
 // the code sits inside the archive when the app is packaged and outside it
 // when the app runs from a checkout.
 {
-  const icon = findIcon(path.resolve(__dirname, '..'), process.resourcesPath);
+  const icon = findIcon(path.resolve(__dirname, '..'), studioResources);
   if (icon && app.dock) {
     const image = nativeImage.createFromPath(icon);
     // An empty image means the mark was not read, and setting an empty
@@ -226,7 +230,7 @@ async function scanBootModes() {
   modeScan = true;
   try {
     // Recheck for Platform-Tools installed while Studio is open.
-    if (!platformTools?.fastboot) platformTools = findTools(process.resourcesPath, { adbOnly: true });
+    if (!platformTools?.fastboot) platformTools = findTools(studioResources, { adbOnly: true });
     const { fastboot } = platformTools;
     let scanError = '';
     const [loaders, usb] = await Promise.all([
@@ -991,7 +995,7 @@ function mirrorDockBundle(scrcpy, deviceKey) {
   try {
     const photo = nativeImage.createFromBuffer(fs.readFileSync(file));
     if (photo.isEmpty()) return undefined;
-    const mark = findIcon(path.resolve(__dirname, '..'), process.resourcesPath);
+    const mark = findIcon(path.resolve(__dirname, '..'), studioResources);
     if (!mark) return undefined;
     const appMark = nativeImage.createFromBuffer(fs.readFileSync(mark));
     if (appMark.isEmpty()) return undefined;
@@ -1400,7 +1404,7 @@ function findBinary(name, override) {
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const paths = [
     override,
-    path.join(process.resourcesPath, 'tools', name + suffix),
+    path.join(studioResources, 'tools', name + suffix),
     ...[...(process.env.PATH || '').split(path.delimiter), '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin']
       .filter(Boolean).map((dir) => path.join(dir, name + suffix)),
   ];
@@ -1410,11 +1414,11 @@ function findBinary(name, override) {
 }
 
 function getTools() {
-  return tools ||= findTools(process.resourcesPath);
+  return tools ||= findTools(studioResources);
 }
 
 function adb(args, options) {
-  const { adb: executable, env } = platformTools ||= findTools(process.resourcesPath, { adbOnly: true });
+  const { adb: executable, env } = platformTools ||= findTools(studioResources, { adbOnly: true });
   return run(executable, args, { env, ...options });
 }
 
@@ -2000,7 +2004,7 @@ function childMirror(args, { legacyReady, onStreamStatus, disconnect, onInputDen
   const { scrcpy, env } = getTools();
   let command = scrcpy;
   if (process.platform === 'win32') {
-    command = path.join(process.resourcesPath, 'tools', 'mirror-host.exe');
+    command = path.join(studioResources, 'tools', 'mirror-host.exe');
     args = [scrcpy, ...args];
   }
   // The mark the mirror wears in the dock is the mark of the bundle the
@@ -3275,7 +3279,7 @@ async function screenshot(key, kind) {
 }
 
 async function screenBytes(target) {
-  const { adb: executable, env } = platformTools ||= findTools(process.resourcesPath, { adbOnly: true });
+  const { adb: executable, env } = platformTools ||= findTools(studioResources, { adbOnly: true });
   const bytes = await new Promise((resolve, reject) => {
     execFile(executable, [...adbTarget(target), 'exec-out', 'screencap', '-p'],
       { env, timeout: 8000, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, windowsHide: true },
@@ -3625,7 +3629,7 @@ function openWindow() {
     backgroundColor: '#10191e', title: 'OmniCast',
     // The same mark the dock uses. It is the window's mark on the platforms
     // that show one, and on macOS it is the mark of the app itself.
-    icon: findIcon(path.resolve(__dirname, '..'), process.resourcesPath) || undefined,
+    icon: findIcon(path.resolve(__dirname, '..'), studioResources) || undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
   window.removeMenu();
@@ -3837,7 +3841,7 @@ if (isTheOnlyInstance) {
     });
     stateFile = path.join(app.getPath('userData'), 'devices.json');
     catalogClient = createCatalogClient({
-      resources: process.resourcesPath, folder: app.getPath('userData'), packaged: app.isPackaged,
+      resources: studioResources, folder: app.getPath('userData'), packaged: app.isPackaged,
       downloadUpdate: async () => (await download(catalogFetch, catalogUrl, 16 * 1024 * 1024)).data,
     });
     callManager = createCallManager({ app, dialog, getWindow: () => window, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe });
