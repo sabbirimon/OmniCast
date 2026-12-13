@@ -18,9 +18,11 @@ cp packaging/linux/APKBUILD /tmp/recipe/
 cd /tmp/recipe
 sed -i "s/^pkgver=.*/pkgver=$(node -p "require('/source/package.json').version")/" APKBUILD
 abuild-keygen -a -i -n
-abuild -F -r
-find /root/packages -name 'omnicast-*.apk' -exec cp {} /source/dist/alpine/ \;
-cp /root/.abuild/*.rsa.pub /source/dist/alpine/
+abuild -F -P /tmp/omnicast-packages -r
+find /tmp/omnicast-packages -name 'omnicast-*.apk' -exec cp {} /source/dist/alpine/ \;
+public_key=$(find /root/.config/abuild /root/.abuild -type f -name '*.rsa.pub' 2>/dev/null | head -1)
+test -n "$public_key"
+cp "$public_key" /source/dist/alpine/
 apk add /source/dist/alpine/*.apk
 /usr/lib/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
 ELECTRON_RUN_AS_NODE=1 electron -p 'process.arch'
