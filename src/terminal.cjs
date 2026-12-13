@@ -13,13 +13,18 @@ function createTerminal({ getTools, send }) {
   }
 
   return {
-    start(target) {
+    start(target, options = {}) {
       close();
-      const { adb, env } = getTools();
+      const harmony = options.hdc;
+      const tools = harmony ? {} : getTools();
       const selector = /^\d+$/.test(target.transport) ? ['-t', target.transport] : ['-s', target.serial];
-      const child = spawn(adb, [
-        ...selector, 'shell', '-tt', 'export TERM=xterm-256color; exec sh -i',
-      ], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const dimension = (value, fallback) => Number.isInteger(value) && value >= 2 && value <= 1000 ? value : fallback;
+      const setup = 'export TERM=xterm-256color; stty rows ' + dimension(options.rows, 24)
+        + ' cols ' + dimension(options.cols, 80) + ' 2>/dev/null; exec sh -i';
+      const args = harmony ? ['-t', target.serial, 'shell'] : [...selector, 'shell', '-tt', setup];
+      const child = spawn(harmony || tools.adb, args, {
+        env: tools.env || process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      });
       const id = randomUUID();
       session = { id, child };
       child.stdin.on('error', () => {});
@@ -34,7 +39,8 @@ function createTerminal({ getTools, send }) {
         output = '';
       }
       function append(chunk) {
-        output = (output + chunk).slice(-65536);
+        if (output.length + chunk.length > 65536) flush();
+        output += chunk;
         timer ||= setTimeout(flush, 25);
       }
       child.stdout.on('data', append);

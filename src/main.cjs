@@ -151,12 +151,11 @@ app.setName('OmniCast');
     if (!image.isEmpty()) app.dock.setIcon(image);
   }
 }
-protocol.registerSchemesAsPrivileged([{ scheme: 'omnicast', privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'omnicast', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const page = 'omnicast://app/index.html';
 const vendors = new Map([
-  ['/xterm.js', require.resolve('@xterm/xterm')],
-  ['/xterm.css', require.resolve('@xterm/xterm/css/xterm.css')],
-  ['/fit.js', require.resolve('@xterm/addon-fit')],
+  ['/ghostty.js', require.resolve('ghostty-web')],
+  ['/ghostty-vt.wasm', require.resolve('ghostty-web/ghostty-vt.wasm')],
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
@@ -182,6 +181,7 @@ let catalogClient;
 let settings = { ...defaults };
 let otg;
 let pairingPromise;
+const phoneBridges = require('./phone-bridges.cjs');
 const terminal = createTerminal({
   getTools,
   send(data) { if (window && !window.isDestroyed()) window.webContents.send('terminal-data', data); },
@@ -4626,7 +4626,16 @@ if (isTheOnlyInstance) {
     handle('game-profile-import', (data) => openGameProfiles().adopt(data));
     handle('otg', startOtg);
     handle('otg-stop', () => otg?.stop());
-    handle('terminal-start', (key, kind) => terminal.start(requireDevice(key, kind)));
+    handle('bridge-devices', phoneBridges.listTargets);
+    handle('bridge-details', phoneBridges.details);
+    handle('terminal-start', async (key, kind, dimensions) => {
+      if (kind === 'harmony') {
+        await phoneBridges.checkTarget('harmony', key);
+        return terminal.start({serial: key, title: key}, {hdc: phoneBridges.executable('hdc')});
+      }
+      const { cols, rows } = dimensions || {};
+      return terminal.start(requireDevice(key, kind), {cols, rows});
+    });
     handle('terminal-input', terminal.input);
     handle('terminal-stop', terminal.close);
     handle('adb-help', () => adb(['help']));

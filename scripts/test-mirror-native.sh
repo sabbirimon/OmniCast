@@ -85,8 +85,17 @@ else
   app/deps/libusb.sh "$host" native static
 fi
 
+# VA-API and DRM headers come from the Linux SDK, as in the upstream release.
+system_pc=
+if [[ "$host" == linux ]]; then
+  system_pc="$work/system-pkgconfig"
+  mkdir -p "$system_pc"
+  for lib in libdrm libva libva-drm; do
+    ln -sf "$(pkg-config --variable=pcfiledir "$lib")/$lib.pc" "$system_pc/"
+  done
+fi
 unset PKG_CONFIG_PATH
-export PKG_CONFIG_LIBDIR="$deps/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$deps/lib/pkgconfig${system_pc:+:$system_pc}"
 meson setup "$work/build" \
   -Dc_args="-I$deps/include" -Dc_link_args="-L$deps/lib" \
   --buildtype=debug -Dcompile_server=false -Dportable=true -Dstatic=true \

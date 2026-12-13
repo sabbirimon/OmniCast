@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
   <title>OmniCast Studio — mirror and control Android devices</title>
   <meta name="description" content="OmniCast Studio mirrors and controls Android devices on your desktop over USB or Wi-Fi: a live picture with low latency, a keyboard and mouse that reach the phone, sound routed to the phone, the computer or both, screen recording, file transfer, a wall of many phones, and streaming to the platforms people actually use.">
   <meta name="application-name" content="OmniCast Studio">
@@ -51,10 +51,7 @@
   }
   </script>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="xterm.css">
   <link rel="icon" href="omnicast.png">
-  <script src="xterm.js" defer></script>
-  <script src="fit.js" defer></script>
   <script src="jsqr.js" defer></script>
   <script src="qrcode.js" defer></script>
   <script src="wall-handoff.js" defer></script>
@@ -265,7 +262,7 @@
           <label>Direction<select id="call-direction"><option value="unspecified">Unspecified</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option></select></label>
         </div>
         <label class="search-label">Notes<textarea id="call-notes" maxlength="2000" rows="2"></textarea></label>
-        </details><div class="action-row"><button type="button" class="link" id="call-detect">Use foreground app</button><label class="checkbox"><input type="checkbox" id="call-phone-copy"> Also copy finished media and details to this phone</label></div>
+        </details><div class="action-row"><label class="checkbox"><input id="call-remember" type="checkbox"> Remember capture options for this phone</label><button type="button" class="link" id="call-detect">Use foreground app</button><label class="checkbox"><input type="checkbox" id="call-phone-copy"> Also copy finished media and details to this phone</label></div>
         <p class="capture-note">Call audio depends on the device, Android version, and calling app. Android can return silence or exclude protected video. A saved audio track still needs a listening check. Number and contact details are entered by you. Let participants know you are recording.</p>
         <div class="action-row"><button type="submit" class="button primary" id="call-start">Start call capture</button><span id="call-status" role="status"></span></div>
       </form>
@@ -565,16 +562,24 @@
   </main>
 
   <main id="adb-tools" class="page subpage" hidden>
-    <div class="page-intro"><h1>Android tools</h1><p id="adb-target">Select an authorized Android connection to open its shell.</p></div>
+    <div class="page-intro"><h1>Phone tools</h1><p id="adb-target">Select an authorized Android connection to open its shell.</p></div>
     <section class="guide-card terminal-card">
       <div class="card-head">
-        <h2>Device terminal</h2>
+        <h2>Ghostty device terminal</h2>
         <div class="action-row">
           <button type="button" id="terminal-open" class="button primary">Open shell</button>
           <button type="button" id="terminal-close" class="button secondary" disabled>Close shell</button>
         </div>
       </div>
-      <div id="terminal" aria-label="Android shell terminal"></div>
+      <div class="options">
+        <label>Phone platform<select id="terminal-platform"><option value="android">Android · ADB</option><option value="harmony">HarmonyOS · HDC</option><option value="ios">iPhone or iPad · Diagnostics</option></select></label>
+        <label id="bridge-target-label" hidden>Connected device<select id="bridge-target"></select></label>
+      </div>
+      <div class="action-row"><button type="button" class="button secondary" id="bridge-refresh" hidden>Refresh devices</button>
+        <button type="button" class="button secondary" id="bridge-details" hidden>Read device info</button>
+        <button type="button" class="button secondary" id="terminal-clear" disabled>Clear terminal</button></div>
+      <div id="terminal" aria-label="Device terminal"></div>
+      <pre id="bridge-result" class="command-output" hidden></pre>
       <p id="terminal-status" role="status">Open an interactive shell on the selected phone. Use Ctrl+C to interrupt or type exit to close.</p>
     </section>
     <section class="guide-card adb-actions">
@@ -832,6 +837,8 @@
       <button type="button" class="button secondary" id="add-phone-scan">Scan USB</button><p id="add-phone-status" role="status"></p><div id="add-phone-results"></div></section>
     <section><h3>Android over Wi-Fi</h3><p>On Android 11 or later, join the same Wi-Fi network and open Wireless debugging. Choose “Pair device with pairing code.”</p>
       <button type="button" class="button primary" id="add-phone-wifi">Pair over Wi-Fi</button></section>
+    <section><h3>HarmonyOS over USB</h3><p>Enable USB debugging and approve this computer. Open Phone tools to select your HDC target.</p>
+      <button type="button" class="button secondary" id="add-harmony">Open HarmonyOS tools</button></section>
     <section><h3>iPhone or iPad</h3><p>Use the OmniCast iOS companion and a pairing link to share the screen over Wi-Fi. The receiving tile is view-only.</p>
       <button type="button" class="button secondary" data-apple-setup>Open screen sharing</button></section>
   </dialog>

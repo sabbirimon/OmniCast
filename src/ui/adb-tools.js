@@ -5,48 +5,126 @@ let terminalPending = false;
 let terminalView;
 let terminalFit;
 
+const platformPicker = $('terminal-platform');
+const bridgeTarget = $('bridge-target');
+let scanning = false;
+let rendererLoad;
+let scanGeneration = 0;
+
 function updateAdbTarget() {
   const { phone, route } = current();
-  const ready = route?.state === 'device';
-  $('adb-target').textContent = ready ? nameOf(phone) + ' · ' + routes[route.kind] + ' · debugging authorized'
-    : 'Select an authorized Android connection on the Devices page.';
-  $('terminal-open').disabled = !ready || terminalPending || Boolean(terminalId);
+  const platform = platformPicker.value;
+  const android = platform === 'android';
+  const ios = platform === 'ios';
+  const ready = android ? route?.state === 'device' : Boolean(bridgeTarget.value);
+  $('adb-target').textContent = android ? (ready ? nameOf(phone) + ' · ' + routes[route.kind] + ' · debugging authorized'
+    : 'Select an authorized Android connection on the Devices page.')
+    : ios ? 'Unlock the iPhone or iPad and trust this computer to read device information over USB.'
+    : 'Enable developer mode and USB debugging on the HarmonyOS device, then approve this computer.';
+  $('terminal-open').hidden = $('terminal-close').hidden = $('terminal-clear').hidden = $('terminal').hidden = ios;
+  $('bridge-target-label').hidden = $('bridge-refresh').hidden = android;
+  $('bridge-details').hidden = android;
+  $('bridge-details').disabled = !ready || scanning;
+  $('terminal-open').disabled = !ready || scanning || terminalPending || Boolean(terminalId);
   $('terminal-close').disabled = !terminalId;
-  for (const button of document.querySelectorAll('[data-recipe]')) button.disabled = !ready;
+  $('terminal-clear').disabled = !terminalView;
+  bridgeTarget.disabled = platformPicker.disabled = terminalPending || Boolean(terminalId);
+  $('bridge-refresh').disabled = scanning || bridgeTarget.disabled;
+  document.querySelector('.adb-actions').hidden = $('adb-help').hidden = !android;
+  for (const button of document.querySelectorAll('[data-recipe]')) button.disabled = !android || !ready;
 }
 
-function prepareTerminal() {
-  if (!terminalView) {
-    terminalView = new Terminal({
-      cursorBlink: true, fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: 13, scrollback: 1500,
-      fontWeight: '400', theme: { background: '#0c151c', foreground: '#dce9ed', cursor: '#94edca' },
+async function refreshBridge() {
+  const generation = ++scanGeneration;
+  const platform = platformPicker.value;
+  const previous = bridgeTarget.value;
+  bridgeTarget.replaceChildren();
+  $('bridge-result').hidden = true;
+  scanning = platform !== 'android';
+  $('terminal-status').textContent = scanning ? 'Looking for connected devices…' : 'Open a shell to type commands on the selected Android device.';
+  updateAdbTarget();
+  if (!scanning) return;
+  try {
+    const result = await window.omni.bridgeDevices(platform);
+    if (generation !== scanGeneration) return;
+    if (!result.ok) throw new Error(result.error);
+    bridgeTarget.replaceChildren(...result.result.map(id => new Option(id, id)));
+    restoreSelect(bridgeTarget, previous);
+    $('terminal-status').textContent = !bridgeTarget.length ? 'No devices found. Check the USB connection and refresh.'
+      : platform === 'ios' ? 'Choose Read device info to query the paired device.' : 'Open an interactive HarmonyOS shell on the selected device.';
+  } catch (error) {
+    if (generation === scanGeneration) $('terminal-status').textContent = error.message;
+  } finally {
+    if (generation === scanGeneration) { scanning = false; updateAdbTarget(); }
+  }
+}
+platformPicker.onchange = $('bridge-refresh').onclick = refreshBridge;
+$('add-harmony').onclick = () => {
+  $('add-phone-dialog').close();
+  setPage('adb-tools');
+  if (!platformPicker.disabled) { platformPicker.value = 'harmony'; void refreshBridge(); }
+};
+bridgeTarget.onchange = () => { $('bridge-result').hidden = true; updateAdbTarget(); };
+$('bridge-details').onclick = async () => {
+  const key = bridgeTarget.value;
+  const generation = scanGeneration;
+  const reply = await invoke(window.omni.bridgeDetails(platformPicker.value, key));
+  if (!reply || generation !== scanGeneration || bridgeTarget.value !== key) return;
+  $('bridge-result').textContent = reply.result;
+  $('bridge-result').hidden = false;
+};
+$('terminal-clear').onclick = () => { terminalView?.clear(); terminalView?.focus(); };
+
+async function loadTerminalRenderer() {
+  if (!window.GhosttyWeb) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'ghostty.js';
+      script.onload = resolve;
+      script.onerror = () => { script.remove(); reject(new Error('Could not load the bundled Ghostty terminal.')); };
+      document.head.append(script);
     });
-    terminalFit = new FitAddon.FitAddon();
+  }
+  return window.GhosttyWeb.Ghostty.load(new URL('ghostty-vt.wasm', document.baseURI).href);
+}
+
+async function prepareTerminal() {
+  if (!terminalView) {
+    rendererLoad ||= loadTerminalRenderer().catch(error => { rendererLoad = undefined; throw error; });
+    const ghostty = await rendererLoad;
+    terminalView = new window.GhosttyWeb.Terminal({
+      ghostty, cursorBlink: true, fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: 14, scrollback: 1500,
+      theme: { background: '#0c151c', foreground: '#dce9ed', cursor: '#94edca' },
+    });
+    terminalFit = new window.GhosttyWeb.FitAddon();
     terminalView.loadAddon(terminalFit);
     terminalView.open($('terminal'));
-    terminalView.onData((data) => { if (terminalId) window.omni.terminalInput(terminalId, data); });
+    terminalView.onData(data => { if (terminalId) window.omni.terminalInput(terminalId, data); });
     new ResizeObserver(() => {
       if ($('terminal').clientWidth && $('terminal').clientHeight) terminalFit.fit();
     }).observe($('terminal'));
   }
   terminalFit.fit();
-  terminalView.focus();
+  terminalView.reset();
 }
 
 $('terminal-open').addEventListener('click', async () => {
   const { phone, route } = current();
-  if (route?.state !== 'device') return;
+  const harmony = platformPicker.value === 'harmony';
+  const key = harmony ? bridgeTarget.value : phone?.key;
+  if (!key || (!harmony && route?.state !== 'device')) return;
   terminalPending = true;
   updateAdbTarget();
   try {
-    prepareTerminal();
-    const result = await invoke(window.omni.terminalStart(phone.key, route.kind));
+    await prepareTerminal();
+    const result = await invoke(window.omni.terminalStart(key, harmony ? 'harmony' : route.kind,
+      {cols: terminalView.cols, rows: terminalView.rows}));
     if (!result) return;
     terminalId = result.result.id;
-    terminalView.reset();
     terminalView.focus();
-    $('terminal-status').textContent = 'Shell on ' + nameOf(phone) + ' over ' + routes[route.kind] + ' · Ctrl+C interrupts the running command.';
-  } catch (error) { showNotice(error.message, 'error'); }
+    $('terminal-status').textContent = 'Shell on ' + (harmony ? key + ' · HDC' : nameOf(phone) + ' · ' + routes[route.kind])
+      + ' · Ctrl+C interrupts the running command.';
+  } catch (error) { $('terminal-status').textContent = error.message; showNotice(error.message, 'error'); }
   finally {
     terminalPending = false;
     updateAdbTarget();

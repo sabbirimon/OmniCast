@@ -11,6 +11,32 @@
     const choice = JSON.parse($('call-device').value || 'null');
     return routes.find(r => r.key === choice?.[0] && r.kind === choice?.[1]);
   }
+  const captureFields = ['call-type', 'call-mode', 'call-audio', 'call-fps', 'call-resolution'];
+  function restoreCapture() {
+    const key = target()?.key;
+    const signature = JSON.stringify([key, state.settings?.callMode, state.settings?.callCopyToPhone]);
+    if (signature === captureDefaults) return;
+    captureDefaults = signature;
+    const saved = phoneChoices('call', key);
+    $('call-remember').disabled = !key;
+    $('call-remember').checked = Boolean(saved);
+    for (const name of captureFields) {
+      const field = $(name);
+      const fallback = name === 'call-mode' ? state.settings?.callMode : undefined;
+      const initial = [...field.options].find(option => option.defaultSelected) || field.options[0];
+      field.value = initial.value;
+      restoreSelect(field, fallback);
+      restoreSelect(field, saved?.[name]);
+    }
+    $('call-phone-copy').checked = saved?.copy ?? Boolean(state.settings?.callCopyToPhone);
+    audioHelp();
+  }
+  form.addEventListener('change', event => {
+    const id = event.target.id;
+    if (![...captureFields, 'call-phone-copy', 'call-remember'].includes(id)) return;
+    const values = Object.fromEntries(captureFields.map(name => [name, $(name).value]));
+    savePhoneChoices('call', target()?.key, $('call-remember').checked ? {...values, copy: $('call-phone-copy').checked} : null);
+  });
   function audioHelp() {
     const source = $('call-audio').value;
     $('call-audio-help').textContent = ({
@@ -39,7 +65,7 @@
     $('call-status').textContent = opening ? 'Starting capture…' : unsupportedVoip ? 'App-call loopback needs Android 14+. Choose another source for this phone.' : active ? (active.finalizing ? 'Saving capture…' : active.callCapture ? (active.recordingReady ? 'Call capture active · use Stop & save above.' : 'Starting the screen/audio recorder…') : 'This connection has a session open. Stop it before starting call capture.') :
       $('call-audio').value === 'both' && !state.canMix ? 'Install FFmpeg to mix phone playback and microphone.' : !r ? 'Connect an authorized Android phone to record.' : 'Ready for a manual capture.';
   }
-  $('call-device').onchange = updateControls;
+  $('call-device').onchange = () => { restoreCapture(); updateControls(); };
   $('call-audio').onchange = audioHelp;
   $('call-mode').onchange = updateControls;
   $('call-type').onchange = () => {
@@ -91,12 +117,7 @@
       if (routes.some(r => JSON.stringify([r.key, r.kind]) === previous)) $('call-device').value = previous;
       routeStamp = stamp;
     }
-    const nextDefaults = JSON.stringify([state.settings?.callMode,state.settings?.callCopyToPhone]);
-    if (!opening && captureDefaults !== nextDefaults && state.settings) {
-      $('call-mode').value = state.settings.callMode;
-      $('call-phone-copy').checked = state.settings.callCopyToPhone;
-      captureDefaults = nextDefaults;
-    }
+    if (!opening) restoreCapture();
     updateControls();
     const active = state.sessions.filter(s => s.callCapture);
     $('call-active').replaceChildren(...active.map(s => {

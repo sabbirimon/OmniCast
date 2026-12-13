@@ -302,11 +302,23 @@ Choose **Devices → Add phone** to scan a USB cable, pair a second Android phon
 - On Xiaomi, Redmi, and POCO devices that block standard input, OmniCast tries a physical USB HID mouse and keyboard through Android's UHID interface when available. Phone toolbar buttons that use standard Android input still need **USB debugging (Security settings)** followed by a restart.
 - **Files & backup** accepts dropped desktop files or a file-picker selection and sends them to a new folder under Android Downloads and copies selected shared folders to a local backup. Android debugging must be authorized and shared storage must be readable.
 
-**Desktop mode** can remember the resolution and startup app for each phone. Choose **No startup app** to open the desktop by itself. External display has its own per-phone choice for source, size, audio and app.
+**Desktop mode** can remember the resolution and startup app for each phone. Mirror & record and Call capture also offer per-phone preferences for their recording and input controls. Choose **No startup app** to open the desktop by itself. External display has its own per-phone choice for source, size, audio and app.
 
 Under **Settings → Advanced mirror options**, lock capture orientation before recording or streaming. For uneven wireless playback, try the 50 ms video buffer first. If sound breaks up, try the 100 ms audio buffer. Larger buffers delay what you see or hear. [Upstream video controls](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/video.md#buffering) · [Audio buffering](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/audio.md#buffering)
 
 For phone-to-Studio sharing, Android Settings offers separate picture detail, frame rate and resolution controls. On iPhone and iPad, select **Data saver**, **Balanced** or **High detail** before starting the system broadcast. These choices persist across sessions. Each broadcast still uses a fresh Studio pairing link.
+
+## Phone terminal and diagnostics
+
+In **ADB tools → Ghostty device terminal**, choose the platform and target. The terminal uses a locally bundled Ghostty VT engine through the ghostty-web WebAssembly integration.
+
+| Platform | Connection and operations |
+| --- | --- |
+| Android | Select an authorized device in Devices. Open its interactive shell, interrupt a command with Ctrl+C, or use the diagnostics and file shortcuts. |
+| HarmonyOS / OpenHarmony | Install HDC from the HarmonyOS SDK and make it available on PATH. Enable developer mode and USB debugging, approve the computer and choose **Add phone → Open HarmonyOS tools**. Refresh the list and open the HDC shell for that target, or choose Read device info for its model and software version. |
+| iPhone / iPad | Install libimobiledevice and trust the computer. Choose the paired device to query its name, product, OS version and build. For screen sharing, open the ReplayKit companion. |
+
+[Ghostty](https://github.com/ghostty-org/ghostty) · [Ghostty for the web](https://github.com/coder/ghostty-web) · [HDC](https://github.com/openharmony/developtools_hdc) · [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice)
 
 ## Hardware performance
 

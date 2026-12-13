@@ -10,7 +10,9 @@ const sessionView = typeof require === 'function'
 const nameOf = (phone) => phone.name || phone.title || phone.model;
 const routes = { usb: 'USB', wifi: 'Wi‑Fi', emulator: 'Emulator' };
 const silhouettes = new Set(['aquos', 'galaxy', 'pixel', 'tablet', 'tv']);
-const config = { audio: 'off', size: '1440', source: 'screen', keyboard: 'default', retry: true, fallback: true };
+const mirrorDefaults = { audio: 'off', size: '1440', source: 'screen', keyboard: 'default', audioRoute: 'device', retry: true, fallback: true };
+const config = {...mirrorDefaults};
+let mirrorPhone;
 const advanced = { virtualDisplay: '', flex: false, startApp: '', webcam: '' };
 // Where the sound of a mirror is heard. The source says what is heard; the
 // route says where it is heard.
@@ -64,6 +66,7 @@ let state = { phones: [], sessions: [], events: [], error: '', canMix: false, co
 let controlsTarget;
 let previousSettings = '';
 let expandedAdvanced = false;
+let shortcutsOpen = false;
 let selected = localStorage.getItem('selected') || '';
 let transport = '';
 let detailReport = null;
@@ -695,6 +698,23 @@ function savePhoneChoices(section, key, values) {
 }
 function restoreSelect(select, value) {
   if ([...select.options].some(option => option.value === value)) select.value = value;
+}
+
+function selectMirrorPreferences(key) {
+  if (mirrorPhone === key) return;
+  mirrorPhone = key;
+  const saved = phoneChoices('mirror', key);
+  for (const [name, fallback] of Object.entries(mirrorDefaults)) {
+    config[name] = saved?.options?.[name] ?? state.settings?.[name] ?? fallback;
+  }
+  for (const name of Object.keys(advanced)) advanced[name] = saved?.advanced?.[name] ?? (name === 'flex' ? false : '');
+}
+
+function rememberMirror() {
+  const checkbox = $('mirror-remember');
+  if (!mirrorPhone || !checkbox) return;
+  const options = Object.fromEntries(Object.keys(mirrorDefaults).map(name => [name, config[name]]));
+  savePhoneChoices('mirror', mirrorPhone, checkbox.checked ? {options, advanced: {...advanced}} : null);
 }
 
 function controlsFor(key) {
@@ -1372,6 +1392,17 @@ function advancedFlagsSection() {
     + '<p>The camera options only apply to a camera mirror, the sound options only when the mirror has sound, and the virtual display name only when the mirror creates a new display. A value that the engine refuses is left out and the mirror starts with its own default.</p></section>';
 }
 
+function mirrorShortcuts() {
+  const names = { lctrl: 'Left Ctrl', rctrl: 'Right Ctrl', lalt: 'Left Alt', ralt: 'Right Alt',
+    lsuper: 'Left Super', rsuper: 'Right Super' };
+  const mod = names[state.settings?.advancedFlags?.shortcutMod] || 'Left Alt or Left Super';
+  const keys = [['F', 'Toggle fullscreen'], ['G', 'Show actual pixels'], ['W', 'Fit window to picture'],
+    ['← / →', 'Rotate picture'], ['Z', 'Pause display'], ['Shift + Z', 'Resume display'], ['Shift + R', 'Reset video capture']];
+  return '<details id="mirror-shortcuts"' + (shortcutsOpen ? ' open' : '') + '><summary>Mirror window shortcuts</summary><p>Focus the mirror and hold <strong>' + mod
+    + '</strong> while pressing a key. Super is Command on macOS and the Windows key on Windows.</p><dl class="mirror-shortcuts">'
+    + keys.map(([key, action]) => '<div><dt><kbd>' + key + '</kbd></dt><dd>' + action + '</dd></div>').join('') + '</dl></details>';
+}
+
 function launchOptions(locked) {
   const disabled = locked ? ' disabled' : '';
   const input = (label, option, placeholder) => '<label>' + label + '<input data-advanced="' + option + '" value="'
@@ -1761,6 +1792,7 @@ function renderDetail() {
   const focusedOption = document.activeElement?.dataset.config;
   const advancedField = document.activeElement?.dataset.advanced;
   const { phone, route, active, desktop } = current();
+  selectMirrorPreferences(phone?.key);
   if (!phone) {
     $('device-detail').innerHTML = '<div class="empty"><img class="empty-mark" src="omnicast.png" alt=""><h1>Connect a phone</h1>'
       + '<p>Choose Add phone to scan USB, pair Android over Wi-Fi, or set up Apple screen sharing.</p>'
@@ -1828,6 +1860,7 @@ function renderDetail() {
     + selectElement('Resolution limit', 'size', videoSizes, lock)
     + selectElement('Keyboard input', 'keyboard', keyboardModes, lock)
     + '</div>'
+    + '<label class="checkbox"><input type="checkbox" id="mirror-remember"' + (phoneChoices('mirror', phone.key) ? ' checked' : '') + '> Remember mirror options for this phone</label>'
     + (active?.physicalFallback ? '<p class="capture-note">Physical mouse and keyboard are active because MIUI blocked standard input. Press Alt or Command to release the pointer.</p>' : '')
     + (active?.uhidAllowed === false ? '<p class="capture-note">This phone does not allow a USB gamepad, so the controller is not forwarded to it. The rest of the mirror keeps working.</p>' : '')
     + (config.audio === 'both' && !state.canMix ? '<p class="capture-note">Install FFmpeg and reopen OmniCast to mix phone media and microphone.</p>' : '')
@@ -1871,7 +1904,7 @@ function renderDetail() {
     + '<button type="button" class="button secondary" data-action="talkBack"' + disabled
     + ' aria-pressed="' + (talkBackOn ? 'true' : 'false') + '">'
     + (talkBackOn ? 'Stop TalkBack' : 'Start TalkBack') + '</button>'
-    + '</div>' + launchOptions(lock) + '<div class="options recording-options">'
+    + '</div>' + launchOptions(lock) + mirrorShortcuts() + '<div class="options recording-options">'
     + '<label class="checkbox"><input type="checkbox" data-config="retry"' + (config.retry ? ' checked' : '') + '> Retry unexpected drops</label>'
     + '<label class="checkbox"><input type="checkbox" data-config="fallback"' + (config.fallback ? ' checked' : '') + '> Fall back from USB to Wi‑Fi</label></div>'
     + wirelessHint + '<p id="transfer">' + esc(rateText(active)) + '</p>' + renderElapsed(active) + renderSessionStats(active)
@@ -1906,6 +1939,7 @@ function renderDetail() {
   updateControlHighlights();
   for (const dial of $('performance')?.querySelectorAll('[data-metric]') || []) dial.open=openMetrics.includes(dial.dataset.metric);
   paintNativeHint();
+  $('mirror-shortcuts')?.addEventListener('toggle', event => { shortcutsOpen = event.target.open; });
   $('advanced-capture')?.addEventListener('toggle', (event) => { expandedAdvanced = event.target.open; });
   const info = $('device-detail').querySelector('.device-info');
   info?.addEventListener('toggle', () => { expandedInfo = info.open; });
@@ -2539,6 +2573,7 @@ function applyState(next) {
   if (nextSettings !== previousSettings) {
     previousSettings = nextSettings;
     Object.assign(config, state.settings);
+    mirrorPhone = undefined;
     settingsForm();
     // The density is an attribute on the root element, because a whole rule
     // of the stylesheet depends on it.
@@ -2992,8 +3027,10 @@ document.addEventListener('change', (event) => {
   if (field.form?.id === 'settings-form' && field.checked && ['keepActive', 'screenOff'].includes(field.name)) {
     field.form.elements[field.name === 'keepActive' ? 'screenOff' : 'keepActive'].checked = false;
   }
+  if (field.id === 'mirror-remember') rememberMirror();
   if (field.dataset.config) {
     config[field.dataset.config] = field.type === 'checkbox' ? field.checked : field.value;
+    rememberMirror();
     if (field.type !== 'checkbox') renderDetail();
   }
 });
@@ -3257,7 +3294,10 @@ $('controls-form').addEventListener('submit', (event) => {
 
 document.addEventListener('input', (event) => {
   const field = event.target;
-  if (field.dataset.advanced) advanced[field.dataset.advanced] = field.type === 'checkbox' ? field.checked : field.value.trim();
+  if (field.dataset.advanced) {
+    advanced[field.dataset.advanced] = field.type === 'checkbox' ? field.checked : field.value.trim();
+    rememberMirror();
+  }
 });
 
 $('save-form').addEventListener('submit', async (event) => {

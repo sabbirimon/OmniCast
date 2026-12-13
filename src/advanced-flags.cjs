@@ -21,6 +21,8 @@
 // The flag is written as "--name" when it is on. A flag that is off is not
 // written at all.
 const TOGGLES = [
+  { id: 'freeWindowSize', flag: 'no-window-aspect-ratio-lock', label: 'Resize window freely',
+    help: 'Allow the mirror window to use a different aspect ratio from the device.' },
   {
     id: 'alwaysOnTop',
     flag: 'always-on-top',
@@ -82,6 +84,12 @@ const TOGGLES = [
 // The choices are the values the client accepts. A value that is not in the
 // list is refused, so the page can offer a picker instead of a free field.
 const CHOICES = [
+  {
+    id: 'renderFit', flag: 'render-fit', label: 'Mirror picture fit',
+    help: 'Fit keeps the phone proportions. Actual pixels skips scaling. Stretch fills the window.',
+    choices: [{ value: '', label: 'Automatic' }, { value: 'letterbox', label: 'Fit with borders' },
+      { value: 'unscaled', label: 'Actual pixels' }, { value: 'stretched', label: 'Stretch to fill' }],
+  },
   {
     id: 'videoBuffer', flag: 'video-buffer', label: 'Video playback buffer',
     help: 'Add playback delay to smooth uneven frame delivery over Wi-Fi. Choose Default for interactive control.',

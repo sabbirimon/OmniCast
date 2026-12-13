@@ -43,9 +43,8 @@ const ui = path.join(root, 'src', 'ui');
 // The files the page asks for that live in node_modules. Without them the
 // page's own scripts 404, and the test proves nothing.
 const vendors = new Map([
-  ['/xterm.js', require.resolve('@xterm/xterm')],
-  ['/xterm.css', require.resolve('@xterm/xterm/css/xterm.css')],
-  ['/fit.js', require.resolve('@xterm/addon-fit')],
+  ['/ghostty.js', require.resolve('ghostty-web')],
+  ['/ghostty-vt.wasm', require.resolve('ghostty-web/ghostty-vt.wasm')],
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
@@ -53,7 +52,7 @@ const vendors = new Map([
 app.setName('OmniCastSmokePhaseD');
 app.disableHardwareAcceleration();
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'omnicast', privileges: { standard: true, secure: true } },
+  { scheme: 'omnicast', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
 // The state the page sees. One phone, connected over USB, with a live
@@ -313,6 +312,13 @@ handle('capabilities', () => {
 // notice every few seconds and the page drowns in them.
 handle('desktop-mode-state', () => ({ supported: true, enabled: true }));
 handle('desktop-mode-apps', () => [{ package: 'com.android.settings' }]);
+handle('bridge-devices', platform => [platform === 'ios' ? '00008000-0011223344556677' : 'HDC-TEST']);
+handle('bridge-details', () => 'ProductType  iPhone');
+handle('terminal-start', (key, kind, size) => {
+  if (kind !== 'harmony' || key !== 'HDC-TEST' || !(size?.cols > 0 && size?.rows > 0)) throw new Error('Unexpected terminal target or size.');
+  return {id: 'terminal-test'};
+});
+handle('terminal-stop', () => true);
 handle('external-display-tools', () => ({}));
 handle('device-tiles', () => ({ groups: [] }));
 handle('device-tile-states', () => ({}));
@@ -1077,6 +1083,24 @@ app.whenReady().then(async () => {
       autoPullReveal: typeof window.omni?.autoPullReveal,
     };
 
+    document.querySelector('.tab[data-page="adb-tools"]').click();
+    const platform = document.getElementById('terminal-platform');
+    platform.value = 'harmony';
+    platform.dispatchEvent(new Event('change'));
+    await wait(100);
+    document.getElementById('terminal-open').click();
+    for (let i=0; i<40 && !document.getElementById('terminal-status').textContent.includes('Shell on'); i++) await wait(100);
+    out.checks.ghosttyOpened = document.getElementById('terminal-status').textContent.includes('Shell on HDC-TEST')
+      && Boolean(document.querySelector('#terminal canvas'));
+    document.getElementById('terminal-close').click();
+    await wait(100);
+    platform.value = 'ios';
+    platform.dispatchEvent(new Event('change'));
+    await wait(100);
+    document.getElementById('bridge-details').click();
+    await wait(150);
+    out.checks.appleDiagnostics = document.getElementById('terminal-open').hidden
+      && document.getElementById('bridge-result').textContent.includes('iPhone');
     return out;
   })()`);
   } catch (error) {
@@ -1218,7 +1242,7 @@ app.whenReady().then(async () => {
     else if (name === 'desktopModeLabel') ok = value === 'Desktop mode';
     else if (name === 'desktopModeEnabled') ok = value === true;
     else if (name === 'desktopModeOpens') ok = value === true;
-    else if (['desktopAppListed', 'desktopRemembered', 'desktopForgotten'].includes(name)) ok = value === true;
+    else if (['desktopAppListed', 'desktopRemembered', 'desktopForgotten', 'ghosttyOpened', 'appleDiagnostics'].includes(name)) ok = value === true;
     else if (name === 'desktopModeTarget') ok = value.includes('Test Phone');
     else if (name === 'buildLabel') ok = typeof value === 'string' && value.startsWith('OmniCast ');
     else if (name === 'buildFull') ok = typeof value === 'string' && value.startsWith('OmniCast ');

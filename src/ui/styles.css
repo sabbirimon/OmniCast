@@ -720,3 +720,10 @@ main.page>.guide-card+*,main.page>.log-list,main.page>.settings-grid,.subpage>.c
 .source-choices{display:grid;gap:7px;margin-block:12px}
 .source-choices .source-head{display:flex;align-items:flex-start;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px}
 .source-choices .source-head:has(:checked){border-color:var(--mint)}
+
+.terminal-card > .options, .terminal-card > .action-row { margin-block: .85rem; }
+#terminal { position:relative; }
+.mirror-shortcuts { display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:.65rem 1rem; }
+.mirror-shortcuts div { display:flex; gap:.65rem; align-items:baseline; }
+.mirror-shortcuts dd { margin:0; }
+.mirror-shortcuts kbd { white-space:nowrap; }

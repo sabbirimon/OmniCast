@@ -107,8 +107,17 @@ mkdir -p "$installs"
 rm -rf "$installs/$host-native-static"
 cp -R "$deps" "$installs/"
 chmod -R u+w "$installs/$host-native-static"
+# VA-API and DRM headers come from the Linux SDK, as in the upstream release.
+system_pc=
+if [[ "$host" == linux ]]; then
+  system_pc="$work/system-pkgconfig"
+  mkdir -p "$system_pc"
+  for lib in libdrm libva libva-drm; do
+    ln -sf "$(pkg-config --variable=pcfiledir "$lib")/$lib.pc" "$system_pc/"
+  done
+fi
 unset PKG_CONFIG_PATH
-export PKG_CONFIG_LIBDIR="$deps/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$deps/lib/pkgconfig${system_pc:+:$system_pc}"
 # The native tests are built and run with the --tests flag. They are not part
 # of the normal build, because they are a check of the change, not of the
 # binary that ships.
