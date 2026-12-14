@@ -987,9 +987,21 @@
       <button type="button" class="button secondary" id="lock-biometric-button">Use the biometric</button>
     </div>
 
+    <button type="button" class="link" id="lock-forgot" hidden>Forgot PIN or pattern?</button>
     <p id="lock-message" class="lock-message" role="status" aria-live="polite"></p>
     <p id="lock-wait" class="lock-message" role="status" aria-live="polite" hidden></p>
   </div>
 </div>
+<dialog id="lock-recovery-dialog" aria-labelledby="lock-recovery-title">
+  <form id="lock-recovery-form">
+    <h2 id="lock-recovery-title">Reset app lock</h2>
+    <p id="lock-recovery-help"></p>
+    <label>Offline recovery code<input id="lock-recovery-code" spellcheck="false" autocomplete="off" maxlength="64" required></label>
+    <label id="lock-new-pin-label">New PIN<input id="lock-new-pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="new-password"></label>
+    <label id="lock-confirm-pin-label">Confirm new PIN<input id="lock-confirm-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+    <p id="lock-recovery-error" role="status"></p>
+    <div class="dialog-actions"><button type="button" class="button secondary" data-close="lock-recovery-dialog">Close</button><button id="lock-recovery-submit" class="button primary">Reset PIN</button></div>
+  </form>
+</dialog>
 </body>
 </html>

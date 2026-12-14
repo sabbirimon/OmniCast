@@ -162,6 +162,8 @@
   function render(state) {
     if (!state) return;
     locked = Boolean(state.locked);
+    document.getElementById('lock-forgot').hidden = !state.hasRecoveryCode;
+    if (locked && recoveryDialog.open && code.readOnly) recoveryDialog.close();
     if (!locked) {
       screen.hidden = true;
       reset();
@@ -336,5 +338,48 @@
   drawDots();
   drawPattern();
 
-  window.omniLock = { render, reset };
+  const recoveryDialog = document.getElementById('lock-recovery-dialog');
+  const code = document.getElementById('lock-recovery-code');
+  const recoveryForm = document.getElementById('lock-recovery-form');
+  function openRecovery(generated) {
+    recoveryForm.reset();
+    const issuing = Boolean(generated);
+    code.readOnly = issuing;
+    code.value = generated || '';
+    document.getElementById('lock-recovery-title').textContent = issuing ? 'Your offline recovery code' : 'Reset app lock';
+    document.getElementById('lock-recovery-help').textContent = issuing
+      ? 'Save this code now. It can reset the lock once and replaces any previous recovery code.'
+      : 'Enter your saved code and choose a new PIN of four to eight digits.';
+    for (const name of ['lock-new-pin', 'lock-confirm-pin']) {
+      document.getElementById(name).required = !issuing;
+      document.getElementById(name + '-label').hidden = issuing;
+    }
+    document.getElementById('lock-recovery-submit').hidden = issuing;
+    document.getElementById('lock-recovery-error').textContent = '';
+    recoveryDialog.showModal();
+    code.focus();
+    if (issuing) code.select();
+  }
+  async function issueCode(secret) {
+    if (!secret) {
+      document.getElementById('app-lock-status').textContent = 'Enter your current PIN or draw your current pattern first.';
+      return;
+    }
+    const reply = await window.omni.appLockRecoveryCode(secret);
+    if (reply.ok) openRecovery(reply.result);
+    else document.getElementById('app-lock-status').textContent = reply.error;
+  }
+  recoveryDialog.addEventListener('close', () => { recoveryForm.reset(); code.value = ''; });
+  document.getElementById('lock-forgot').onclick = () => openRecovery();
+  recoveryForm.onsubmit = async event => {
+    event.preventDefault();
+    if (code.readOnly) return;
+    const pin = document.getElementById('lock-new-pin').value;
+    const error = document.getElementById('lock-recovery-error');
+    if (pin !== document.getElementById('lock-confirm-pin').value) { error.textContent = 'The two PINs must match.'; return; }
+    const reply = await window.omni.appLockReset(code.value, pin);
+    if (reply.ok) { recoveryDialog.close(); reset(); }
+    else error.textContent = reply.error;
+  };
+  window.omniLock = { render, reset, issueCode };
 })();

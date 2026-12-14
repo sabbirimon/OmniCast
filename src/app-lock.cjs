@@ -356,6 +356,7 @@ class AppLock {
     this.settings = defaults();
     // The stored secret, or nothing when there is none.
     this.stored = null;
+    this.recoveryHash = null;
     // The master secret, when the lock has one. It is the thing the PIN and
     // the biometric both open.
     this.master = null;
@@ -405,6 +406,7 @@ class AppLock {
       this.master = null;
       this.settings.biometric = false;
     }
+    this.recoveryHash = this.stored && /^[a-f0-9]{64}$/.test(data.recoveryHash) ? data.recoveryHash : null;
     this.lastUsed = Number(data.lastUsed) || 0;
     return this.settings;
   }
@@ -420,6 +422,7 @@ class AppLock {
     const data = {
       settings: this.settings,
       secret: this.stored,
+      recoveryHash: this.recoveryHash,
       master: this.master,
       lastUsed: this.lastUsed,
     };
@@ -490,6 +493,30 @@ class AppLock {
    * The secret is only forgotten when the person gives it, so that a locked
    * app cannot be unlocked by asking for the settings.
    */
+  issueRecoveryCode(secret) {
+    if (!this.stored || this.isLocked() || !this.matches(secret).ok) throw new Error('Confirm the current PIN or pattern.');
+    const code = crypto.randomBytes(16).toString('hex').toUpperCase();
+    this.recoveryHash = crypto.createHash('sha256').update(code).digest('hex');
+    this.save();
+    return code.match(/.{4}/g).join('-');
+  }
+
+  resetWithCode(code, newPin) {
+    if (!this.recoveryHash || this.waitRemaining()) return 'Recovery unavailable. Check your code or try again later.';
+    const normalized = typeof code === 'string' ? code.replace(/[- ]/g, '').toUpperCase() : '';
+    const hash = crypto.createHash('sha256').update(normalized).digest();
+    if (!crypto.timingSafeEqual(hash, Buffer.from(this.recoveryHash, 'hex'))) {
+      if (++this.tries >= ATTEMPTS_BEFORE_WAIT) { this.tries = 0; this.waitingUntil = this.now() + WAIT_AFTER_TRIES; }
+      return 'The recovery code was not accepted.';
+    }
+    const problem = pinProblem(newPin);
+    if (problem) return problem;
+    this.recoveryHash = null;
+    this.master = null;
+    this.settings.biometric = false;
+    return this.setSecret(newPin, 'pin');
+  }
+
   clearSecret(secret) {
     if (!this.stored) {
       this.settings.enabled = false;
@@ -503,6 +530,7 @@ class AppLock {
     // looked at. Without that, a wrong secret would turn the lock off.
     if (!this.matches(secret).ok) return 'That is not the right secret.';
     this.stored = null;
+    this.recoveryHash = null;
     this.settings.enabled = false;
     this.settings.biometric = false;
     this.master = null;
@@ -650,6 +678,7 @@ class AppLock {
    */
   describe() {
     return {
+      hasRecoveryCode: Boolean(this.recoveryHash),
       enabled: this.settings.enabled,
       kind: this.settings.kind,
       mode: this.settings.mode,

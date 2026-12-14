@@ -35,7 +35,7 @@
 // rather than offered and then failing.
 
 // The ways the biometric can be asked for.
-const BIOMETRIC_METHODS = ['touchid', 'keystore'];
+const BIOMETRIC_METHODS = ['touchid'];
 
 // Why the app is asking. The operating system shows this to the person, so
 // it says what the app is and not what it wants.
@@ -62,15 +62,6 @@ function capability(preferences = {}, storage = null) {
   try {
     if (typeof preferences.canPromptTouchID === 'function' && preferences.canPromptTouchID()) {
       return { available: true, method: 'touchid', label: 'Touch ID', reason: REASON };
-    }
-  } catch { /* The computer says no. */ }
-  // The operating system's own store. On a Mac the Keychain asks for
-  // Touch ID before it gives anything back, so it is a biometric too. On a
-  // Windows computer the credential store is tied to the account, and on
-  // Linux it is the password manager of the desktop.
-  try {
-    if (storage && typeof storage.isEncryptionAvailable === 'function' && storage.isEncryptionAvailable()) {
-      return { available: true, method: 'keystore', label: 'Your computer', reason: REASON };
     }
   } catch { /* The computer says no. */ }
   return { available: false, method: '', label: '', reason: REASON };
@@ -122,7 +113,6 @@ function forgetCapability() {
  */
 function label(method) {
   if (method === 'touchid') return 'Touch ID';
-  if (method === 'keystore') return 'Your computer';
   return '';
 }
 

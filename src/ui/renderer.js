@@ -1056,7 +1056,7 @@ function appLockSection() {
     + '<label>Ask for it<select name="appLockMode">' + modeChoices + '</select></label>'
     + '<label>After being left alone for<select name="appLockIdleMinutes">' + minuteChoices + '</select></label>'
     + '</div>'
-    + '<label id="app-lock-secret-label">New secret<input name="appLockSecret" type="password" inputmode="numeric" autocomplete="new-password" spellcheck="false" placeholder="'
+    + '<label id="app-lock-secret-label">PIN<input name="appLockSecret" type="password" inputmode="numeric" autocomplete="new-password" spellcheck="false" placeholder="'
     + (on ? 'Give the secret again to change it' : 'Four to eight digits') + '"></label>'
     // The pattern is drawn on a grid of nine dots, the way an Android phone
     // is unlocked. It is shown only when the pattern is chosen.
@@ -1068,7 +1068,8 @@ function appLockSection() {
     + '<p class="lock-note" id="app-lock-pattern-note">Draw the pattern to set it.</p>'
     + '</div>'
     + '<div class="action-row">'
-    + '<button type="button" class="button primary" id="app-lock-set">' + (on ? 'Change the secret' : 'Turn the lock on') + '</button>'
+    + '<button type="button" class="button primary" id="app-lock-set">' + (on ? 'Change PIN or pattern' : 'Turn the lock on') + '</button>'
+    + (on ? '<button type="button" class="button secondary" id="app-lock-recovery">Generate recovery code</button>' : '')
     + (on ? '<button type="button" class="button secondary" id="app-lock-now">Lock it now</button>' : '')
     + (on ? '<button type="button" class="button danger" id="app-lock-clear">Turn the lock off</button>' : '')
     + '</div>'
@@ -1083,7 +1084,7 @@ function appLockSection() {
       : '')
     + '<p id="app-lock-status" role="status" aria-live="polite"></p>'
     + '<p>A PIN is four to eight digits. A pattern is drawn on a grid of nine dots and has to touch at least four of them. The secret is not written down: what is kept is a hash of it, stretched so that a list of every four-digit PIN would take too long to try.</p>'
-    + '<p>If you forget the secret, you are not locked out of your own computer. Delete the file <code>app-lock.json</code> from the OmniCast folder in your user data and the lock is gone.</p>'
+    + '<p>To reset a forgotten PIN or pattern offline, generate a recovery code while unlocked and store it somewhere safe.</p>'
     + '</section>';
 }
 
@@ -3135,6 +3136,11 @@ $('settings-form').addEventListener('input', event => {
 $('settings-form').addEventListener('click', event => {
   // The lock of the app. The secret is typed into the field and sent to the
   // main process, which holds the hash of it. The page never keeps it.
+  if (event.target.closest('#app-lock-recovery')) {
+    const secret = state.appLock?.kind === 'pattern' ? lockPattern.dots.join('-') : ($('settings-form').elements.appLockSecret?.value || '');
+    window.omniLock.issueCode(secret);
+    return;
+  }
   const lockButton = event.target.closest('#app-lock-set, #app-lock-clear, #app-lock-now, #app-lock-biometric-toggle');
   if (lockButton) {
     void appLockAction(lockButton.id);

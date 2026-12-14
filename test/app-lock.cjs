@@ -699,3 +699,28 @@ test('the settings panel asks the main process about the biometric', () => {
   assert.ok(renderer.includes('state.appLockBiometric'));
   assert.ok(renderer.includes('id="app-lock-biometric-toggle"'));
 });
+
+test('offline recovery survives restart, rotates codes and consumes the accepted code', () => {
+  const os = require('node:os'), fs = require('node:fs'), path = require('node:path');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-recovery-'));
+  try {
+    const file = path.join(directory, 'app-lock.json');
+    const lock = new AppLock({ file });
+    assert.equal(lock.describe().enabled, false);
+    lock.setSecret('1742', 'pin');
+    assert.throws(() => lock.issueRecoveryCode('0000'));
+    const previous = lock.issueRecoveryCode('1742');
+    const current = lock.issueRecoveryCode('1742');
+    assert.ok(!fs.readFileSync(file,'utf8').includes(current.replaceAll('-', '')));
+    lock.lockNow();
+    const reopened = new AppLock({ file });
+    reopened.load();
+    assert.ok(reopened.resetWithCode(previous, '9184'));
+    assert.ok(reopened.resetWithCode(current, 'bad'));
+    assert.equal(reopened.resetWithCode(current, '9184'), '');
+    assert.equal(reopened.describe().hasRecoveryCode, false);
+    assert.ok(reopened.resetWithCode(current, '1234'));
+    assert.equal(reopened.matches('1742').ok, false);
+    assert.equal(reopened.matches('9184').ok, true);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});

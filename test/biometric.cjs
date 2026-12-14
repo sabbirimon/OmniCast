@@ -35,13 +35,8 @@ test('a Mac with a fingerprint reader offers Touch ID', () => {
   assert.equal(answer.reason, REASON);
 });
 
-test('a computer with a sealed store but no reader offers the store', () => {
-  // The store is what asks the person, so it is a biometric too, and it is
-  // offered rather than refused.
-  const answer = capability({}, { isEncryptionAvailable: () => true });
-  assert.equal(answer.available, true);
-  assert.equal(answer.method, 'keystore');
-  assert.equal(answer.label, 'Your computer');
+test('secure storage alone cannot verify user presence', () => {
+  assert.equal(capability({}, { isEncryptionAvailable: () => true }).available, false);
 });
 
 test('a computer that says no does not break the answer', () => {
@@ -63,12 +58,12 @@ test('the fingerprint reader is asked before the store', () => {
 
 test('the label of each way of asking is its own name', () => {
   assert.equal(label('touchid'), 'Touch ID');
-  assert.equal(label('keystore'), 'Your computer');
+  assert.equal(label('unsupported'), '');
   assert.equal(label(''), '');
 });
 
 test('the ways of asking are the ones that exist', () => {
-  assert.deepEqual(BIOMETRIC_METHODS, ['touchid', 'keystore']);
+  assert.deepEqual(BIOMETRIC_METHODS, ['touchid']);
 });
 
 test('the place of the sealed secret has a name of its own', () => {

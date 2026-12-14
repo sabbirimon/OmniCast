@@ -670,8 +670,8 @@ function biometricCapability() {
 // is the one who is logged in.
 async function enableBiometric() {
   if (!appLock?.stored) return { ok: false, message: 'Give a secret first, then turn the biometric on.' };
-  const { safeStorage } = require('electron');
-  if (!safeStorage.isEncryptionAvailable()) {
+  const { safeStorage, systemPreferences } = require('electron');
+  if (!safeStorage.isEncryptionAvailable() || !biometric.capability(systemPreferences, safeStorage).available) {
     return { ok: false, message: 'This computer cannot keep a secret safely, so the biometric is not offered.' };
   }
   try {
@@ -698,10 +698,9 @@ async function unlockWithBiometric() {
   const { systemPreferences, safeStorage } = require('electron');
   if (!appLock?.master) return { ok: false, message: 'The biometric is not on.', state: appLock?.describe() };
   try {
-    if (biometric.capability(systemPreferences, safeStorage).method === 'touchid') {
-      const given = await systemPreferences.promptTouchID(biometric.REASON);
-      if (!given) return { ok: false, message: 'The biometric was not given.', state: appLock.describe() };
-    }
+    if (biometric.capability(systemPreferences, safeStorage).method !== 'touchid')
+      return { ok: false, message: 'Use the PIN or pattern on this computer.', state: appLock.describe() };
+    await systemPreferences.promptTouchID(biometric.REASON);
     const sealed = Buffer.from(String(appLock.master.sealed), 'base64');
     const master = safeStorage.decryptString(sealed);
     const answer = appLock.unlockWithMaster(master);
@@ -3548,15 +3547,12 @@ async function startOtg(key) {
 const LOCK_FREE_MESSAGES = new Set([
   'app-lock',
   'app-lock-unlock',
-  'app-lock-set',
+  'app-lock-reset',
   'app-lock-clear',
   'app-lock-now',
   'app-lock-biometric',
-  'app-lock-biometric-enable',
-  'app-lock-biometric-disable',
   'app-lock-biometric-unlock',
   'state',
-  'settings',
   'renderer-fault',
   'quiet-failure',
 ]);
@@ -4574,6 +4570,15 @@ if (isTheOnlyInstance) {
     // secret is set, the secret is removed, and the app is locked again
     // without being closed.
     handle('app-lock', () => appLock.describe());
+    handle('app-lock-recovery-code', secret => appLock.issueRecoveryCode(secret));
+    handle('app-lock-reset', (code, pin) => {
+      const problem = appLock.resetWithCode(code, pin);
+      if (problem) throw new Error(problem);
+      saveSettings({ appLock: { ...settings.appLock, enabled: true, kind: 'pin', biometric: false } });
+      biometric.forgetCapability();
+      publish();
+      return true;
+    });
     handle('app-lock-set', (secret, kind) => {
       const problem = appLock.setSecret(secret, kind);
       if (problem) return { ok: false, message: problem };

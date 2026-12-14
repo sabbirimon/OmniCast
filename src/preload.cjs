@@ -128,6 +128,8 @@ contextBridge.exposeInMainWorld('omni', {
   settings: (options) => ipcRenderer.invoke('settings', options),
   settingsDefaults: () => ipcRenderer.invoke('settings-defaults'),
   appLock: () => ipcRenderer.invoke('app-lock'),
+  appLockRecoveryCode: secret => ipcRenderer.invoke('app-lock-recovery-code', secret),
+  appLockReset: (code,pin) => ipcRenderer.invoke('app-lock-reset', code, pin),
   appLockSet: (secret, kind) => ipcRenderer.invoke('app-lock-set', secret, kind),
   appLockClear: (secret) => ipcRenderer.invoke('app-lock-clear', secret),
   appLockNow: () => ipcRenderer.invoke('app-lock-now'),
