@@ -42,6 +42,7 @@ jobs:
           mkdir extracted
           case "$TARGET" in
             linux) tar -xzf previous/*.tar.gz -C extracted ;;
+            win32*) /c/Windows/System32/tar.exe -xf previous/*.zip -C extracted ;;
             *) unzip -q previous/*.zip -d extracted ;;
           esac
           if [[ "$TARGET" == darwin* ]]; then
