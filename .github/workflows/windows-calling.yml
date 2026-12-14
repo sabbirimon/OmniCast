@@ -18,7 +18,7 @@ jobs:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
           $arch = $env:TARGET_ARCH
-          dotnet publish native/windows-calling/OmniCast.Calling.csproj -c Release -r "win-$arch" --self-contained -o staging
+          dotnet publish platform/windows-calling/OmniCast.Calling.csproj -c Release -r "win-$arch" --self-contained -o staging
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           (Get-Content packaging/windows-calling/AppxManifest.xml -Raw).Replace('ProcessorArchitecture="x64"', "ProcessorArchitecture=`"$arch`"") | Set-Content -Encoding utf8 staging/AppxManifest.xml
           Add-Type -AssemblyName System.Drawing

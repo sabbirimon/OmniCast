@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   let view;
+  const dragTokens = new WeakMap();
   let phonesStamp;
   let busyKey;
   let mutating = false;
@@ -122,6 +123,16 @@
     };
     if (entry.type === 'directory') add('Open this folder', () => go(entry.id), 'button primary');
     else {
+      const prepare = async copy => {
+        const key = view.key;
+        const reply = await invoke(omni.storagePrepareExport(key, entry.id, copy));
+        if (!reply || view !== owner) return;
+        dragTokens.set(entry,reply.result);
+        renderFiles();
+        showNotice(copy ? 'File copied. Paste it in your computer’s file manager.' : 'Ready. Drag the file name into your computer’s file manager.');
+      };
+      add('Copy file to computer clipboard', () => prepare(true));
+      add('Prepare to drag to computer', () => prepare(false));
       add('Download to this computer', () => download(entry));
       add('Open on the phone', () => openOnPhone(entry));
     }
@@ -252,7 +263,15 @@
       const action = document.createElement('td');
       bytes.textContent = size(entry.size);
       if (entry.type === 'directory') name.append(rowButton(entry.name + '/', () => go(entry.id)));
-      else name.textContent = entry.name;
+      else {
+        name.textContent = entry.name;
+        const token = dragTokens.get(entry);
+        if (token) {
+          name.draggable = true; name.title = 'Drag to your computer';
+          name.classList.add('storage-drag-ready');
+          name.ondragstart = event => { event.preventDefault(); omni.storageDrag(token); };
+        }
+      }
       // The path of the file, so a person knows where it lives.
       const where = document.createElement('span');
       where.className = 'storage-entry-path';
@@ -305,6 +324,26 @@
   $('storage-more').onclick = () => { limit += 200; renderFiles(); };
   $('storage-filter').oninput = () => { limit = 200; renderFiles(); };
   $('storage-sort').onchange = () => { limit = 200; renderFiles(); };
+  async function importFiles(files) {
+    if (!view) { showNotice('Scan a phone folder first.', 'caution'); return; }
+    const reply = await invoke(omni.storageImport(view.key, view.entry.id, files));
+    if (reply) showNotice('Copied to ' + reply.result.destination + '. Scan again to see the new files.');
+  }
+  $('storage-paste-files').onclick = () => importFiles(null);
+  const table = $('storage').querySelector('.storage-table');
+  table.addEventListener('dragover', event => {
+    if (view && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; }
+  });
+  table.addEventListener('drop', event => {
+    if (!view || !event.dataTransfer.files.length) return;
+    event.preventDefault(); event.stopPropagation(); void importFiles([...event.dataTransfer.files]);
+  });
+  document.addEventListener('paste', event => {
+    if (currentPage !== 'storage' || !view || event.target.closest('input,textarea,[contenteditable=true],dialog')) return;
+    event.preventDefault();
+    const files = [...(event.clipboardData?.files || [])];
+    void importFiles(files.length ? files : null);
+  });
   $('storage-folder-filter').oninput = () => { folderLimit = 200; renderFolders(); };
   async function switchDevice() {
     if ($('storage-actions').open) $('storage-actions').close();

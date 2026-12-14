@@ -164,7 +164,7 @@ const vendors = new Map([
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
-const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/broadcast-ui.js', '/virtual-hid-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js', '/session-view.js']);
+const assets = new Set(['/index.html', '/styles.css', '/control-icons.svg', '/donation-qr.gif', '/renderer.js', '/inter.woff2', '/sharp-mark.png', '/omnicast.png', '/adb-tools.js', '/adb-help.js', '/wireless-ui.js', '/group-ui.js', '/wall-handoff.js', '/talkback-ui.js', '/ios-ui.js', '/call-ui.js', '/calling-ui.js', '/broadcast-ui.js', '/virtual-hid-ui.js', '/game-ui.js', '/storage-ui.js', '/external-display-ui.js', '/desktop-mode-ui.js', '/hdmi-input.js', '/issue-report.js', '/capture-ui.js', '/notice-ui.js', '/lock-ui.js', '/session-view.js']);
 let window;
 let tools;
 let platformTools;
@@ -3026,7 +3026,7 @@ async function deviceCapabilities(key, kind) {
   return result;
 }
 
-async function fileTransfer(key, kind, mode, folders, dropped) {
+async function fileTransfer(key, kind, mode, folders, dropped, destinationFolder) {
   const target = adbTarget(requireDevice(key, kind));
   if (transfers.has(key)) throw new Error('Wait for this phone’s current file transfer to finish.');
   if (!['backup', 'send'].includes(mode)) throw new Error('Choose a file transfer action.');
@@ -3056,7 +3056,7 @@ async function fileTransfer(key, kind, mode, folders, dropped) {
             throw new Error('Drop individual files from your computer.');
           }
         }
-        return remember(await sendFiles(adb, target, dropped));
+        return remember(await sendFiles(adb, target, dropped, destinationFolder));
       }
       const answer = await dialog.showOpenDialog(window, { title: 'Send files to Android', properties: ['openFile', 'multiSelections'] });
       if (answer.canceled) return;
@@ -4013,6 +4013,9 @@ if (isTheOnlyInstance) {
         publish();
       }
     });
+    require('./storage-exchange.cjs').registerStorageExchange({ handle, ipcMain, app, clipboard: require('electron').clipboard,
+      nativeImage: require('electron').nativeImage, run, getWindow: () => window, isLocked: () => Boolean(appLock?.isLocked()),
+      page, storageBrowser, groupTarget, adbTarget, adb, upload: fileTransfer });
     handle('storage-scan', storageBrowser.scan);
     handle('storage-browse', storageBrowser.browse);
     handle('storage-folders', storageBrowser.folders);

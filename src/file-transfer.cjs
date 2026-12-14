@@ -70,12 +70,14 @@ async function backupFiles(adb, target, parent, requested) {
   };
 }
 
-async function sendFiles(adb, target, files) {
+async function sendFiles(adb, target, files, folder) {
   const names = files.map((file) => path.basename(file).normalize('NFC').toLowerCase());
   if (new Set(names).size !== names.length) throw new Error('Choose one file per filename to avoid an overwrite.');
   const batch = batchName();
-  const destination = '/sdcard/Download/OmniCast/' + batch;
-  try { await adb([...target, 'shell', 'mkdir -p /sdcard/Download/OmniCast && mkdir ' + destination]); }
+  const destination = (folder || '/sdcard/Download/OmniCast') + '/' + batch;
+  const label = folder ? destination : 'Downloads/OmniCast/' + batch;
+  const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
+  try { await adb([...target, 'shell', folder ? 'mkdir -- ' + quoted : 'mkdir -p /sdcard/Download/OmniCast && mkdir ' + destination]); }
   catch { throw new Error('Could not create the transfer folder. Unlock the phone and check the selected connection.'); }
   // The size is known before the transfer, because the files are on this
   // computer. It is the number of bytes the phone will have to take.
@@ -85,10 +87,10 @@ async function sendFiles(adb, target, files) {
   }
   const startedAt = Date.now();
   try { await adb([...target, 'push', ...files, destination + '/'], { timeout: transferTimeout }); }
-  catch { throw new Error('Transfer was interrupted. Check Downloads/OmniCast/' + batch + ' on the phone for any files already copied.'); }
+  catch { throw new Error('Transfer was interrupted. Check ' + label + ' on the phone for any files already copied.'); }
   return {
     count: files.length,
-    destination: 'Downloads/OmniCast/' + batch,
+    destination: label,
     bytes,
     ms: Date.now() - startedAt,
     direction: 'push',
