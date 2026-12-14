@@ -1,5 +1,30 @@
 # OmniCast validation
 
+## December 14, 2026 verification
+
+| Area | Observation |
+| --- | --- |
+| Desktop regression suite | 1,334 tests passed, 11 skipped, zero failures. The Electron UI check also exercised editing recording details, renaming a file, moving a recording to Trash, selecting an installed chat app and listing other installed apps. |
+| App lock | A fresh profile opens unlocked. PIN and pattern enrollment, one-time offline recovery, code rotation, restart and biometric fallback passed automated checks. Touch ID requires a successful OS prompt. A credential store by itself cannot verify user presence. |
+| Call recordings | FFprobe recovered the source and serial from a native MP4 and a PCM WAV using synthetic media. The MP4 creation timestamp matched the recording time to the second. An Android emulator received byte-identical computer media and JSON through the optional phone-copy path. A real participant speaking in a SIM call, chat call or group meeting still needs a device-specific listening test. |
+| File transfers | A file with an apostrophe, spaces and Unicode in its name traveled from an isolated macOS file clipboard to a physical Android handset and back. Its bytes matched. The drag handler supplied the staged file to Electron. An actual Finder, Explorer or Linux file-manager drop was outside that check. |
+| Calling | Windows x64 and ARM64 calling companions compiled, and the Windows SDK validated both MSIX packages. A paired Windows 11 PC and handset are still needed to verify ringing, answering and two-way audio. Computer and Android app selection open the installed service. That service determines available voice, video and live features. |
+| Phone clients and tools | Android debug APK and iOS sideload IPA were built. The packaged Ghostty Android shell exchanged data with an authorized handset. HarmonyOS HDC and iOS diagnostic routes had fixture coverage. Physical HarmonyOS and iOS calls were not tested. |
+
+### Mirror timing and throughput
+
+Seven alternating USB launches per version on the same HONOR handset used H.264, a 720-pixel long edge, 30 FPS limit and 2 Mbit/s without audio. Median time to first texture was **866 ms** for 2.1.4-r4 and **834 ms** for 2.1.5. Median resident memory was **49.0 MiB** and **51.6 MiB** respectively. The current build had a 3.25-second outlier. These measurements describe this handset and host.
+
+| Sustained test, 55 seconds after warm-up | 2.1.4-r4 | 2.1.5 |
+| --- | ---: | ---: |
+| Two 30 FPS loopback H.264 sources through real desktop decoders and windows | 29.98 + 30.00 FPS | 29.95 + 29.98 FPS |
+| Total mirror process CPU in that two-source run, relative to one logical core | 10.7% | 11.2% |
+| Two Android 14 software-graphics emulators sharing the Intel Mac | 1.56 + 1.45 FPS | 1.19 + 1.24 FPS |
+
+The emulator showed system UI stalls. Its encoder and software graphics shared host resources with both clients. The fixed-rate replay isolates desktop decoding and display. It sustained approximately 60 aggregate FPS on both builds. Neither test establishes physical two-phone USB or Wi-Fi throughput.
+
+## Earlier validation
+
 | Area | Status |
 | --- | --- |
 | Desktop discovery and input validation | Checked with fixtures for USB, Wi‑Fi, an emulator, and unauthorized devices. |
