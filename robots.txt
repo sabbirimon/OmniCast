@@ -1,0 +1,7 @@
+# Crawler policy for a self-hosted copy of the public project.
+# GitHub serves its own robots.txt at github.com/robots.txt.
+User-agent: *
+Allow: /
+
+Sitemap: https://imon.com.bd/sitemap.xml
+# Project guide: https://imon.com.bd/omnicast/llms.txt

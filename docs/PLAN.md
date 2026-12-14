@@ -10,7 +10,7 @@
 - [x] Compare USB startup and sustained two-source desktop decoding against the previous public preview. See [measured results](STATUS.md).
 - [ ] Verify two-way Bluetooth cellular audio, incoming answer and audio switching on a paired Windows PC. Run a consented live call and listen to both recorded participants on each supported target app/device.
 - [ ] Exercise the Android companion with two physical handsets, check iOS and HarmonyOS on hardware, and measure multiple physical USB and Wi-Fi mirrors under motion.
-- [ ] Confirm clean-machine installer trust and upgrade behavior for each release channel before replacing the public download.
+- [ ] Confirm clean-machine installer trust and upgrade behavior for each release channel across supported operating systems.
 
 ## Release scope
 

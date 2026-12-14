@@ -1,6 +1,8 @@
-# <img src="docs/images/studio-wordmark.svg" width="100%" alt="OmniCast Studio">
+<img src="docs/images/studio-wordmark.svg" width="100%" alt="">
 
-Connect an Android phone to your desktop, open **Mirror &amp; Control**, and use its apps with your keyboard and mouse. Connect another phone to watch both screens, send input to a group, or broadcast each phone to a different destination. An iPhone or iPad can join the wall as a view-only screen through the iOS companion.
+# OmniCast Studio — Android screen mirroring, recording and streaming
+
+Connect an Android phone to Windows, macOS or Linux over USB or Wi-Fi, open **Mirror &amp; Control**, and use its apps with your keyboard and mouse. Connect another phone to watch both screens, send input to a group, or broadcast each phone to a different destination. An iPhone or iPad can join the wall as a view-only screen through the iOS companion.
 
 [Get Studio](#get-studio) · [Add a phone](#connect-your-first-phone) · [Device wall](#use-the-live-wall) · [Hardware gauges](#hardware-performance) · [Settings](#configure-studio) · [Build and test](#build-from-source)
 
@@ -16,18 +18,20 @@ Connect an Android phone to your desktop, open **Mirror &amp; Control**, and use
 
 ## Get Studio
 
-The downloads below are the **v2.1.4-r4 preview**. Extract the full desktop archive and launch OmniCast. The screenshots and controls in this guide follow the **2.1.5 source tree**. Build this checkout to use its latest changes. [Preview release](https://github.com/sabbirimon/OmniCast/releases/tag/v2.1.4-r4)
+**Download OmniCast Studio 2.1.5.** Choose your platform below. For a portable desktop build, extract the entire archive before launching OmniCast. GitHub lists installers and checksums under **Releases → Assets**. [Latest release](https://github.com/sabbirimon/OmniCast/releases/latest) · [Project website](https://imon.com.bd/omnicast/)
 
 | Platform | Download |
 | --- | --- |
-| Windows x64 | [OmniCast for Windows](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Windows-x64.zip) |
-| Apple Silicon macOS | [OmniCast for Apple Silicon](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-macOS-Apple-Silicon.zip) |
-| Intel macOS | [OmniCast for Intel](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-macOS-Intel.zip) |
-| Linux x64 | [OmniCast for Linux](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Linux-x64.tar.gz) |
-| Android 8+ ARM | [OmniCast Mobile APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-Mobile-debug.apk) |
-| iPhone and iPad | [Sideload IPA](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-iOS.ipa) · [Xcode project for the screen-sharing companion](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/OmniCast-iOS-source.zip) |
+| Windows 11 | [x64](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Windows-x64.zip) · [ARM64](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Windows-ARM64.zip) |
+| macOS | [Apple silicon](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-macOS-Apple-Silicon.zip) · [Intel](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-macOS-Intel.zip) |
+| Debian 13 | [amd64 DEB](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-amd64.deb) · [arm64 DEB](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-arm64.deb) |
+| Enterprise Linux 10 with EPEL | [amd64 RPM](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-amd64.rpm) · [arm64 RPM](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-arm64.rpm) |
+| Alpine edge | [x86_64 APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Alpine-x86_64.apk) · [aarch64 APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Alpine-aarch64.apk) |
+| Windows Bluetooth calling companion | [x64 MSIX](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Calling-x64.msix) · [ARM64 MSIX](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Calling-arm64.msix) |
+| Mobile companions | [Android debug APK](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Mobile-debug.apk) · [iOS sideload IPA](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-iOS.ipa) |
+| Portable Linux | [x64 archive](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.5/OmniCast-Linux-x64.tar.gz) |
 
-The macOS apps are locally signed and the Android APK is debug signed. [Download checksums](https://github.com/sabbirimon/OmniCast/releases/download/v2.1.4-r4/SHA256SUMS.txt) · [Build from source](#build-from-source)
+Windows builds use the project’s self-issued signing identity. macOS builds are ad hoc signed, the Android APK is debug signed, and the iOS client requires your own provisioning. See the release assets for Alpine keys and the signed checksum list. [Release and verification notes](docs/RELEASE.md) · [iOS Xcode project](ios/) · [Machine-readable project guide](llms.txt)
 
 ## Connect your first phone
 
@@ -312,7 +316,7 @@ For phone-to-Studio sharing, Android Settings offers separate picture detail, fr
 
 ## Platform builds
 
-The private build workflows produce downloadable artifacts. **Package desktop apps** builds Intel and Apple Silicon macOS archives and Windows x64 and ARM64 archives. On Windows ARM64 the Studio runtime, mirror engine and window helper are native. The bundled FFmpeg and yt-dlp download helpers use Windows 11 x64 emulation.
+The GitHub Actions workflows produce downloadable artifacts. **Package desktop apps** builds Intel and Apple Silicon macOS archives and Windows x64 and ARM64 archives. On Windows ARM64 the Studio runtime, mirror engine and window helper are native. The bundled FFmpeg and yt-dlp download helpers use Windows 11 x64 emulation.
 
 **Linux distribution packages** builds Debian 13 DEB and Enterprise Linux 10 RPM packages for x86-64 and ARM64. They use the distribution's ADB and media tools. Alpine Edge packages use the distribution's musl Electron from the testing repository. Each Alpine build provides its public signing key alongside the APK. The Alpine APK is a Linux desktop package. The Android companion is a separate Android APK.
 
