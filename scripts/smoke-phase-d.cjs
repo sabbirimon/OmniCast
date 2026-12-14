@@ -229,6 +229,14 @@ function handle(channel, fn) {
   });
 }
 
+state.calls = [{ id: 'sample', status: 'saved', type: 'meeting', contact: 'Test host', notes: 'Test notes',
+  startedAt: new Date().toISOString(), warnings: [], files: [{name: 'sample.mp4', role: 'screen'}], device: {name: 'Test phone'} }];
+const libraryActions = new Map();
+for (const channel of ['call-edit', 'call-rename', 'call-trash', 'calling-launch']) {
+  handle(channel, (...args) => { libraryActions.set(channel, args); return true; });
+}
+handle('calling-apps', () => [{ id: 'com.tinder', name: 'Tinder', recognized: true },
+  { id: 'com.sample', name: 'Other', recognized: false }]);
 handle('state', () => state);
 handle('settings', (options) => {
   state.settings = { ...state.settings, ...(options || {}) };
@@ -457,6 +465,35 @@ app.whenReady().then(async () => {
   await window.loadURL('omnicast://app/index.html');
   await new Promise(resolve => setTimeout(resolve, 1200));
 
+  await window.webContents.executeJavaScript(`(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    document.querySelector('.tab[data-page="calls"]').click(); await wait(200);
+    function clickLibrary(label) {
+      const button = [...document.querySelectorAll('#call-library button')].find(b => b.textContent === label);
+      if (!button) throw Error('Missing call library action: ' + label);
+      button.click();
+    }
+    clickLibrary('Edit details');
+    if (!document.getElementById('call-edit-dialog').open) throw Error('Recording editor did not open');
+    document.getElementById('call-edit-notes').value = 'Revised';
+    document.getElementById('call-edit-form').requestSubmit(); await wait(100);
+    clickLibrary('Rename screen'); await wait(80);
+    document.getElementById('value-text').value = 'Interview';
+    document.querySelector('#value-dialog form').requestSubmit(); await wait(100);
+    clickLibrary('Move recording to Trash');
+    document.getElementById('calling-list').click(); await wait(100);
+    const select = document.getElementById('calling-app');
+    if (select.options.length !== 1) throw Error('Installed chat app was missing');
+    document.getElementById('calling-all').click();
+    if (select.options.length !== 2) throw Error('Other installed apps were missing');
+    select.value = 'com.tinder'; document.getElementById('calling-open').click(); await wait(100);
+    document.querySelector('.tab[data-page="devices"]').click();
+  })()`);
+  if (libraryActions.get('call-edit')?.[1]?.notes !== 'Revised' || libraryActions.get('call-rename')?.[2] !== 'Interview'
+    || !libraryActions.has('call-trash') || libraryActions.get('calling-launch')?.[1] !== 'com.tinder') {
+    throw Error('The Call library or installed app selection sent the wrong action');
+  }
+  console.log('PASS  Call library edit, rename and Trash, installed Android app selection');
   let result;
   try {
     result = await window.webContents.executeJavaScript(`(async () => {
