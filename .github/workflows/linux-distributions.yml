@@ -55,6 +55,7 @@ jobs:
       - name: Install and check RPM on Enterprise Linux
         run: |
           docker run --rm -v "$PWD/dist:/packages:ro" quay.io/almalinuxorg/almalinux:10 sh -ec '
+            dnf -y install epel-release
             dnf -y --setopt=install_weak_deps=False install /packages/*.rpm
             /opt/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
             ELECTRON_RUN_AS_NODE=1 omnicast -p "process.arch"

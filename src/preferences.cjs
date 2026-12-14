@@ -24,7 +24,7 @@ const defaults = {
   decoder: 'auto', keepActive: false, screenOff: false, showTouches: false,
   retry: true, fallback: true, autoWirelessOnUsb: true, wallQuality: 'balanced', wallColumns: '0', wallSync: true,
   remoteProtocol: 'rustdesk',
-  callMode: 'video', callCopyToPhone: false,
+  callingRoute: 'phone', callMode: 'video', callCopyToPhone: false,
   // The folder the downloads are saved in. An empty value means the folder
   // of the system, which is where a download goes when nothing was chosen.
   downloadDestination: '',
@@ -90,6 +90,7 @@ function normalizePreferences(options = {}) {
     wallQuality: value('wallQuality', ['compact','balanced','detailed']),
     wallColumns: value('wallColumns', ['0','2','3','4','6','8']),
     remoteProtocol: value('remoteProtocol', ['rustdesk','rdp','vnc']),
+    callingRoute: value('callingRoute', ['phone','system','native']),
     callMode: value('callMode', ['audio','video']),
     // The download folder is a path the user chose. It is kept as it is, and
     // an empty value means the system folder.

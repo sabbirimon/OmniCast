@@ -432,3 +432,11 @@ node_modules/.bin/electron scripts/smoke-game-ui.cjs
 The APK build needs JDK 17 or 21, Android SDK 36, NDK 28.2.13676358, and the SDK's CMake. See [mobile attribution](android/UPSTREAM.md) for the upstream project and native pairing dependency.
 
 See [the project plan](docs/PLAN.md) and [validation status](docs/STATUS.md) for the release scope and checks.
+
+### Calling from the computer
+
+In **Call capture → Make a call**, select **Phone dialer** for an authorized Android phone, **System calling app** for Windows Phone Link or the computer’s telephone handler, or **Built-in Windows Bluetooth**. Settings can remember the preferred route. The built-in route requires Windows 11 24H2 or later, a paired hands-free-capable phone and the matching OmniCast Calling MSIX with a trusted publisher signature. Windows must grant phone-line access. Find paired phones, connect phone audio and select the line. Active calls offer answer, end and switching between PC and phone audio. The Bluetooth cellular route carries voice.
+
+**Chat and meeting apps** lists installed apps on the selected Android phone or computer, including recognized versions of imo, Messenger, Telegram, WhatsApp, Snapchat, BIGO LIVE and Tinder. **Show all installed apps** includes other launchers. Open an app and select a contact or meeting there. Calls use that device’s available camera and microphone. Each service controls its calling and live features.
+
+**Settings → App lock** starts off. After choosing a PIN or pattern, confirm it and select **Generate recovery code**. Save the code offline. **Forgot PIN or pattern?** consumes it once and sets a new PIN. Enroll a new recovery code and any supported biometric again after recovery.

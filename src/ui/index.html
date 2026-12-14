@@ -65,6 +65,7 @@
   <script src="storage-ui.js" defer></script>
   <script src="capture-ui.js" defer></script>
   <script src="call-ui.js" defer></script>
+  <script src="calling-ui.js" defer></script>
   <script src="broadcast-ui.js" defer></script>
   <script src="virtual-hid-ui.js" defer></script>
   <script src="game-ui.js" defer></script>
@@ -240,11 +241,32 @@
 
   <main id="calls" class="page subpage" hidden>
     <div class="page-intro"><h1>Call capture</h1><p>Record the phone screen and available call audio over authorized ADB. Start and stop manually. Review a short test before relying on the recording.</p></div>
+    <label>Android phone<select id="call-device"></select></label>
+    <section class="guide-card">
+      <h2>Make a call</h2>
+      <div class="options">
+        <label>Cellular calling route<select id="calling-route"><option value="phone">Phone dialer</option><option value="system">System calling app</option><option value="native">Built-in Windows Bluetooth</option></select></label>
+        <label>Phone number<input id="calling-number" type="tel" autocomplete="off"></label>
+      </div>
+      <p class="capture-note" id="calling-help"></p>
+      <div id="calling-bluetooth" hidden>
+        <div class="options"><label>Paired phone<select id="calling-device"></select></label><label>Phone line<select id="calling-line"></select></label></div>
+        <div class="action-row"><button class="button secondary" id="calling-scan">Find paired phones</button><button class="button secondary" id="calling-connect">Connect phone audio</button><button class="button secondary" id="calling-disconnect">Disconnect</button></div>
+        <div id="calling-active"></div>
+      </div>
+      <div class="action-row"><button class="button primary" id="calling-dial">Open dialer</button><span role="status" id="calling-status"></span></div>
+    </section>
+    <section class="guide-card"><h2>Chat and meeting apps</h2>
+      <div class="options"><label>Open on<select id="calling-where"><option value="phone">Selected Android phone</option><option value="computer">This computer</option></select></label>
+      <label>Installed app<select id="calling-app"></select></label></div>
+      <label class="checkbox"><input id="calling-all" type="checkbox"> Show all installed apps</label>
+      <p class="capture-note" id="calling-app-help"></p>
+      <div class="action-row"><button class="button secondary" id="calling-list">Find installed apps</button><button class="button primary" id="calling-open" disabled>Open selected app</button></div>
+    </section>
     <section class="guide-card">
       <div id="call-active"></div>
       <form id="call-form">
         <div class="options">
-          <label>Android phone<select id="call-device"></select></label>
           <label>Call type<select id="call-type"><option value="cellular">SIM / cellular</option><option value="app-audio">App voice call</option><option value="app-video">App video call</option><option value="meeting">Group meeting</option></select></label>
           <label>Capture<select id="call-mode"><option value="video">Screen + selected audio</option><option value="audio">Audio only</option></select></label>
           <label>Audio source<select id="call-audio"><option value="voice-call">Cellular call · both directions</option><option value="voice-call-uplink">Cellular uplink</option><option value="voice-call-downlink">Cellular downlink</option><option value="voip">App call · local mic + remote voice · Android 14+</option><option value="output">Phone playback · app support varies</option><option value="mic">Phone microphone</option><option value="both">Phone playback + microphone · FFmpeg</option><option value="off">Screen only</option></select></label>

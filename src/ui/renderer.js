@@ -906,6 +906,7 @@ function settingsForm() {
     + '<p id="sound-route-hint">' + esc(audioRouteHints()[saved.audioRoute] || audioRouteHints().device) + '</p>'
     + '<p>The source says what is heard: the phone media sound, the phone microphone, or both. The route says where it is heard: on the phone itself, on this computer, on the other phones that are mirrored in a group wall, on the phone and this computer together, or nowhere at all. On the “other phones” route this computer stays quiet and the follower phones make the sound. The “phone and this computer” route needs Android 13 or newer; on an older phone the sound stays on the phone.</p></section>'
     + '<section class="guide-card"><h2>Call capture defaults</h2><div class="options">'
+    + choices('Default cellular calling route','callingRoute',[['phone','Phone dialer'],['system','System calling app'], ...(state.platform === 'win32' ? [['native','Built-in Windows Bluetooth']] : [])])
     + choices('Capture mode','callMode',[['video','Screen + audio'],['audio','Audio only']]) + '</div>'
     + check('Also copy finished calls to the source phone','callCopyToPhone')
     + '<p>Choose the call audio source in Call capture. Capture support varies by Android version and app.</p></section>'

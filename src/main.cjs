@@ -4071,6 +4071,7 @@ if (isTheOnlyInstance) {
       const pkg = /(?:topResumedActivity|mResumedActivity)[^\n]*?\s([a-zA-Z][a-zA-Z0-9_.]+)\//.exec(text)?.[1] || '';
       return { package: pkg, app: pkg };
     });
+    require('./calling-apps.cjs').registerCallingApps({ handle, run, shell, requireDevice, desktopModeApps, targetSetting });
     handle('call-edit', callManager.editDetails);
     handle('call-rename', callManager.renameFile);
     handle('call-trash', callManager.trash);
