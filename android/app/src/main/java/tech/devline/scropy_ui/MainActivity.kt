@@ -43,6 +43,7 @@ import org.json.JSONObject
 import tech.devline.scropy_ui.adb.AdbAuthHelper
 import tech.devline.scropy_ui.adb.AdbConnection
 import tech.devline.scropy_ui.adb.AdbPairing
+import tech.devline.scropy_ui.lock.AppLockGate
 import tech.devline.scropy_ui.ui.theme.ScropyTheme
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -93,7 +94,7 @@ sealed class Screen {
 private const val PREFS_NAME = "scropy_prefs"
 private const val KEY_SAVED = "saved_devices_v2"
 
-private fun loadDevices(prefs: android.content.SharedPreferences): List<SavedDevice> {
+internal fun loadDevices(prefs: android.content.SharedPreferences): List<SavedDevice> {
     val raw = prefs.getString(KEY_SAVED, null) ?: return emptyList()
     return try {
         val arr = JSONArray(raw)
@@ -357,30 +358,35 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             ScropyTheme {
-                AppNavHost(
-                    onLaunchStream = { host, port ->
-                        startActivity(Intent(this, StreamActivity::class.java).apply {
-                            putExtra(StreamActivity.EXTRA_HOST, host)
-                            putExtra(StreamActivity.EXTRA_PORT, port)
-                        })
-                    },
-                    onLaunchUsbStream = { device ->
-                        startActivity(Intent(this, StreamActivity::class.java).apply {
-                            putExtra(StreamActivity.EXTRA_USB_DEVICE, device)
-                        })
-                    },
-                    onRequestUsbPermission = { device, cb ->
-                        usbPermissionCallback = cb
-                        val mgr = getSystemService(USB_SERVICE) as UsbManager
-                        mgr.requestPermission(
-                            device,
-                            PendingIntent.getBroadcast(
-                                this, device.deviceId, Intent(ACTION_USB_PERMISSION).setPackage(packageName),
-                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                // The lock is around the whole app and not a screen of it, so
+                // it cannot be popped around and it covers the other
+                // Activities as well.
+                AppLockGate {
+                    AppNavHost(
+                        onLaunchStream = { host, port ->
+                            startActivity(Intent(this, StreamActivity::class.java).apply {
+                                putExtra(StreamActivity.EXTRA_HOST, host)
+                                putExtra(StreamActivity.EXTRA_PORT, port)
+                            })
+                        },
+                        onLaunchUsbStream = { device ->
+                            startActivity(Intent(this, StreamActivity::class.java).apply {
+                                putExtra(StreamActivity.EXTRA_USB_DEVICE, device)
+                            })
+                        },
+                        onRequestUsbPermission = { device, cb ->
+                            usbPermissionCallback = cb
+                            val mgr = getSystemService(USB_SERVICE) as UsbManager
+                            mgr.requestPermission(
+                                device,
+                                PendingIntent.getBroadcast(
+                                    this, device.deviceId, Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                                )
                             )
-                        )
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }

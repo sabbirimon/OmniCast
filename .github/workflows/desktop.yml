@@ -1,0 +1,130 @@
+name: Package desktop apps
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Platforms to build
+        type: choice
+        options: [all, windows, windows-arm, unix]
+        default: all
+      windows_engine_run:
+        description: Reuse a Windows x64 engine artifact from this repository
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  unix:
+    if: inputs.targets == 'all' || inputs.targets == 'unix'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux }
+          - { runner: macos-15, target: darwin-arm64 }
+          - { runner: macos-15-intel, target: darwin }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build nasm automake autoconf libtool pkg-config libusb-1.0-0-dev libv4l-dev libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libva-dev libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev
+      - if: runner.os == 'macOS'
+        run: brew install meson ninja nasm libusb automake autoconf libtool
+      - run: npm ci
+      - name: Build and test pinned native engine
+        run: bash scripts/build-mirror-engine.sh --tests
+      - run: node scripts/package.cjs ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+  windows-engine:
+    if: inputs.targets == 'all' || inputs.targets == 'windows'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - if: inputs.windows_engine_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-engine
+          path: windows-engine
+          run-id: ${{ inputs.windows_engine_run }}
+          github-token: ${{ github.token }}
+      - if: inputs.windows_engine_run == ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build nasm mingw-w64 mingw-w64-tools libz-mingw-w64-dev automake autoconf libtool
+          engine="$RUNNER_TEMP/engine"
+          mkdir -p "$engine"
+          git -C third_party/scrcpy archive HEAD | tar -xf - -C "$engine"
+          cp -R native/. "$engine/"
+          patch -s -d "$engine" -p1 < scripts/omnicast-mirror.patch
+          VERSION=5.1 bash "$engine/release/build_windows.sh" 64
+          mkdir windows-engine
+          cp "$engine/release/work/build-win64/dist/scrcpy.exe" windows-engine/omnicast-mirror.exe
+          cp "$engine/release/work/build-win64/dist/"*.dll windows-engine/
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-engine, path: windows-engine/ }
+  windows:
+    needs: windows-engine
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-engine, path: .cache/engines/win32-x64/tools }
+      - run: npm ci
+      - name: Verify native client and package Windows
+        shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          node scripts/package.cjs win32
+      - uses: actions/upload-artifact@v4
+        with: { name: studio-win32, path: dist/*.zip, if-no-files-found: error }
+  windows-arm:
+    if: inputs.targets != 'unix'
+    runs-on: windows-11-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, architecture: arm64 }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: true
+          install: >-
+            base-devel git unzip wget autoconf automake libtool patch
+            mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-gcc-compat
+            mingw-w64-clang-aarch64-meson mingw-w64-clang-aarch64-ninja
+            mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-zlib
+      - name: Compile native ARM64 engine and FFmpeg
+        shell: 'msys2 {0}'
+        run: |
+          engine=$(mktemp -d)
+          git -C third_party/scrcpy archive HEAD | tar -xf - -C "$engine"
+          cp -R native/. "$engine/"
+          patch -s -d "$engine" -p1 < scripts/omnicast-mirror.patch
+          VERSION=5.1 bash "$engine/release/build_windows.sh" arm64
+          out=.cache/engines/win32-arm64/tools
+          mkdir -p "$out"
+          cp "$engine/release/work/build-winarm64/dist/scrcpy.exe" "$out/omnicast-mirror.exe"
+          cp "$engine/release/work/build-winarm64/dist/"*.dll "$out/"
+      - run: npm ci
+      - shell: bash
+        run: node scripts/package.cjs win32-arm64
+      - uses: actions/upload-artifact@v4
+        with: { name: studio-win32-arm64, path: dist/*.zip, if-no-files-found: error }

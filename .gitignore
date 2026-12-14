@@ -4,3 +4,10 @@
 /.DS_Store
 /android/app/build/
 /android/app/src/main/cpp/boringssl/
+# The pictures the shot scripts write.
+/shots/
+# The journal of the run that builds the table of the pictures of the phones.
+/assets/photo-table-build.log
+# The names that were looked for and that had no picture. It is the working
+# of the builder and not part of the app.
+/assets/phone-photos-looked.json

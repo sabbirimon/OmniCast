@@ -22,8 +22,32 @@ function callDetails(value) {
     direction: ['incoming', 'outgoing'].includes(value.direction) ? value.direction : 'unspecified',
     copyToPhone: value.copyToPhone === true };
 }
+const tracks = {
+  'screen.mp4': ['01', 'screen'],
+  'media.m4a': ['01', 'audio'],
+  'mic.m4a': ['02', 'microphone'],
+  'remote-voice.wav': ['03', 'remote-voice'],
+  'combined.mp4': ['04', 'combined'],
+  'combined.m4a': ['04', 'combined'],
+};
 function safeStem(value) {
-  return value.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'call';
+  const cleaned = value.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '');
+  return Array.from(cleaned).slice(0, 32).join('') || 'call';
+}
+function trackName(entry, template, label) {
+  if (!entry?.recordingSerial) return template;
+  const [number, role] = tracks[template];
+  return [entry.fileTimestamp, safeStem(entry.sourceName), entry.recordingSerial + '-' + number,
+    label ? safeStem(label) : role].join('_') + path.extname(template);
+}
+function trackInfo(entry, template) {
+  if (!entry.recordingSerial) return {};
+  const [number, role] = tracks[template];
+  return { fileSerial: entry.recordingSerial + '-' + number, role, template };
+}
+function trackTags(entry, template) {
+  if (!entry?.recordingSerial) return;
+  return { title: entry.sourceName, creation_time: entry.startedAt, comment: trackInfo(entry, template).fileSerial };
 }
 async function writeMetadata(entry) {
   const filename = path.join(entry.directory, 'call.json');
@@ -34,19 +58,36 @@ async function writeMetadata(entry) {
 async function prepareCall(parent, details, device, name) {
   const id = randomUUID();
   const started = new Date();
-  const stem = safeStem(details.app || (details.type === 'cellular' ? 'SIM-call' : 'app-call'));
-  const directory = path.join(parent, started.toISOString().replace(/[:.]/g, '-') + '-' + stem + '-' + id.slice(0, 8));
+  const sourceName = details.app || details.package || ({
+    cellular: 'SIM call', 'app-audio': 'App voice call', 'app-video': 'App video call', meeting: 'Meeting',
+  })[details.type];
+  const startedAt = started.toISOString();
+  const fileTimestamp = startedAt.slice(0, 19).replaceAll(':', '-') + 'Z';
+  const recordingSerial = id.replaceAll('-', '').slice(0, 16);
+  const directory = path.join(parent, fileTimestamp + '_' + recordingSerial);
   await fs.mkdir(directory, { mode: 0o700 });
-  const entry = { version: 1, id, directory, ...details, device: { key: device.key, name, model: device.model },
-    startedAt: started.toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  const entry = { version: 2, revision: 1, id, directory, ...details, sourceName, recordingSerial, fileTimestamp,
+    device: { key: device.key, name, model: device.model },
+    startedAt, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     status: 'starting', files: [], warnings: [], phoneCopy: details.copyToPhone ? 'pending' : 'not-requested' };
   await writeMetadata(entry);
   return entry;
 }
-async function inspectMedia(filename) {
+async function inspectMedia(filename, { run, ffprobe } = {}) {
   try {
     const size = (await fs.stat(filename)).size;
     if (!size) return;
+    if (ffprobe && run) {
+      const report = JSON.parse(await run(ffprobe, ['-v','error','-show_entries',
+        'stream=codec_type,codec_name,width,height,channels,sample_rate:format=duration','-of','json',filename], { timeout: 15000, stdoutOnly: true }));
+      const video = report.streams?.find(track => track.codec_type === 'video');
+      const audio = report.streams?.find(track => track.codec_type === 'audio');
+      const durationSeconds = Number(report.format?.duration);
+      if ((!video && !audio) || !(durationSeconds > 0)) return;
+      return { name: path.basename(filename), bytes: size, audio: Boolean(audio), video: Boolean(video),
+        durationSeconds, videoCodec: video?.codec_name, width: video?.width, height: video?.height,
+        audioCodec: audio?.codec_name, channels: audio?.channels, sampleRate: Number(audio?.sample_rate) || undefined };
+    }
     let audio, video;
     if (filename.endsWith('.wav')) {
       const handle = await fs.open(filename, 'r');
@@ -63,10 +104,11 @@ async function inspectMedia(filename) {
 async function copyCall(entry, adb, target) {
   if (!entry.files.length) throw new Error('This capture has no finished media to copy.');
   const root = entry.mode === 'audio' ? '/sdcard/Music/OmniCast/Calls' : '/sdcard/Movies/OmniCast/Calls';
-  const destination = root + '/' + entry.id;
+  const suffix = entry.revision > 1 ? '-r' + entry.revision : '';
+  const destination = root + '/' + entry.id + suffix;
   await adb([...target, 'shell', 'mkdir', '-p', destination]);
   const files = entry.files.map(f => path.join(entry.directory, f.name));
   await adb([...target, 'push', ...files, path.join(entry.directory, 'call.json'), destination + '/'], { timeout: 3600000 });
   return destination;
 }
-module.exports = { callDetails, prepareCall, writeMetadata, inspectMedia, copyCall, safeStem };
+module.exports = { callDetails, prepareCall, writeMetadata, inspectMedia, copyCall, safeStem, trackName, trackInfo, trackTags };

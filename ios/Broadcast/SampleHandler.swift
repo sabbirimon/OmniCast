@@ -10,6 +10,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let frameGate = DispatchSemaphore(value: 1)
     private var connection: NWConnection?
     private var connected = false
+    private var quality = ShareQuality.balanced
     private var lastFrame = 0.0
     private var timeout: DispatchWorkItem?
 
@@ -19,8 +20,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             fail("Open OmniCast Mobile and pair with your desktop first.")
             return
         }
+        let selected = ShareQuality(rawValue: store.string(forKey: ShareQuality.pendingKey) ?? "") ?? .balanced
+        store.removeObject(forKey: ShareQuality.pendingKey)
         store.removeObject(forKey: PairingStore.key)
         queue.async {
+            self.quality = selected
             let client = pairing.connection()
             self.connection = client
             client.stateUpdateHandler = { [weak self] state in
@@ -62,16 +66,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
                                            attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
         queue.async {
             let now = ProcessInfo.processInfo.systemUptime
-            guard self.connected, let client = self.connection, now - self.lastFrame >= 0.12 else {
+            guard self.connected, let client = self.connection, now - self.lastFrame >= self.quality.frameInterval else {
                 self.frameGate.signal()
                 return
             }
             self.lastFrame = now
             let picture = CIImage(cvPixelBuffer: buffer).oriented(forExifOrientation: orientation)
-            let scale = min(1, 960 / max(picture.extent.width, picture.extent.height))
+            let scale = min(1, self.quality.longEdge / max(picture.extent.width, picture.extent.height))
             let image = picture.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             guard let jpeg = self.context.jpegRepresentation(of: image, colorSpace: self.color,
-                      options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.65]),
+                      options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): self.quality.compression]),
                   jpeg.count <= 2 * 1024 * 1024 else { self.frameGate.signal(); return }
             var length = UInt32(jpeg.count).bigEndian
             var packet = Data(bytes: &length, count: 4)

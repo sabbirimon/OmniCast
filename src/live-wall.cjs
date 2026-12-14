@@ -5,67 +5,89 @@ const fs = require('node:fs');
 const { randomInt, createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { forGroup, members } = require('./group-control.cjs');
+// The touch layout lives in one place: the live wall and the group mirror
+// both send touches, and a second copy is a second chance to be wrong.
+const { keycodePacket, textPacket, clipboardSetPacket, ACTION } = require('./control-protocol.cjs');
+const { touchPacket } = require('./touch-packet.cjs');
 
-const serverHash = '764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536';
+// The server the live wall starts on the phone by itself, rather than
+// through the native client. The version and the hash have to be the ones of
+// the server that ships with the app, or the phone refuses to talk to it.
+const serverVersion = '5.1';
+const serverHash = '7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739';
 const qualities = { compact: [480, 10, 700000], balanced: [720, 20, 1600000], detailed: [1080, 30, 4000000] };
 
 // Version 5 video streams begin with a codec ID followed by 12-byte session or frame headers.
+//
+// The stream is read as a byte pipe, so a chunk can end mid-header. The
+// leftover bytes are kept in a preallocated buffer and the incoming chunk is
+// copied in: concatenating the two on every chunk would copy the whole
+// leftover each time, which is quadratic in the number of chunks.
 function videoReader(onSize, onFrame) {
-  let rest = Buffer.alloc(0),
-    codec = false,
-    config;
+  const INITIAL_CAPACITY = 256 * 1024;
+  let buffer = Buffer.allocUnsafe(INITIAL_CAPACITY);
+  let length = 0; // bytes valid in `buffer`
+  let codec = false;
+  let config;
+
+  // Discard the first `count` bytes, moving the remainder to the front.
+  function consume(count) {
+    length -= count;
+    if (length) buffer.copy(buffer, 0, count, count + length);
+  }
+
+  // Make room for `extra` more bytes, growing the buffer if needed.
+  function reserve(extra) {
+    const needed = length + extra;
+    if (needed <= buffer.length) return;
+    let capacity = buffer.length;
+    while (capacity < needed) capacity *= 2;
+    const grown = Buffer.allocUnsafe(capacity);
+    buffer.copy(grown, 0, 0, length);
+    buffer = grown;
+  }
+
   return (chunk) => {
-    rest = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+    reserve(chunk.length);
+    chunk.copy(buffer, length);
+    length += chunk.length;
+
     if (!codec) {
-      if (rest.length < 4) return;
-      if (rest.toString('ascii', 0, 4) !== 'h264')
+      if (length < 4) return;
+      if (buffer.toString('ascii', 0, 4) !== 'h264')
         throw new Error('Android could not start the H.264 encoder.');
       codec = true;
-      rest = rest.subarray(4);
+      consume(4);
     }
-    while (rest.length >= 12) {
-      const flags = rest[0];
+    while (length >= 12) {
+      const flags = buffer[0];
       if (flags & 128) {
-        const width = rest.readUInt32BE(4),
-          height = rest.readUInt32BE(8);
+        const width = buffer.readUInt32BE(4),
+          height = buffer.readUInt32BE(8);
         if (!width || !height || width > 8192 || height > 8192) throw new Error('Invalid video dimensions.');
         onSize(width, height);
         config = undefined;
-        rest = rest.subarray(12);
+        consume(12);
         continue;
       }
-      const length = rest.readUInt32BE(8);
-      if (!length || length > 8 * 1024 * 1024) throw new Error('Invalid video packet length.');
-      if (rest.length < 12 + length) return;
-      const time = Number(rest.readBigUInt64BE() & ((1n << 61n) - 1n));
-      let data = rest.subarray(12, 12 + length);
-      rest = rest.subarray(12 + length);
+      const frameLength = buffer.readUInt32BE(8);
+      if (!frameLength || frameLength > 8 * 1024 * 1024) throw new Error('Invalid video packet length.');
+      if (length < 12 + frameLength) return;
+      const time = Number(buffer.readBigUInt64BE() & ((1n << 61n) - 1n));
+      let data = buffer.subarray(12, 12 + frameLength);
       if (flags & 64) {
         config = Buffer.from(data);
+        consume(12 + frameLength);
         continue;
       }
       const keyframe = Boolean(flags & 32);
+      // The config packet must be copied out: the buffer is reused.
       if (keyframe && config) data = Buffer.concat([config, data]);
+      else data = Buffer.from(data);
+      consume(12 + frameLength);
       onFrame({ time, keyframe, data });
     }
   };
-}
-
-function touchPacket(type, x, y, width, height, secondary = false) {
-  const packet = Buffer.alloc(32);
-  packet[0] = 2;
-  packet[1] = { down: 0, up: 1, move: 2, cancel: 3 }[type];
-  packet.writeBigInt64BE(secondary ? -1n : 0n, 2);
-  if (secondary) {
-    packet.writeUInt32BE(2, 24);
-    packet.writeUInt32BE(type === 'down' ? 2 : 0, 28);
-  }
-  packet.writeUInt32BE(Math.round(x * (width - 1)), 10);
-  packet.writeUInt32BE(Math.round(y * (height - 1)), 14);
-  packet.writeUInt16BE(width, 18);
-  packet.writeUInt16BE(height, 20);
-  packet.writeUInt16BE(type === 'up' || type === 'cancel' ? 0 : 65535, 22);
-  return packet;
 }
 
 function createLiveWall({ getTools, targetFor, adbTarget, adb, send }) {
@@ -178,7 +200,7 @@ function createLiveWall({ getTools, targetFor, adbTarget, adb, send }) {
           'app_process',
           '/',
           'com.genymobile.scrcpy.Server',
-          '5.0.1',
+          serverVersion,
           'scid=' + scid,
           'audio=false',
           'send_device_meta=false',
@@ -316,35 +338,20 @@ function createLiveWall({ getTools, targetFor, adbTarget, adb, send }) {
       return { key: d.key, ok: true };
     });
   }
-  function keyboard(id, keys, action, text) {
+  function keyboard(id, keys, action, text, metaState) {
     keys = members(keys);
     if (wall?.id !== id || keys.some((key) => !wall.devices.has(key)))
       throw new Error('Live screen unavailable.');
     let packet;
     if (action === 'text' && typeof text === 'string' && text.length > 0 && text.length <= 1024) {
-      // Single printable keys use Android text injection. Explicit Unicode paste uses the device clipboard.
-      const utf8 = Buffer.from(text);
-      if (/^[ -~]$/.test(text)) {
-        packet = Buffer.alloc(5 + utf8.length);
-        packet[0] = 1;
-        packet.writeUInt32BE(utf8.length, 1);
-        utf8.copy(packet, 5);
-      } else {
-        packet = Buffer.alloc(14 + utf8.length);
-        packet[0] = 9;
-        packet[9] = 1;
-        packet.writeUInt32BE(utf8.length, 10);
-        utf8.copy(packet, 14);
-      }
+      packet = /^[ -~]$/.test(text) ? textPacket(text) : clipboardSetPacket(text, { paste: true, seq: 0 });
     } else {
       const code = new Map(
         Object.entries({ delete: 67, enter: 66, back: 4, left: 21, right: 22, up: 19, down: 20, tab: 61 }),
       ).get(action);
       if (!code) throw new Error('Unsupported key.');
-      packet = Buffer.alloc(28);
-      packet.writeUInt32BE(code, 2);
-      packet[15] = 1;
-      packet.writeUInt32BE(code, 16);
+      const key = { keycode: code, metaState: Number.isInteger(metaState) ? metaState : 0 };
+      packet = Buffer.concat([keycodePacket({ ...key, action: ACTION.DOWN }), keycodePacket({ ...key, action: ACTION.UP })]);
     }
     return keys.map((key) => {
       const d = wall.devices.get(key);

@@ -1,0 +1,20 @@
+name: omnicast
+arch: ${PACKAGE_ARCH}
+platform: linux
+version: ${PACKAGE_VERSION}
+release: 1
+maintainer: OmniCast <sabbirimon@users.noreply.github.com>
+description: Desktop studio for phone mirroring, recording, streaming and device control
+homepage: https://imon.com.bd/omnicast/
+license: See included upstream notices
+contents:
+  - src: ./pkgroot/
+    dst: /
+    type: tree
+overrides:
+  deb:
+    depends: [adb, libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, libdrm2, libxkbcommon0]
+    recommends: [ffmpeg, yt-dlp, libimobiledevice-utils]
+  rpm:
+    depends: [gtk3, nss, alsa-lib, mesa-libgbm, libXScrnSaver, libdrm, libxkbcommon]
+    recommends: [android-tools, ffmpeg-free, yt-dlp, libimobiledevice-utils]

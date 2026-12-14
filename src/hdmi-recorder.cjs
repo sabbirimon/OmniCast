@@ -61,7 +61,7 @@ function createHdmiRecorder(chooseFile) {
       }
       if (save) {
         if (record.error) throw record.error;
-        if (!record.bytes) throw new Error('The capture card produced no video data.');
+        if (!record.bytes) throw new Error('The video input produced no video data.');
         await fs.rename(record.part, record.target);
         return path.basename(record.target);
       }

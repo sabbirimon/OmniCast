@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OmniCast Studio
+Comment=Mirror, control and record connected phones
+Exec=omnicast
+Icon=omnicast
+Terminal=false
+Categories=AudioVideo;Utility;

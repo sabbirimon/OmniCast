@@ -44,6 +44,14 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:launchMode="singleTop" />
+        <!-- The companion's own screen, run on an external display. It is
+             launched by the companion itself, so it is not exported and it
+             needs no permission of its own. -->
+        <activity
+            android:name=".ExternalDisplayHostActivity"
+            android:exported="false"
+            android:label="OmniCast"
+            android:theme="@style/Theme.Scropy" />
         <activity
             android:name=".StreamActivity"
             android:exported="false"

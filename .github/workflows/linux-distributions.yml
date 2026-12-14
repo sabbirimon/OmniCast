@@ -1,0 +1,81 @@
+name: Linux distribution packages
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Package family
+        type: choice
+        options: [all, glibc, alpine]
+        default: all
+permissions: { contents: read }
+jobs:
+  glibc:
+    if: inputs.family != 'alpine'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      PACKAGE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build nasm automake autoconf libtool pkg-config libv4l-dev libusb-1.0-0-dev libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libva-dev libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - run: npm ci --omit=dev
+      - run: bash scripts/build-mirror-engine.sh --tests
+      - name: Create DEB and RPM
+        run: |
+          export PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          mkdir -p pkgroot dist
+          engine=$(find .cache/engines -type f -name omnicast-mirror -print -quit)
+          bash scripts/stage-linux-package.sh "$PWD/pkgroot" "$engine" bundled
+          for fmt in deb rpm; do
+            nfpm package -f packaging/linux/nfpm.yaml -p "$fmt" -t "dist/OmniCast-$PACKAGE_ARCH.$fmt"
+          done
+      - name: Install and check Debian package
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" debian:trixie-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends /packages/*.deb xvfb xauth xdotool
+            /opt/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
+            ELECTRON_RUN_AS_NODE=1 omnicast -p "process.arch"
+            xvfb-run -a sh -ec "omnicast --no-sandbox >/tmp/omnicast.log 2>&1 & pid=\$!; trap \"kill \$pid 2>/dev/null || true\" EXIT; timeout 45 xdotool search --sync --onlyvisible --name OmniCast || { cat /tmp/omnicast.log; exit 1; }"
+            dpkg -V omnicast'
+      - name: Install and check RPM on Enterprise Linux
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" quay.io/almalinuxorg/almalinux:10 sh -ec '
+            dnf -y install epel-release
+            dnf -y --setopt=install_weak_deps=False install /packages/*.rpm
+            /opt/omnicast/resources/tools/omnicast-mirror --omnicast-capabilities | grep -Fx group-gestures-v1
+            ELECTRON_RUN_AS_NODE=1 omnicast -p "process.arch"
+            rpm -V omnicast'
+      - uses: actions/upload-artifact@v4
+        with: { name: "linux-packages-${{ matrix.arch }}", path: 'dist/OmniCast-*', if-no-files-found: error }
+  alpine:
+    if: inputs.family != 'glibc'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - name: Build and verify the musl package
+        run: docker run --rm -v "$PWD:/source" -w /source alpine:edge sh packaging/linux/build-alpine.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: "alpine-${{ matrix.arch }}", path: dist/alpine/, if-no-files-found: error }

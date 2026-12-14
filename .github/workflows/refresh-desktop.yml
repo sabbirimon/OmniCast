@@ -1,0 +1,62 @@
+name: Refresh desktop packages
+on:
+  workflow_dispatch:
+    inputs:
+      engine_run:
+        description: Completed engine artifacts from Package desktop apps
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  refresh:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025, target: win32, arch: win32-x64 }
+          - { runner: windows-11-arm, target: win32-arm64, arch: win32-arm64 }
+          - { runner: macos-15, target: darwin-arm64, arch: darwin-arm64 }
+          - { runner: ubuntu-24.04, target: linux, arch: linux-x64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Check native revision and restore engine
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.engine_run }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          test "$(jq -r '.path' <<<"$run")" = '.github/workflows/desktop.yml'
+          sha=$(jq -r '.head_sha' <<<"$run")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --exit-code "$sha" HEAD -- native/app scripts/omnicast-mirror.patch third_party/scrcpy scripts/build-mirror-engine.sh
+          gh run download "$RUN_ID" -n "studio-$TARGET" -D previous
+          mkdir extracted
+          case "$TARGET" in
+            linux) tar -xzf previous/*.tar.gz -C extracted ;;
+            win32*) /c/Windows/System32/tar.exe -xf previous/*.zip -C extracted ;;
+            *) unzip -q previous/*.zip -d extracted ;;
+          esac
+          if [[ "$TARGET" == darwin* ]]; then
+            binary=$(find extracted -type f -name omnicast-mirror -print -quit)
+            tools_dir=".cache/engines/$ARCH/tools"
+            mkdir -p "$tools_dir"
+            install -m 755 "$binary" "$tools_dir/omnicast-mirror"
+          else
+            binary=$(find extracted -type f \( -name omnicast-mirror.exe -o -name omnicast-mirror \) -print -quit)
+            mkdir -p ".cache/engines/$ARCH"
+            cp -R "$(dirname "$binary")" ".cache/engines/$ARCH/tools"
+          fi
+      - run: npm ci
+      - shell: bash
+        run: node scripts/package.cjs "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'studio-${{ matrix.target }}', path: 'dist/OmniCast-*.*', if-no-files-found: error }

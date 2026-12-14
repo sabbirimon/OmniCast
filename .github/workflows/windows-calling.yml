@@ -1,0 +1,41 @@
+name: Package Windows Bluetooth calling
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - name: Build companion and validate MSIX
+        shell: pwsh
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          $arch = $env:TARGET_ARCH
+          dotnet publish platform/windows-calling/OmniCast.Calling.csproj -c Release -r "win-$arch" --self-contained -o staging
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          (Get-Content packaging/windows-calling/AppxManifest.xml -Raw).Replace('ProcessorArchitecture="x64"', "ProcessorArchitecture=`"$arch`"") | Set-Content -Encoding utf8 staging/AppxManifest.xml
+          Add-Type -AssemblyName System.Drawing
+          $original = [Drawing.Image]::FromFile((Resolve-Path assets/omnicast.png))
+          foreach ($size in @(44,50,150)) {
+            $bitmap = [Drawing.Bitmap]::new($original,$size,$size)
+            $filename = if ($size -eq 50) { 'logo.png' } else { "logo$size.png" }
+            $bitmap.Save((Join-Path (Resolve-Path staging) $filename),[Drawing.Imaging.ImageFormat]::Png)
+            $bitmap.Dispose()
+          }
+          $original.Dispose()
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $sdk.FullName pack /o /d staging /p "OmniCast-Calling-$arch.msix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($arch -eq "x64") {
+            $result = '{"action":"devices"}' | & ./staging/OmniCast.Calling.exe | ConvertFrom-Json
+            if ($null -eq $result.ok) { throw "Missing Windows phone availability result." }
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'omnicast-calling-${{ matrix.arch }}', path: '*.msix' }

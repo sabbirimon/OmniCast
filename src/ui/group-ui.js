@@ -267,7 +267,7 @@
     }
     canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = release;
     canvas.onkeydown = (event) => {
-      if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
+      if (busy || playing || !tile.count || event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
           (event.key === 'Escape' && document.fullscreenElement)) return;
       const keys = $('wall-sync').checked ? [...selectedKeys.keys()] : [key];
       const pos = mapping()[event.key.toUpperCase()];
@@ -286,13 +286,15 @@
         ArrowUp: 'up',
         Tab: 'tab',
       }[event.key];
-      if (action || event.key.length === 1) {
+      if (event.key === 'Tab' && event.shiftKey) return;
+      if (action || Array.from(event.key).length === 1) {
         event.preventDefault();
         invoke(window.omni.wallKeyboard(session.id, keys, action || 'text', action ? '' : event.key));
       }
     };
     canvas.onwheel = (event) => {
       event.preventDefault();
+      if (busy || playing || !tile.count) return;
       window.omni.wallScroll(
         session.id,
         key,
@@ -371,7 +373,7 @@
     clearTimeout(startTimer);
     if (live) return stopLive();
     if (!window.VideoDecoder || !(await VideoDecoder.isConfigSupported({ codec: 'avc1.42E01E' })).supported) {
-      return showNotice('H.264 decoding is unavailable. Use Open tiled windows.', 'error');
+      return showNotice('H.264 decoding is unavailable. Use Open tiled windows.', 'caution');
     }
     if (live || currentPage !== 'groups' || state.groupMirror || !selectedKeys.size) return;
     clearWall();
@@ -532,7 +534,7 @@
   };
   $('routine-save').onclick = () => {
     const name = $('routine-name').value.trim();
-    if (!name || !steps.length) return showNotice('Enter a sequence name.', 'error');
+    if (!name || !steps.length) return showNotice('Enter a sequence name.', 'caution');
     routines = [...routines.filter((r) => r.name !== name), { name, steps: [...steps] }];
     localStorage.setItem('group-routines', JSON.stringify(routines));
     listRoutines(name);
@@ -822,6 +824,7 @@
       : '<p>Connect a phone and approve Android debugging.</p>';
     $('group-leader').replaceChildren(...online.map((key) => new Option(label(key), key)));
     $('group-leader').value = leader;
+    $('group-hid').disabled = !online.length;
     $('group-count').textContent = online.length + ' online / ' + selectedKeys.size + ' selected';
     for (const id of ['group-presets', 'group-name', 'group-all', 'group-leader']) $(id).disabled = locked;
     if (active) {
@@ -900,7 +903,7 @@
     if ([...selectedKeys.keys()].some((key) => !key.startsWith('serial:') && !key.startsWith('wireless:'))) {
       return showNotice(
         'This group contains a temporary connection. Select phones with stable device identities to save it.',
-        'error',
+        'caution',
       );
     }
     presets = [...presets.filter((item) => item.name !== name), { name, devices: [...selectedKeys], leader }];
@@ -949,6 +952,7 @@
         screen.focus({ preventScroll: true });
     }
   }
+  $('group-hid').onclick = () => window.omniHid.open([...selectedKeys.keys()]);
   $('group-customize').onclick = () => editControls('studio-group');
   document.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-group-key]');

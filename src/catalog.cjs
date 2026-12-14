@@ -1,10 +1,12 @@
 'use strict';
 
 const { findModel } = require('./model-database.cjs');
+const { honorName } = require('./honor-models.cjs');
 
 const samsungPhotos = 'https://images.samsung.com/is/image/samsung/p6pim/ca/2401/gallery/';
 const googlePhotos = 'https://lh3.googleusercontent.com/';
 const oneplusPhotos = 'https://oasis.opstatics.com/content/dam/oasis/page/';
+const honorPhotos = 'https://www-file.honor.com/content/dam/honor/common/product-list/product-series/';
 const modelGroups = [
   { models: ['A202SH'], title: 'AQUOS R7', style: 'aquos', brand: 'Sharp', photo: 'https://jp.sharp/products/aquos-r7/s/images/img_spec_color_black.png' },
   { models: ['SH-52C'], title: 'AQUOS R7', style: 'aquos', brand: 'Sharp', photo: 'https://jp.sharp/products/aquos-r7/d/images/img_spec_color_black.png' },
@@ -28,6 +30,20 @@ const modelGroups = [
     photo: oneplusPhotos + '2023/cn/12/12-black.png' },
   { models: ['CPH2649', 'CPH2653', 'OnePlus 13'], title: 'OnePlus 13', brand: 'OnePlus',
     photo: oneplusPhotos + '2024/global/phones/13/specs/13-black.png' },
+  // The Honor models that carry a picture of the phone itself. The
+  // pictures come from Honor's own site, one for each model.
+  { models: ['AAP-AN00'], title: 'HONOR WIN', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-win/honor-win-id-black-back.png' },
+  { models: ['AAK-AN00'], title: 'HONOR WIN RT', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-win/honor-win-id-black-back.png' },
+  { models: ['ABR-AN00'], title: 'HONOR X70i', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-x70i/honor-x70i-id-black-back.png' },
+  { models: ['MEY-AN00'], title: 'HONOR 500', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-500/honor-500-id-blue-back.png' },
+  { models: ['MAA-AN00', 'MAA-AN10'], title: 'HONOR 100', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-100/honor-100-id-black-back.png' },
+  { models: ['ELI-AN00', 'ELI-NX9', 'ELP-AN00', 'ELP-NX9'], title: 'HONOR 200', style: 'phone', brand: 'Honor', retailBrand: 'Honor',
+    photo: honorPhotos + 'honor-200/honor-200-id-black-back.png' },
 ];
 const catalog = new Map(modelGroups.flatMap(({ models, ...details }) => models.map((model) => [model.toLowerCase(), details])));
 const brands = [
@@ -41,23 +57,67 @@ function profile(model, { manufacturer = '', form = '', retailBrand, device, mar
   const exact = catalog.get((model || '').trim().toLowerCase());
   const indexed = findModel(index, model, { retailBrand, manufacturer, device });
   const reported = marketingName?.trim();
+  // The name a Chinese phone gives for itself is in Chinese, and the app
+  // shows a name in the language of the person using it. So a name in
+  // Chinese is only used when nothing else names the phone.
+  const chinese = /[\u3400-\u9fff\uf900-\ufaff]/;
   const marketed = reported && reported.length <= 128 && !/^(?:null|unknown|android(?: device)?)$/i.test(reported)
-    && reported.toLowerCase() !== model.toLowerCase() ? reported : '';
+    && reported.toLowerCase() !== model.toLowerCase() && !chinese.test(reported) ? reported : '';
+  // The name of the model, when the maker's own table knows it. The Google
+  // Play catalogue does not carry the phones of the Chinese market, so the
+  // table of the maker is what names them.
+  const honor = honorName(model);
   const realBrand = exact?.retailBrand || indexed?.brand || retailBrand || manufacturer || exact?.brand || '';
+  // A phone the table of the maker names is made by that maker, even when
+  // nothing else says so. A Honor of the Chinese market answers with a code
+  // and nothing else, so without this the phone wears no mark of any maker.
   const brand = exact?.brand || brands.find(([, pattern]) => pattern.test(realBrand) || pattern.test(manufacturer))?.[0]
-    || realBrand || (/^SM-/i.test(model) ? 'Samsung' : /^Pixel\b/i.test(model) ? 'Google' : /aquos/i.test(model) ? 'Sharp' : '');
+    || realBrand || (honor ? 'Honor' : '')
+    || (/^SM-/i.test(model) ? 'Samsung' : /^Pixel\b/i.test(model) ? 'Google' : /aquos/i.test(model) ? 'Sharp' : '');
   let style = exact?.style || { Sharp: 'aquos', Samsung: 'galaxy', Google: 'pixel' }[brand] || 'phone';
   if (/tablet/i.test(form)) style = 'tablet';
   if (/\b(?:tv|television)\b/i.test(form)) style = 'tv';
-  const verifiedTitle = exact?.title || indexed?.title || marketed;
-  return { title: verifiedTitle || model, style, brand, retailBrand: realBrand, photo: exact?.photo || '',
-    catalogPhoto: Boolean(verifiedTitle && style !== 'tv') };
+  const known = exact?.title || indexed?.title || honor || marketed;
+  if (/\(tablet\)/i.test(known)) style = 'tablet';
+  return { title: known || model, style, brand, retailBrand: realBrand, photo: exact?.photo || '',
+    catalogPhoto: Boolean(known && style !== 'tv') };
 }
 
-function logo(brand) {
-  if (brand === 'Sharp') return '/sharp-mark.png';
-  const slug = brands.find(([name]) => name === brand)?.[0].toLowerCase();
-  return slug ? '/brands/' + slug + '.png' : '';
+/**
+ * The logo of a phone.
+ *
+ * The name a phone is sold under decides the logo, because a phone sold as
+ * "Redmi" wears the mark of its maker. When the sold name has no mark of its
+ * own, the mark of the maker is used, and when the maker has none either,
+ * no logo is shown rather than the wrong one.
+ *
+ * @param {string} brand the name the phone is sold under
+ * @param {string} manufacturer the company that made the phone
+ * @return {string} the path of the logo
+ */
+function logo(brand, manufacturer = '') {
+  const direct = logoOf(brand);
+  if (direct) return direct;
+  return logoOf(manufacturer);
+}
+
+/**
+ * The mark of one name, when there is one.
+ *
+ * The name is matched against the makers, because a phone is often sold under
+ * a name of its own: a Xiaomi phone is sold as "Redmi" or "POCO", an OPPO
+ * phone as "realme", a Motorola phone as "moto", and a Sony phone as
+ * "Xperia". The mark that is shown is the mark of the maker.
+ *
+ * @param {string} name the name
+ * @return {string} the path of the mark
+ */
+function logoOf(name) {
+  const clean = (name || '').trim();
+  if (!clean) return '';
+  if (/^sharp$/i.test(clean)) return '/sharp-mark.png';
+  const maker = brands.find(([, pattern]) => pattern.test(clean))?.[0];
+  return maker ? '/brands/' + maker.toLowerCase() + '.png' : '';
 }
 
 module.exports = { logo, profile, modelGroups };

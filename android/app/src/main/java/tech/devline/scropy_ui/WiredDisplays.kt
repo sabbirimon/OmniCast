@@ -17,11 +17,33 @@ import kotlinx.coroutines.withTimeout
 import tech.devline.scropy_ui.adb.AdbConnection
 import java.io.IOException
 
+/**
+ * The sizes of the virtual desktop display.
+ *
+ * The number after the slash is the density of the display, not a refresh
+ * rate: the server parses `new_display` as `<width>x<height>[/<dpi>]`, so
+ * the suffix has to stay.
+ */
 internal enum class DesktopSize(val option: String, val label: String) {
-    HD("1280x720/160", "720p"), FULL_HD("1920x1080/200", "1080p")
+    HD("1280x720/160", "720p"),
+    FULL_HD("1920x1080/200", "1080p"),
+    QHD("2560x1440/240", "1440p"),
+    UHD("3840x2160/320", "2160p"),
 }
 
-internal data class CaptureSource(val displayId: Int = 0, val desktop: DesktopSize? = null) {
+/**
+ * Where the capture comes from.
+ *
+ * A wired display is remembered by its id *and* its unique id. A display
+ * id is not stable across a reconnect: a monitor that was id 12 can be id
+ * 14 the next time, and the old selection would then point at the phone.
+ * The unique id is the part that does not change.
+ */
+internal data class CaptureSource(
+    val displayId: Int = 0,
+    val desktop: DesktopSize? = null,
+    val displayUniqueId: String = "",
+) {
     init { require(displayId >= 0 && (desktop == null || displayId == 0)) }
     val label: String get() = when {
         desktop != null -> "Desktop · ${desktop.label}"
@@ -35,11 +57,20 @@ internal data class CaptureSource(val displayId: Int = 0, val desktop: DesktopSi
     }
 }
 
-internal data class WiredDisplay(val id: Int, val label: String)
+/**
+ * A wired display, as the phone sees it.
+ *
+ * The `uniqueId` is what tells one monitor from another. A display id is
+ * not stable: a monitor that was id 12 can be id 14 after it is plugged
+ * in again, and an old selection would then point at the phone's own
+ * screen. The unique id is the part that does not change.
+ */
+internal data class WiredDisplay(val id: Int, val label: String, val uniqueId: String = "")
 
 private val displayInfo = Regex("""DisplayInfo\{"([^"]*)", displayId (\d+)\b""")
 private val physicalType = Regex("""\btype (EXTERNAL|HDMI)\b""")
 private val resolution = Regex("""\breal (\d+) x (\d+)\b""")
+private val uniqueId = Regex("""\buniqueId "([^"]*)"""")
 
 internal fun wiredDisplays(output: String): List<WiredDisplay> = output.lineSequence().mapNotNull { line ->
     val info = displayInfo.find(line) ?: return@mapNotNull null
@@ -48,8 +79,22 @@ internal fun wiredDisplays(output: String): List<WiredDisplay> = output.lineSequ
     if (id == 0 || !physicalType.containsMatchIn(fields) || fields.contains("state OFF,")) return@mapNotNull null
     val size = resolution.find(fields)
     val suffix = size?.let { " · ${it.groupValues[1]} × ${it.groupValues[2]}" }.orEmpty()
-    WiredDisplay(id, info.groupValues[1].ifBlank { "External display $id" } + suffix)
+    WiredDisplay(id, info.groupValues[1].ifBlank { "External display $id" } + suffix,
+        uniqueId.find(fields)?.groupValues?.get(1).orEmpty())
 }.distinctBy { it.id }.toList()
+
+/**
+ * The wired display that a capture source points at.
+ *
+ * The display has to match on its id *and* its unique id, the way the
+ * desktop matches it. A monitor that has been unplugged and plugged in
+ * again may come back with a different id, and matching on the id alone
+ * would then hand the selection to the phone's own screen.
+ *
+ * @return the display, or nothing when it is gone
+ */
+internal fun selectedExternalDisplay(displays: List<WiredDisplay>, source: CaptureSource?): WiredDisplay? =
+    displays.find { it.id == source?.displayId && it.uniqueId == source?.displayUniqueId }
 
 internal suspend fun remoteShellCommand(adb: AdbConnection, command: String): String {
     try {
@@ -75,7 +120,7 @@ internal suspend fun remoteShellCommand(adb: AdbConnection, command: String): St
     }
 }
 
-private suspend fun discoverDisplays(adb: AdbConnection): List<WiredDisplay> {
+internal suspend fun discoverDisplays(adb: AdbConnection): List<WiredDisplay> {
     val current = remoteShellCommand(adb, "cmd display get-displays")
     if (displayInfo.containsMatchIn(current)) return wiredDisplays(current)
     val fallback = remoteShellCommand(adb, "dumpsys display | grep 'mBaseDisplayInfo=DisplayInfo'")
@@ -141,7 +186,12 @@ internal fun RemoteDisplaysDialog(adb: AdbConnection, selected: CaptureSource?, 
                 HorizontalDivider()
                 Text("Wired output", style = MaterialTheme.typography.titleMedium)
                 devices?.forEach { display ->
-                    OutlinedButton(onClick = { onSelect(CaptureSource(display.id)) }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = {
+                        // The unique id travels with the selection, so that a
+                        // monitor that comes back with a different id is not
+                        // mistaken for the one that was chosen.
+                        onSelect(CaptureSource(display.id, null, display.uniqueId))
+                    }, modifier = Modifier.fillMaxWidth()) {
                         Text(display.label)
                     }
                 }

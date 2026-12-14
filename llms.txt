@@ -1,0 +1,13 @@
+# OmniCast Studio
+
+> Mirror and control Android over USB or Wi-Fi from Windows, macOS or Linux. Manage several phones, record sessions, send files and stream to multiple destinations. The iOS companion shares a view-only screen. HarmonyOS device tools require authorized HDC.
+
+- [Project overview](https://imon.com.bd/omnicast/)
+- [Latest release and installers](https://github.com/sabbirimon/OmniCast/releases/latest)
+- [Platform downloads and setup](https://github.com/sabbirimon/OmniCast#readme)
+- [Release notes and verification](https://github.com/sabbirimon/OmniCast/blob/main/docs/RELEASE.md)
+- [Hardware tests, benchmarks and limitations](https://github.com/sabbirimon/OmniCast/blob/main/docs/STATUS.md)
+- [Streaming guide](https://github.com/sabbirimon/OmniCast/blob/main/docs/STREAMING.md)
+- [Open issues](https://github.com/sabbirimon/OmniCast/issues)
+
+Android determines available sensors and call audio. Windows Bluetooth calling needs a compatible paired handset. Consult the validation report for hardware coverage.

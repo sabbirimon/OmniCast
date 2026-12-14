@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
+const {
+  renameDestination, moveDestination, directoryFor, folderList, moveInTree, nodeFor, quote, removeFromTree, renameInTree,
+} = require('./storage-tree.cjs');
+const { unsupported } = require('./unsupported.cjs');
 
 function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
   const scans = new Map();
@@ -53,9 +57,10 @@ function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
     if (!['/sdcard', '/sdcard/Download', '/sdcard/Documents', '/sdcard/Movies', '/sdcard/DCIM', '/sdcard/Music', '/sdcard/Pictures'].includes(root))
       throw new Error('Choose a shared-storage folder.');
     const previous = scans.get(key);
+    if (previous?.mutating) throw new Error('Wait for the file operation to finish.');
     if (previous?.loading) throw new Error('A scan is already running for this phone.');
     const target = targetFor(key);
-    if (target.sdk < 31) throw new Error('SocketSweep needs Android 12 or later.');
+    if (target.sdk < 28) throw new Error('SocketSweep needs Android 9 or later.');
     const resumePath = previous?.nodes.get(resumeId)?.path;
     const current = { key, route: adbTarget(target), token: randomBytes(32).toString('hex'), loading: true, nodes: new Map() };
     // Reserve the phone before cleanup yields, so a second request cannot start another scan.
@@ -159,15 +164,88 @@ function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
     }).sort((a,b) => b.size - a.size || a.name.localeCompare(b.name));
     return { key, entry: { id, path: entry.path, parent: entry.parent }, children, breadcrumbs, stats: session.stats };
   }
+  // Every folder of a scan, as a tree.
+  //
+  // The page shows the folders on the left and the contents of the chosen
+  // folder on the right, and the move action needs the same list to offer a
+  // destination.
+  async function folders(key) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    return folderList(session.nodes);
+  }
   function fileFor(key, id) {
     const node = scans.get(key)?.nodes.get(id);
     if (!node || node.type !== 'file') throw new Error('Choose a scanned file.');
     return node;
   }
-  function directoryFor(key, id) {
-    const node = scans.get(key)?.nodes.get(id);
-    if (!node || node.type !== 'directory') throw new Error('Choose a scanned folder.');
-    return node;
+  function directoryOf(key, id) {
+    return directoryFor(scans.get(key)?.nodes || new Map(), id);
+  }
+  function nodeOf(key, id) {
+    return nodeFor(scans.get(key)?.nodes || new Map(), id);
+  }
+  // Rename a file or a folder on the phone.
+  //
+  // The phone is told to move the node, and the cached tree is told the same
+  // thing, so the list on the page is true without waiting for a rescan.
+  async function rename(key, id, name) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const before = session.nodes.get(String(id));
+    if (!before) throw new Error('Choose a scanned file.');
+    const destination = renameDestination(session.nodes, id, name);
+    return moveOnPhone(key, session, before, destination, () => renameInTree(session.nodes, id, name));
+  }
+
+  async function move(key, id, destinationId) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const node = nodeFor(session.nodes, id);
+    const destination = moveDestination(session.nodes, id, destinationId);
+    return moveOnPhone(key, session, node, destination, () => moveInTree(session.nodes, id, destinationId));
+  }
+
+  async function moveOnPhone(key, session, node, destination, apply) {
+    if (node.parent == null) throw new Error('Choose an entry inside the scanned folder.');
+    if (session.mutating) throw new Error('Wait for the file operation to finish.');
+    if (node.path === destination) return destination;
+    session.mutating = true;
+    try {
+      const source = quote(node.path);
+      const target = quote(destination);
+      await targetShell(key, ['if [ -e ' + target + ' ] || [ -L ' + target
+        + ' ]; then echo "Destination already exists" >&2; exit 1; fi; mv -n -- ' + source + ' ' + target
+        + ' && [ ! -e ' + source + ' ] && [ ! -L ' + source + ' ]']);
+      return apply().path;
+    } finally { session.mutating = false; }
+  }
+  // Delete a file or a folder on the phone.
+  //
+  // A folder is removed with its contents, so the phone is asked to remove it
+  // as a whole. The cached tree loses the same branch.
+  async function remove(key, id) {
+    const session = scans.get(key);
+    if (!session || session.loading) throw new Error('Scan this phone to browse its files.');
+    const node = session.nodes.get(String(id));
+    if (!node) throw new Error('Choose a scanned file.');
+    if (node.parent == null) throw new Error('Choose an entry inside the scanned folder.');
+    if (session.mutating) throw new Error('Wait for the file operation to finish.');
+    session.mutating = true;
+    try {
+      await targetShell(key, ['rm', '-rf', '--', quote(node.path)]);
+      removeFromTree(session.nodes, id);
+      return node.path;
+    } finally { session.mutating = false; }
+  }
+  // Run a command on the phone, with the same checks as every other command.
+  async function targetShell(key, args) {
+    const target = targetFor(key);
+    const answer = await adb([...adbTarget(target), 'shell', ...args], { timeout: 120000 });
+    if (/(?:^|\n)\s*(?:Error\b|Exception\b|Unknown command|Permission denied|Security exception)/i.test(answer || ''))
+      throw unsupported('The phone refused that change. Check its permissions and try again.',
+        String(answer || '').trim().slice(0, 400));
+    return answer;
   }
   async function cancel(key) {
     const current = scans.get(key);
@@ -184,6 +262,7 @@ function createStorageBrowser({ adb, adbTarget, targetFor, getTools }) {
     }
     scans.clear();
   }
-  return { scan, browse, fileFor, directoryFor, cancel, close };
+  return { scan, browse, folders, fileFor, directoryFor: directoryOf, nodeFor: nodeOf,
+    rename, move, remove, cancel, close };
 }
 module.exports = { createStorageBrowser };

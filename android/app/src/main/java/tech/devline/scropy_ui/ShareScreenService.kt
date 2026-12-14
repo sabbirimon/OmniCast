@@ -193,19 +193,23 @@ class ShareScreenService : Service() {
                     val plane = image.planes[0]
                     require(plane.pixelStride == 4)
                     val buffer = plane.buffer
-                    val packed = pixels!!
-                    packed.clear()
-                    for (row in 0 until height) {
-                        val start = row * plane.rowStride
-                        buffer.limit(start + width * 4)
-                        buffer.position(start)
-                        packed.put(buffer)
-                    }
-                    packed.flip()
                     val frame = bitmap!!
-                    frame.copyPixelsFromBuffer(packed)
+                    if (plane.rowStride == width * 4) {
+                        frame.copyPixelsFromBuffer(buffer)
+                    } else {
+                        val packed = pixels!!
+                        packed.clear()
+                        for (row in 0 until height) {
+                            val start = row * plane.rowStride
+                            buffer.limit(start + width * 4)
+                            buffer.position(start)
+                            packed.put(buffer)
+                        }
+                        packed.flip()
+                        frame.copyPixelsFromBuffer(packed)
+                    }
                     val encoded = ByteArrayOutputStream()
-                    if (!frame.compress(Bitmap.CompressFormat.JPEG, 65, encoded)) return@use
+                    if (!frame.compress(Bitmap.CompressFormat.JPEG, prefs.shareJpegQuality, encoded)) return@use
                     val bytes = encoded.toByteArray()
                     writeFrame(bytes)
                     frameTime = now

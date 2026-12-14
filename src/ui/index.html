@@ -3,21 +3,72 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
-  <title>OmniCast Studio</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <title>OmniCast Studio — mirror and control Android devices</title>
+  <meta name="description" content="OmniCast Studio mirrors and controls Android devices on your desktop over USB or Wi-Fi: a live picture with low latency, a keyboard and mouse that reach the phone, sound routed to the phone, the computer or both, screen recording, file transfer, a wall of many phones, and streaming to the platforms people actually use.">
+  <meta name="application-name" content="OmniCast Studio">
+  <meta name="keywords" content="Android mirroring, Android screen mirror, scrcpy, ADB, screen recording, phone to computer, live wall, desktop mode, device farm">
+  <meta name="author" content="OmniCast">
+  <meta name="robots" content="index, follow">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OmniCast Studio">
+  <meta property="og:url" content="https://github.com/sabbirimon/OmniCast">
+  <meta property="og:title" content="OmniCast Studio — mirror and control Android devices">
+  <meta property="og:description" content="Mirror and control Android devices on your desktop over USB or Wi-Fi, with low-latency video, full input control, sound on the phone, the computer or both, recording, transfers and a live wall of many phones.">
+  <meta property="og:image" content="omnicast.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="OmniCast Studio — mirror and control Android devices">
+  <meta name="twitter:description" content="Mirror and control Android devices on your desktop over USB or Wi-Fi, with low-latency video, full input control, sound on the phone, the computer or both, recording, transfers and a live wall of many phones.">
+  <meta name="twitter:image" content="omnicast.png">
+  <link rel="canonical" href="https://github.com/sabbirimon/OmniCast">
+  <!-- The structured data. This is what a search engine reads to know that
+       this is an application for mirroring Android devices, and not a page
+       about one. -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "OmniCast Studio",
+    "applicationCategory": "MultimediaApplication",
+    "applicationSubCategory": "Android device mirroring and control",
+    "operatingSystem": "macOS, Windows, Linux",
+    "description": "Mirror and control Android devices on your desktop over USB or Wi-Fi, with low-latency video, full input control, sound on the phone, the computer or both, recording, transfers and a live wall of many phones.",
+    "softwareVersion": "2.1.5",
+    "url": "https://github.com/sabbirimon/OmniCast",
+    "downloadUrl": "https://github.com/sabbirimon/OmniCast/releases",
+    "license": "https://github.com/sabbirimon/OmniCast/blob/main/LICENSE",
+    "image": "omnicast.png",
+    "featureList": [
+      "Low-latency screen mirroring over USB or Wi-Fi",
+      "Keyboard and mouse control of the phone",
+      "Audio routed to the phone, the computer, both or nowhere",
+      "Screen and audio recording",
+      "File transfer and folder backup",
+      "Live wall of many phones",
+      "Desktop mode with the phone's apps as separate windows",
+      "Streaming to the popular video platforms"
+    ]
+  }
+  </script>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="xterm.css">
   <link rel="icon" href="omnicast.png">
-  <script src="xterm.js" defer></script>
-  <script src="fit.js" defer></script>
   <script src="jsqr.js" defer></script>
   <script src="qrcode.js" defer></script>
   <script src="wall-handoff.js" defer></script>
+  <script src="notice-ui.js" defer></script>
+  <script src="lock-ui.js" defer></script>
+  <script src="session-view.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="external-display-ui.js" defer></script>
+  <script src="desktop-mode-ui.js" defer></script>
   <script src="talkback-ui.js" defer></script>
   <script src="storage-ui.js" defer></script>
+  <script src="capture-ui.js" defer></script>
   <script src="call-ui.js" defer></script>
+  <script src="calling-ui.js" defer></script>
+  <script src="broadcast-ui.js" defer></script>
+  <script src="virtual-hid-ui.js" defer></script>
+  <script src="game-ui.js" defer></script>
   <script src="ios-ui.js" defer></script>
   <script src="group-ui.js" defer></script>
   <script src="adb-help.js" defer></script>
@@ -33,7 +84,10 @@
       <button type="button" class="tab" data-page="devices" aria-current="page">Devices</button>
       <button type="button" class="tab" data-page="groups">Group control</button>
       <button type="button" class="tab" data-page="storage">Storage</button>
+      <button type="button" class="tab" data-page="captures">Capture</button>
       <button type="button" class="tab" data-page="calls">Call capture</button>
+      <button type="button" class="tab" data-page="games">Game control</button>
+      <button type="button" class="tab" data-page="downloads">Downloads</button>
       <button type="button" class="tab" data-page="adb-tools">ADB tools</button>
       <button type="button" class="tab" data-page="logs">Logs</button>
       <button type="button" class="tab" data-page="setup">Setup guide</button>
@@ -51,13 +105,26 @@
         <div><h1>Your devices</h1><p id="device-summary">Looking for devices…</p></div>
         <button type="button" class="icon-button" id="refresh" title="Refresh devices" aria-label="Refresh devices">↻</button>
       </div>
+      <button type="button" class="button primary" id="add-phone">Add phone</button>
       <div id="device-list"></div>
+      <div class="connection-banner" id="connection-banner" hidden>
+        <button type="button" class="banner-details" data-page="logs">
+        <span class="connection-banner-icon" aria-hidden="true">!</span>
+        <span class="connection-banner-text"><b id="connection-banner-count">0 connection problems</b>
+          <small>What went wrong with the phone, and what to do about it.</small></span></button>
+        <button type="button" class="link" id="dismiss-connection">Dismiss</button>
+      </div>
       <section id="active-mirrors" class="active-mirrors" aria-label="Active sessions" hidden>
         <h2>Active sessions</h2>
         <div id="active-mirror-list"></div>
       </section>
+      <section id="notifications" class="notifications" aria-label="Notifications" hidden>
+        <div class="notifications-head"><h2>Notifications</h2>
+          <button type="button" class="link" id="notifications-clear">Clear</button></div>
+        <div id="notifications-list" class="notifications-list"></div>
+      </section>
       <button type="button" class="button secondary" id="computer-open">Remote computer</button>
-      <button type="button" class="button secondary" id="hdmi-open">HDMI capture card</button>
+      <button type="button" class="button secondary" id="hdmi-open">Video capture</button>
       <button type="button" class="link sidebar-guide" data-page="setup">How to connect a phone <span aria-hidden="true">↗</span></button>
     </section>
     <section class="device-detail" id="device-detail" aria-label="Selected device"></section>
@@ -101,7 +168,7 @@
       <p id="wall-status" role="status">Select Android phones or pair a mobile screen share.</p><p id="group-native-handoff" role="status" hidden></p><div id="wall-grid"></div><div id="apple-grid"></div>
       <section id="group-controls-panel" aria-label="Selected phone controls">
         <div class="card-head"><h3>Phone controls · selected phones</h3><button type="button" class="link" id="group-customize">Customize controls</button></div>
-        <div class="pad" id="group-controls-pad"></div>
+        <button type="button" class="button secondary" id="group-hid" disabled>Virtual keyboard &amp; mouse</button><div class="pad" id="group-controls-pad"></div>
       </section>
       <details class="batch-tools" id="apple-pair"><summary>Receive a phone screen over Wi-Fi</summary>
         <p>Connect to the same network. On Android, paste the link into OmniCast Mobile’s screen sharing page. On iPhone or iPad, scan the link and start a screen broadcast.</p>
@@ -126,29 +193,87 @@
   </main>
 
   <main id="storage" class="page subpage" hidden>
-    <div class="page-intro"><h1>Storage browser</h1><p>SocketSweep scans Android shared storage over authorized ADB. Browse and search the cached result without rescanning each folder. Android 12+ is required.</p></div>
+    <div class="page-intro"><h1>Storage browser</h1><p>SocketSweep scans Android shared storage over authorized ADB. Browse and search the cached result without rescanning each folder. Android 9 or later is required.</p></div>
     <section class="guide-card">
       <div class="options"><label>Android phone<select id="storage-device"></select></label><label>Scan folder<select id="storage-root"><option value="/sdcard">Shared storage</option><option value="/sdcard/Download">Downloads</option><option value="/sdcard/Documents">Documents</option><option value="/sdcard/Movies">Movies</option><option value="/sdcard/DCIM">Camera</option><option value="/sdcard/Music">Music</option><option value="/sdcard/Pictures">Pictures</option></select></label></div>
       <div class="action-row"><button class="button primary" id="storage-scan">Scan storage</button><button class="button secondary" id="storage-cancel" disabled>Cancel scan</button><span id="storage-status" role="status">Choose a phone and scan a folder.</span></div>
       <p><button type="button" class="link" data-project="socketsweep">SocketSweep project &amp; credits</button></p><p class="capture-note">The scan lists accessible shared files. Access errors are reported. Rescan to see changes made on the phone.</p>
     </section>
-    <section class="guide-card"><form id="storage-create" class="group-inline"><input id="storage-folder-name" maxlength="100" aria-label="New folder name" placeholder="New folder name" required><button type="submit" id="storage-mkdir" class="button secondary" disabled>New folder</button></form><nav id="storage-breadcrumbs" class="action-row" aria-label="Storage folder"></nav>
-      <label class="search-label">Filter this folder<input id="storage-filter" type="search" placeholder="Filename or extension"></label>
-      <div id="storage-map" class="storage-map" aria-label="Largest folders and files"></div>
-      <div class="storage-table"><table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Action</th></tr></thead><tbody id="storage-files"></tbody></table></div><p id="storage-count"></p><button class="link" id="storage-more" hidden>Show more files</button>
+    <section class="guide-card"><form id="storage-create" class="group-inline"><input id="storage-folder-name" maxlength="100" aria-label="New folder name" placeholder="New folder name" required><button type="submit" id="storage-mkdir" class="button secondary" disabled>New folder</button></form>
+      <div class="storage-nav"><div class="storage-nav-buttons"><button class="button secondary" id="storage-back" disabled title="Go back to the folder you came from">&#8592; Back</button><button class="button secondary" id="storage-forward" disabled title="Go forward again">Forward &#8594;</button><button class="button secondary" id="storage-up" disabled title="Go to the folder above this one">&#8593; Up</button><button class="button secondary" id="storage-refresh" disabled title="Read this folder again">Refresh</button></div><nav id="storage-breadcrumbs" class="action-row" aria-label="Storage folder"></nav></div>
+      <div class="storage-body">
+        <aside class="storage-tree" aria-label="Folders"><p class="storage-tree-title">Folders</p><input id="storage-folder-filter" type="search" aria-label="Search scanned folders" placeholder="Search folders"><div id="storage-folders"></div></aside>
+        <div class="storage-main">
+          <div class="storage-filters"><label class="search-label">Filter this folder<input id="storage-filter" type="search" placeholder="Filename or extension"></label>
+          <label class="search-label">Sort by<select id="storage-sort"><option value="size">Largest first</option><option value="name">Name A–Z</option><option value="type">Folders first</option></select></label></div>
+          <div id="storage-map" class="storage-map" aria-label="Largest folders and files"></div>
+          <button type="button" id="storage-paste-files" class="button secondary">Paste files into this folder</button><p class="capture-note">Drop computer files onto this list to copy them into a new transfer folder. Use a phone file’s actions to copy or drag it to your computer.</p><div class="storage-table"><table><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Actions</th></tr></thead><tbody id="storage-files"></tbody></table></div><p id="storage-count"></p><button class="link" id="storage-more" hidden>Show more files</button>
+        </div>
+      </div>
     </section>
+    <dialog id="storage-actions" class="storage-dialog"><form method="dialog"><p id="storage-actions-title">This file</p><div id="storage-actions-list" class="storage-dialog-list"></div><menu><button class="button secondary" value="cancel">Cancel</button></menu></form></dialog>
+  </main>
+
+  <main id="captures" class="page subpage" hidden>
+    <div class="page-intro"><h1>Capture</h1><p>Record what the phone can show and hear: the screen, one of its cameras, or the microphone on its own. The recording is saved in the folder you chose for recordings.</p></div>
+    <section class="guide-card">
+      <div id="capture-active"></div>
+      <form id="capture-form">
+        <div class="options">
+          <label>Android phone<select id="capture-device"></select></label>
+          <label>What to record<select id="capture-source"></select></label>
+          <label>Sound<select id="capture-audio"></select></label>
+        </div>
+        <p id="capture-audio-help" class="capture-note"></p>
+        <div class="options" id="capture-camera-options">
+          <label>Camera<select id="capture-facing"><option value="back">Rear camera</option><option value="front">Front camera</option></select></label>
+          <label>Size<select id="capture-size"></select></label>
+          <label>Frame rate<select id="capture-fps"></select></label>
+        </div>
+        <p id="capture-camera-note" class="capture-note"></p>
+        <div class="action-row"><button type="button" class="link" id="capture-cameras">Ask the phone for its camera sizes</button></div>
+        <p class="capture-note">A camera can only be recorded on Android 12 or newer, and the sound of an app call needs Android 14. A camera recording is a view-only session: the phone is not controlled while it records.</p>
+        <div class="action-row"><button type="submit" class="button primary" id="capture-start">Start capture</button><span id="capture-status" role="status"></span></div>
+      </form>
+    </section>
+    <section><h2>Where the recordings go</h2><p class="capture-note">Recordings are written to the folder you chose in Settings. The file name says what was recorded, so a screen recording and a camera recording can be told apart.</p><div class="recording-destination"><span id="capture-folder">Choose where recordings are saved</span><button type="button" class="link" id="capture-destination">Change</button></div></section>
   </main>
 
   <main id="calls" class="page subpage" hidden>
     <div class="page-intro"><h1>Call capture</h1><p>Record the phone screen and available call audio over authorized ADB. Start and stop manually. Review a short test before relying on the recording.</p></div>
+    <label>Android phone<select id="call-device"></select></label>
+    <section class="guide-card">
+      <h2>Make a call</h2>
+      <div class="options">
+        <label>Cellular calling route<select id="calling-route"><option value="phone">Phone dialer</option><option value="system">System calling app</option><option value="native">Built-in Windows Bluetooth</option></select></label>
+        <label>Phone number<input id="calling-number" type="tel" autocomplete="off"></label>
+      </div>
+      <p class="capture-note" id="calling-help"></p>
+      <div id="calling-bluetooth" hidden>
+        <div class="options"><label>Paired phone<select id="calling-device"></select></label><label>Phone line<select id="calling-line"></select></label></div>
+        <div class="action-row"><button class="button secondary" id="calling-scan">Find paired phones</button><button class="button secondary" id="calling-connect">Connect phone audio</button><button class="button secondary" id="calling-disconnect">Disconnect</button></div>
+        <div id="calling-active"></div>
+      </div>
+      <div class="action-row"><button class="button primary" id="calling-dial">Open dialer</button><span role="status" id="calling-status"></span></div>
+    </section>
+    <section class="guide-card"><h2>Chat and meeting apps</h2>
+      <div class="options"><label>Open on<select id="calling-where"><option value="phone">Selected Android phone</option><option value="computer">This computer</option></select></label>
+      <label>Installed app<select id="calling-app"></select></label></div>
+      <label class="checkbox"><input id="calling-all" type="checkbox"> Show all installed apps</label>
+      <p class="capture-note" id="calling-app-help"></p>
+      <div class="action-row"><button class="button secondary" id="calling-list">Find installed apps</button><button class="button primary" id="calling-open" disabled>Open selected app</button></div>
+    </section>
     <section class="guide-card">
       <div id="call-active"></div>
       <form id="call-form">
         <div class="options">
-          <label>Android phone<select id="call-device"></select></label>
           <label>Call type<select id="call-type"><option value="cellular">SIM / cellular</option><option value="app-audio">App voice call</option><option value="app-video">App video call</option><option value="meeting">Group meeting</option></select></label>
           <label>Capture<select id="call-mode"><option value="video">Screen + selected audio</option><option value="audio">Audio only</option></select></label>
           <label>Audio source<select id="call-audio"><option value="voice-call">Cellular call · both directions</option><option value="voice-call-uplink">Cellular uplink</option><option value="voice-call-downlink">Cellular downlink</option><option value="voip">App call · local mic + remote voice · Android 14+</option><option value="output">Phone playback · app support varies</option><option value="mic">Phone microphone</option><option value="both">Phone playback + microphone · FFmpeg</option><option value="off">Screen only</option></select></label>
+        </div>
+        <div class="options" id="call-quality">
+          <label>Video resolution limit<select id="call-resolution"><option value="720">720 px</option><option value="1080" selected>1080 px</option><option value="1920">1920 px</option><option value="0">Original</option></select></label>
+          <label>Frame rate limit<select id="call-fps"><option>15</option><option selected>30</option><option>60</option></select></label>
         </div>
         <p id="call-audio-help" class="capture-note"></p>
         <details class="call-details"><summary>Call details · contact, number, app and notes</summary><div class="options">
@@ -159,7 +284,7 @@
           <label>Direction<select id="call-direction"><option value="unspecified">Unspecified</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option></select></label>
         </div>
         <label class="search-label">Notes<textarea id="call-notes" maxlength="2000" rows="2"></textarea></label>
-        </details><div class="action-row"><button type="button" class="link" id="call-detect">Use foreground app</button><label class="checkbox"><input type="checkbox" id="call-phone-copy"> Also copy finished media and details to this phone</label></div>
+        </details><div class="action-row"><label class="checkbox"><input id="call-remember" type="checkbox"> Remember capture options for this phone</label><button type="button" class="link" id="call-detect">Use foreground app</button><label class="checkbox"><input type="checkbox" id="call-phone-copy"> Also copy finished media and details to this phone</label></div>
         <p class="capture-note">Call audio depends on the device, Android version, and calling app. Android can return silence or exclude protected video. A saved audio track still needs a listening check. Number and contact details are entered by you. Let participants know you are recording.</p>
         <div class="action-row"><button type="submit" class="button primary" id="call-start">Start call capture</button><span id="call-status" role="status"></span></div>
       </form>
@@ -168,9 +293,224 @@
     <section><h2>Call library</h2><p>Media and a call.json sidecar stay in your chosen computer folder. Phone copies go to Movies/OmniCast/Calls or Music/OmniCast/Calls. A failed copy can be retried here.</p><div id="call-library"></div></section>
   </main>
 
+  <main id="games" class="page subpage" hidden>
+    <div class="page-intro"><h1>Game control</h1><p>Map the buttons of a controller onto the screen of a game. Each game has its own profile, so the mapping follows the game rather than the phone.</p></div>
+    <section class="guide-card">
+      <form id="game-form">
+        <div class="options">
+          <label>Android package<select id="game-package"></select></label>
+          <label>Game name<input id="game-name" maxlength="80" autocomplete="off"></label>
+          <label>Controller<select id="game-gamepad"><option value="off">Do not forward the controller</option><option value="uhid">Forward it as a USB gamepad</option><option value="aoa">Forward it over the accessory protocol</option></select></label>
+        </div>
+        <div class="action-row">
+          <button type="button" class="button secondary" id="game-add">Add a game</button>
+          <button type="button" class="button secondary" id="game-import">Import a profile…</button>
+          <button type="button" class="button secondary" id="game-export">Export this profile</button>
+          <button type="button" class="button secondary danger" id="game-remove">Delete this profile</button>
+        </div>
+        <p id="game-status" role="status"></p>
+      </form>
+    </section>
+    <section class="guide-card">
+      <h2>Button mapping</h2>
+      <p>Choose a button, then pick what it does. A tap presses the screen at one place, a swipe drags, a key sends a button to Android, and a macro replays a recorded sequence.</p>
+      <div class="action-row">
+        <button type="button" class="button secondary" id="game-hid">Virtual keyboard &amp; mouse</button>
+        <button type="button" class="button primary" id="game-map-open">Map a button</button>
+        <button type="button" class="button secondary" id="game-macro-open">Record a macro</button>
+      </div>
+      <div id="game-mapping-list"></div>
+    </section>
+    <section class="guide-card">
+      <h2>Macros</h2>
+      <p>A macro is a sequence of taps and keys. It is played when the button it is bound to is pressed.</p>
+      <div id="game-macro-list"></div>
+    </section>
+  </main>
+
+  <main id="downloads" class="page subpage" hidden>
+    <div class="page-intro"><h1>Downloads</h1><p>Choose a quality for one video, or queue several links at their best available quality.</p></div>
+    <section class="guide-card">
+      <form id="download-form">
+        <div class="options">
+          <label class="download-links">Video links<textarea id="download-url" rows="3" placeholder="Paste one link per line" autocomplete="off" spellcheck="false" required></textarea></label>
+          <div class="field">
+            <span id="download-folder-label">Save in</span>
+            <div class="destination">
+              <output id="download-folder" title="">Downloads folder</output>
+              <button type="button" class="button secondary" id="download-destination">Choose…</button>
+            </div>
+          </div>
+        </div>
+        <div class="action-row">
+          <button type="button" class="button secondary" id="download-paste">Paste</button>
+          <button type="submit" class="button primary" id="download-add">Add to queue</button>
+          <span id="download-status" role="status"></span>
+        </div>
+        <p class="capture-note">Separate video and audio tracks are combined into one file.</p>
+      </form>
+    </section>
+    <section class="guide-card download-queue"><div class="card-head"><h2>Download queue</h2>
+      <label class="parallel-choice">Parallel downloads<select id="download-parallel"><option>1</option><option>2</option><option>3</option><option selected>5</option></select></label></div>
+      <div class="queue-actions"><span id="download-summary" role="status"></span><div class="action-row">
+        <button type="button" class="button secondary" id="download-pause-all" disabled>Pause all</button>
+        <button type="button" class="button secondary" id="download-resume-all" disabled>Resume paused</button>
+      </div></div><div id="download-list"></div></section>
+  </main>
+
+  <dialog id="game-map-dialog" class="wide-dialog" aria-labelledby="game-map-title">
+    <form id="game-map-form">
+      <div class="dialog-heading"><h2 id="game-map-title">Map a controller button</h2><button type="button" class="icon-button" data-close="game-map-dialog" aria-label="Close">×</button></div>
+      <div class="options">
+        <label>Controller button<select id="game-map-button"></select></label>
+        <label>What it does<select id="game-map-action">
+          <option value="touch">Tap the screen</option>
+          <option value="swipe">Swipe the screen</option>
+          <option value="key">Send a key</option>
+          <option value="macro">Play a macro</option>
+        </select></label>
+      </div>
+      <div id="game-map-touch">
+        <p class="capture-note">Tap the picture to place the touch. The position is a share of the screen, so it fits any size.</p>
+        <div id="game-map-pad" class="game-map-pad" role="application" aria-label="Screen position. Click or tap to place the touch."><span id="game-map-marker" hidden></span></div>
+        <div class="action-row">
+          <button type="button" class="link" id="game-map-pad-clear">Clear the position</button>
+          <output id="game-map-readout" class="game-map-readout"></output>
+        </div>
+      </div>
+      <div id="game-map-swipe" hidden>
+        <p class="capture-note">Tap the start of the swipe, then the end. The drag is sent in steps, so a game sees a drag and not a jump.</p>
+        <div id="game-map-pad-swipe" class="game-map-pad" role="application" aria-label="Swipe path. Tap the start, then the end."><span id="game-map-marker-from" hidden></span><span id="game-map-marker-to" hidden></span></div>
+        <label class="search-label">Duration in milliseconds<input id="game-map-duration" type="number" min="0" max="10000" step="10" value="250"></label>
+        <div class="action-row"><button type="button" class="link" id="game-map-swipe-reset">Start over</button></div>
+      </div>
+      <div id="game-map-key-panel" hidden>
+        <label>Android key<select id="game-map-key"></select></label>
+      </div>
+      <div id="game-map-macro-panel" hidden>
+        <label>Macro<select id="game-map-macro"></select></label>
+        <p class="capture-note">Record a macro first, then bind it to this button.</p>
+      </div>
+      <div class="dialog-actions"><button type="button" class="button secondary" id="game-map-delete">Remove this mapping</button><button type="submit" class="button primary">Save the mapping</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="call-edit-dialog" aria-labelledby="call-edit-title">
+    <form id="call-edit-form">
+      <h2 id="call-edit-title">Edit recording details</h2>
+      <label>Contact<input id="call-edit-contact" maxlength="100"></label>
+      <label>Number or account<input id="call-edit-number" maxlength="80"></label>
+      <label>Direction<select id="call-edit-direction"><option value="unspecified">Unspecified</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option></select></label>
+      <label>Notes<textarea id="call-edit-notes" maxlength="2000" rows="3"></textarea></label>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-close="call-edit-dialog">Cancel</button><button type="submit" class="button primary">Save changes</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="value-dialog" aria-labelledby="value-title">
+    <form method="dialog">
+      <h2 id="value-title"></h2>
+      <input id="value-text" aria-labelledby="value-title" autocomplete="off" required>
+      <select id="value-choice" aria-labelledby="value-title" hidden></select>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-close="value-dialog">Cancel</button>
+        <button type="submit" class="button primary" value="accept" id="value-submit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="game-macro-dialog" class="wide-dialog" aria-labelledby="game-macro-title">
+    <div class="dialog-heading"><h2 id="game-macro-title">Record a macro</h2><button type="button" class="icon-button" data-close="game-macro-dialog" aria-label="Close">×</button></div>
+    <p>Press Record, then tap the phone screen and press keys. Each action is remembered in order, with the time between them.</p>
+    <div class="options">
+      <label>Macro name<input id="game-macro-name" maxlength="60" autocomplete="off"></label>
+    </div>
+    <div class="action-row">
+      <button type="button" class="button primary" id="game-macro-record">Record</button>
+      <button type="button" class="button secondary" id="game-macro-stop" disabled>Stop</button>
+      <button type="button" class="button secondary" id="game-macro-clear">Clear</button>
+    </div>
+    <p id="game-macro-status" role="status"></p>
+    <div id="game-macro-pad" class="game-map-pad" role="application" aria-label="Phone screen. Tap where the game should be touched."><span id="game-macro-marker" hidden></span></div>
+    <div id="game-macro-keys" class="action-row" aria-label="Keys to add to the macro"></div>
+    <ol id="game-macro-steps" class="game-macro-steps"></ol>
+    <div class="dialog-actions"><button type="button" class="button secondary" id="game-macro-delete">Delete this macro</button><button type="button" class="button primary" id="game-macro-save">Save the macro</button></div>
+  </dialog>
+
+  <dialog id="download-format-dialog" aria-labelledby="download-format-heading">
+    <div class="dialog-heading"><h2 id="download-format-heading">Choose the quality</h2><button type="button" class="icon-button" data-close="download-format-dialog" aria-label="Close">×</button></div>
+    <form method="dialog" id="download-format-form">
+      <p id="download-format-title" class="capture-note"></p>
+      <label>Video<select id="download-video-format"></select></label>
+      <label>Audio<select id="download-audio-format"></select></label>
+      <label class="checkbox"><input type="checkbox" id="download-merge" checked> Merge the audio track into the video</label>
+      <p id="download-format-status" role="status"></p>
+      <div class="action-row">
+        <button type="submit" class="button primary" id="download-format-confirm">Download</button>
+        <button type="button" class="button secondary" data-close="download-format-dialog">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <main id="logs" class="page subpage" hidden>
     <div class="page-intro"><h1>Connection logs</h1><p>USB, Wi‑Fi, and mirror events from this computer.</p></div>
-    <div id="log-list" class="log-list"></div>
+
+    <div class="guide-card log-management"><details><summary>Manage logs</summary>
+      <div class="action-row"><button type="button" class="button secondary" id="logs-export">Export local logs</button><button type="button" class="button secondary" id="logs-import">Open log archive</button></div>
+      <div class="action-row"><label>Delete from this computer<select id="logs-section"><option value="connectionProblems">Connection problems</option><option value="events">Events</option><option value="failures">Bug and crash reports</option><option value="all">All local logs</option></select></label><button type="button" class="button danger" id="logs-delete">Delete logs…</button></div>
+    </details><p id="logs-status" role="status"></p><button type="button" class="link" id="logs-local" hidden>Return to local logs</button></div>
+    <section class="guide-card log-panel" aria-labelledby="log-connection-heading">
+      <div class="panel-heading">
+        <h2 id="log-connection-heading">Connection problems</h2>
+        <p>What went wrong with the phone, and what to do about it.</p>
+      </div>
+      <p id="log-connection-summary" class="log-summary" role="status"></p>
+      <div id="log-connections" class="log-list"></div>
+    </section>
+
+    <section class="guide-card log-panel" id="log-engine-panel" aria-labelledby="log-engine-heading" hidden>
+      <div class="panel-heading">
+        <h2 id="log-engine-heading">The mirror engine</h2>
+        <p>The engine that draws the phone's screen.</p>
+      </div>
+      <p id="log-engine-state" class="log-summary" role="status"></p>
+    </section>
+
+    <section class="guide-card log-panel" aria-labelledby="log-events-heading">
+      <div class="panel-heading">
+        <h2 id="log-events-heading">Events</h2>
+        <p>What the app did. Filter by word or by kind.</p>
+      </div>
+      <div class="log-filters">
+        <label class="search-label">Search the events
+          <input id="log-event-search" type="search" placeholder="A word in the event" autocomplete="off">
+        </label>
+        <label class="search-label">Kind
+          <select id="log-event-kind"><option value="">Every kind</option></select>
+        </label>
+        <label class="check-label"><input id="log-failures-only" type="checkbox"> Failures only</label>
+        <button type="button" class="button secondary" id="log-event-clear">Clear the filters</button>
+      </div>
+      <p id="log-event-summary" class="log-summary" role="status"></p>
+      <div id="log-list" class="log-list"></div>
+    </section>
+
+    <section class="guide-card log-panel" aria-labelledby="log-reports-heading">
+      <div class="panel-heading">
+        <h2 id="log-reports-heading">Bug and crash reports</h2>
+        <p>What went wrong. Each one can be turned into a report.</p>
+      </div>
+      <div class="log-filters">
+        <label class="search-label">Search the reports
+          <input id="log-report-search" type="search" placeholder="A word in the failure" autocomplete="off">
+        </label>
+        <label class="search-label">Kind
+          <select id="log-report-kind"><option value="">Every kind</option></select>
+        </label>
+        <button type="button" class="button secondary" id="log-report-clear">Clear the filters</button>
+      </div>
+      <p id="log-report-summary" class="log-summary" role="status"></p>
+      <div id="log-reports" class="log-list"></div>
+    </section>
   </main>
 
   <main id="setup" class="page subpage" hidden>
@@ -201,9 +541,20 @@
 
   <main id="settings" class="page subpage" hidden>
     <div class="page-intro"><h1>Settings</h1><p>Defaults apply the next time a mirror opens.</p></div>
+    <label class="settings-search">Find a setting<input id="settings-find" type="search" placeholder="Search settings" autocomplete="off"></label>
+    <p role="status" id="settings-matches" hidden></p>
     <form id="settings-form" class="settings-grid"></form>
         <section class="card about-app" aria-labelledby="about-app-title">
           <h2 id="about-app-title" tabindex="-1">About OmniCast Studio</h2>
+          <p id="build-description" class="build-description"></p>
+          <div class="about-build">
+            <p id="build-label-full" class="build-label-full">OmniCast</p>
+            <dl id="build-lines" class="build-lines"></dl>
+          </div>
+          <h3>Phone model catalogue</h3>
+          <p>OmniCast carries a catalogue of more than fifty thousand phone models, so a phone is named correctly even when there is no network. Export it as a CSV to read it in a spreadsheet or to use it in a script.</p>
+          <p>The exported file names OmniCast and the source of the list in its header. It holds nothing about your phones and nothing about you: no serial number, no IMEI, no MAC address, no path.</p>
+          <div class="action-row catalog-export-row"><button type="button" class="button secondary" id="catalog-export">Export the catalogue</button><span id="catalog-export-status" role="status"></span></div>
           <h3>What donations support</h3>
           <p>Contributions fund development of the native mirror engine and mobile apps, cross-platform release signing and packaging, physical device testing, and user guides.</p>
           <div class="about-donation">
@@ -244,16 +595,24 @@
   </main>
 
   <main id="adb-tools" class="page subpage" hidden>
-    <div class="page-intro"><h1>Android tools</h1><p id="adb-target">Select an authorized Android connection to open its shell.</p></div>
+    <div class="page-intro"><h1>Phone tools</h1><p id="adb-target">Select an authorized Android connection to open its shell.</p></div>
     <section class="guide-card terminal-card">
       <div class="card-head">
-        <h2>Device terminal</h2>
+        <h2>Ghostty device terminal</h2>
         <div class="action-row">
           <button type="button" id="terminal-open" class="button primary">Open shell</button>
           <button type="button" id="terminal-close" class="button secondary" disabled>Close shell</button>
         </div>
       </div>
-      <div id="terminal" aria-label="Android shell terminal"></div>
+      <div class="options">
+        <label>Phone platform<select id="terminal-platform"><option value="android">Android · ADB</option><option value="harmony">HarmonyOS · HDC</option><option value="ios">iPhone or iPad · Diagnostics</option></select></label>
+        <label id="bridge-target-label" hidden>Connected device<select id="bridge-target"></select></label>
+      </div>
+      <div class="action-row"><button type="button" class="button secondary" id="bridge-refresh" hidden>Refresh devices</button>
+        <button type="button" class="button secondary" id="bridge-details" hidden>Read device info</button>
+        <button type="button" class="button secondary" id="terminal-clear" disabled>Clear terminal</button></div>
+      <div id="terminal" aria-label="Device terminal"></div>
+      <pre id="bridge-result" class="command-output" hidden></pre>
       <p id="terminal-status" role="status">Open an interactive shell on the selected phone. Use Ctrl+C to interrupt or type exit to close.</p>
     </section>
     <section class="guide-card adb-actions">
@@ -283,8 +642,8 @@
     <button type="button" data-key="home" title="Android Home" aria-label="Android Home"><span class="nav-home" aria-hidden="true"></span></button>
     <button type="button" data-key="recents" title="Android Recents" aria-label="Android Recents"><span class="nav-recents" aria-hidden="true"></span></button>
   </nav>
-  <footer class="donate-footer"><span id="footer-status">Detecting Android devices…</span><div class="footer-actions"><button type="button" class="link" id="recording" hidden>Show latest recording</button><button type="button" class="donate-shortcut" data-donate-open>Donate BNB</button></div></footer>
-  <div id="notice" class="notice" role="status" hidden></div>
+  <footer class="donate-footer"><div class="footer-left"><span id="build-label" class="build-label" title="The version of OmniCast that is running"></span><span id="footer-status">Detecting Android devices…</span></div><div class="footer-actions"><button type="button" class="link" id="recording" hidden>Show latest recording</button><button type="button" class="donate-shortcut" data-donate-open>Donate BNB</button></div></footer>
+  <div id="notice-stack" class="popup-stack" role="region" aria-label="Messages" hidden></div>
 
   <dialog id="talkback-dialog" aria-labelledby="talkback-title" aria-describedby="talkback-target">
     <div class="dialog-heading"><h2 id="talkback-title">Listen with TalkBack</h2><button class="icon-button" type="button" data-close="talkback-dialog" aria-label="Close TalkBack controls">×</button></div>
@@ -299,31 +658,82 @@
     </div>
   </dialog>
 
-  <dialog id="external-display" aria-labelledby="external-title">
+  <dialog id="external-display" class="wide-dialog" aria-labelledby="external-title">
     <div class="dialog-heading"><h2 id="external-title">External display</h2><button type="button" class="icon-button" data-close="external-display" aria-label="Close">×</button></div>
     <p id="external-target"></p>
-    <label>Display source<select id="external-source">
-      <option value="phone">Phone screen over USB or Wi-Fi</option>
-      <option value="virtual">Create USB/Wi-Fi display</option>
-      <option value="wired">Connected HDMI or DisplayPort display</option>
-    </select></label>
-    <div id="external-virtual-options" class="options" hidden>
-      <label>Display size<select id="external-size"><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option></select></label>
-      <label>Start with<select id="external-app"><option value="com.android.settings">Android Settings</option><option value="">Android secondary launcher (if available)</option></select></label>
-    </div>
-    <p id="external-wired-help" hidden>Connect a USB-C video adapter or dock to the phone and an HDMI or DisplayPort input. Android negotiates wired output on compatible hardware. Pair over Wi-Fi first if the adapter needs the phone’s USB port.</p>
-    <p id="external-status" role="status"></p>
     <p id="external-session-note" hidden>Stop the current mirror on this connection before starting another capture.</p>
-    <label id="external-choice" hidden>Wired display<select id="external-list"></select></label>
-    <label id="external-sound-label" class="checkbox" hidden><input id="external-sound" type="checkbox"> Include phone media audio</label>
-    <div class="action-row">
-      <button type="button" class="button primary" id="external-view" disabled>View display</button>
-      <button type="button" class="button secondary" id="external-record" disabled>Record display</button>
-      <button type="button" class="link" id="external-refresh" hidden>Refresh</button>
+
+    <!-- The three sources are three cards, not one dropdown. Each card says
+         what it does, so the choice is made by reading rather than by
+         knowing what the dropdown entry means. -->
+    <div class="source-choices" role="radiogroup" aria-label="Display source">
+        <label class="source-head">
+          <input type="radio" name="external-source" value="phone" checked>
+          <span><b>Phone screen</b><small>Mirror the phone over the debugging connection. A USB data cable is enough.</small></span>
+        </label>
+        <label class="source-head">
+          <input type="radio" name="external-source" value="virtual">
+          <span><b>Second screen</b><small>Android makes a second screen and streams it here. It closes when the mirror stops.</small></span>
+        </label>
+        <label class="source-head">
+          <input type="radio" name="external-source" value="wired">
+          <span><b>Wired display</b><small>Capture a display the phone is driving through a USB-C adapter or dock.</small></span>
+        </label>
     </div>
-    <div class="action-row" id="external-wired-actions" hidden>
-      <button type="button" class="button secondary" id="external-present">Show test screen</button>
-      <button type="button" class="button secondary" id="external-settings">Open phone display settings</button>
+    <div class="source-cards">
+      <section class="source-card" data-source-card="phone">
+        <label class="checkbox source-option"><input id="external-sound" type="checkbox"> Include the phone’s media audio</label>
+        <div class="action-row">
+          <button type="button" class="button primary" data-source-action="view" disabled>Mirror the phone</button>
+          <button type="button" class="button secondary" data-source-action="record" disabled>Record</button>
+        </div>
+      </section>
+
+      <section class="source-card" data-source-card="virtual">
+        <div class="options">
+          <label>Display size<select id="external-size"></select></label>
+          <label>Startup app<select id="external-app"><option value="com.android.settings">Android Settings</option><option value="">Android secondary launcher (if available)</option></select></label>
+        </div>
+        <div class="action-row">
+          <button type="button" class="button primary" data-source-action="view">Create the display</button>
+          <button type="button" class="button secondary" data-source-action="record">Create &amp; record</button>
+        </div>
+      </section>
+
+      <section class="source-card" data-source-card="wired">
+        <p id="external-wired-help">Connect a USB-C video adapter or dock to the phone and an HDMI or DisplayPort input. Android negotiates wired output on compatible hardware. Pair over Wi-Fi first if the adapter needs the phone’s USB port.</p>
+        <label id="external-choice" hidden>Wired display<select id="external-list"></select></label>
+        <div class="action-row">
+          <button type="button" class="button primary" data-source-action="view">View the display</button>
+          <button type="button" class="button secondary" data-source-action="record">Record</button>
+          <button type="button" class="link" id="external-refresh">Refresh the list</button>
+        </div>
+        <div class="action-row">
+          <button type="button" class="button secondary" id="external-present">Show test screen</button>
+          <button type="button" class="button secondary" id="external-settings">Open phone display settings</button>
+        </div>
+      </section>
+    </div>
+
+    <label class="checkbox"><input type="checkbox" id="external-remember"> Remember for this phone</label>
+    <p id="external-status" role="status"></p>
+  </dialog>
+
+  <dialog id="desktop-mode" aria-labelledby="desktop-mode-title">
+    <div class="dialog-heading"><h2 id="desktop-mode-title">Desktop mode</h2><button type="button" class="icon-button" data-close="desktop-mode" aria-label="Close">×</button></div>
+    <p id="desktop-mode-target"></p>
+    <p id="desktop-mode-status" role="status"></p>
+    <div id="desktop-mode-options" class="options" hidden>
+      <fieldset><legend>Desktop size</legend><div id="desktop-mode-size" role="radiogroup" aria-label="Desktop size"></div></fieldset>
+      <label>Startup app<select id="desktop-mode-app" aria-describedby="desktop-app-help"></select></label>
+      <p class="capture-note" id="desktop-app-help">Choose which Android app opens in the desktop window.</p>
+      <label class="checkbox"><input type="checkbox" id="desktop-remember"> Remember for this phone</label>
+    </div>
+    <p id="desktop-mode-note"></p>
+    <p id="desktop-mode-shell" class="capture-note" hidden></p>
+    <div class="action-row">
+      <button type="button" class="button primary" id="desktop-mode-open" disabled>Open desktop mode</button>
+      <button type="button" class="button secondary" id="desktop-mode-toggle" disabled>Turn desktop mode off</button>
     </div>
   </dialog>
 
@@ -411,10 +821,33 @@
     <p id="wifi-status" role="status"></p>
   </dialog>
 
+  <dialog id="broadcast-dialog" class="wide-dialog" aria-labelledby="broadcast-title">
+    <div class="dialog-heading"><h2 id="broadcast-title">Streaming credentials &amp; destinations</h2><button class="link" type="button" data-close="broadcast-dialog">Close</button></div>
+    <div id="broadcast-list"></div>
+    <div class="action-row"><button id="broadcast-add" type="button" class="button secondary">Add site</button>
+      <button id="broadcast-start" type="button" class="button primary">Start assigned broadcasts</button></div>
+    <form id="broadcast-form" hidden><h3 id="broadcast-form-title">Add streaming site</h3><div class="options">
+      <label>Platform<select id="broadcast-platform"></select></label>
+      <label>Site name<input required maxlength="80" id="broadcast-name" autocomplete="off"></label>
+      <label>Public server URL<input required type="url" id="broadcast-url" placeholder="rtmps://host/live" spellcheck="false"></label>
+      <label>Output format<select id="broadcast-format"><option value="flv">RTMP / FLV</option><option value="mpegts">MPEG-TS</option><option value="hls">HLS</option><option value="whip">WHIP</option></select></label>
+      <label>Stream key<input type="password" id="broadcast-key" autocomplete="new-password" spellcheck="false" placeholder="Enter or replace a key"></label>
+      <label>Source phone<select id="broadcast-device"></select></label>
+    </div><label class="checkbox"><input id="broadcast-selected" type="checkbox"> Include in broadcast</label>
+    <label class="checkbox"><input id="broadcast-remember" type="checkbox"> Remember new key using encrypted system storage</label>
+    <div class="action-row"><button class="button primary" type="submit">Save site</button><button class="link" id="broadcast-cancel" type="button">Cancel edit</button></div></form>
+    <div id="broadcast-live"></div><p role="status" id="broadcast-status"></p>
+  </dialog>
+
   <dialog id="hdmi-dialog" class="wide-dialog" aria-labelledby="hdmi-title">
-    <div class="dialog-heading"><h2 id="hdmi-title">HDMI capture card</h2><button type="button" id="hdmi-close" class="icon-button" aria-label="Close HDMI capture">×</button></div>
-    <p>Connect the phone’s USB-C video adapter to the HDMI input of a USB capture card plugged into this computer. Select that card below. Captures video only.</p>
-    <label>Computer video input<select id="hdmi-device"><option value="">Choose capture card</option></select></label>
+    <div class="dialog-heading"><h2 id="hdmi-title">Video capture</h2><button type="button" id="hdmi-close" class="icon-button" aria-label="Close video capture">×</button></div>
+    <p>Any video input on this computer can be shown and recorded. Two routes reach a phone without ADB:</p>
+    <ul class="capture-routes">
+      <li><b>USB-C directly.</b> Plug a USB capture device into this computer and the phone’s USB-C into it. The phone’s video goes straight to the computer.</li>
+      <li><b>Through an HDMI capture card.</b> Connect the phone’s USB-C video adapter to the HDMI input of a USB capture card plugged into this computer.</li>
+    </ul>
+    <p>Captures video only. There is no way to send touches or keys back to the phone on this route.</p>
+    <label>Computer video input<select id="hdmi-device"><option value="">Choose a video input</option></select></label>
     <div class="action-row"><button type="button" class="link" id="hdmi-refresh">Refresh inputs</button><button type="button" class="link" id="hdmi-access" hidden>Allow video input access</button><button type="button" class="button primary" id="hdmi-preview" disabled>Start preview</button><button type="button" class="button secondary" id="hdmi-stop" disabled>Stop preview</button></div>
     <video id="hdmi-video" muted playsinline hidden></video>
     <div class="action-row"><button type="button" class="button secondary" id="hdmi-record" disabled>Record video</button></div>
@@ -429,6 +862,37 @@
       <div id="controls-library" class="controls-library"></div>
       <div class="dialog-actions"><button type="submit" class="button primary">Save controls</button></div>
     </form>
+  </dialog>
+
+  <dialog id="add-phone-dialog" aria-labelledby="add-phone-title">
+    <div class="dialog-heading"><h2 id="add-phone-title">Add phone</h2><button type="button" class="icon-button" data-close="add-phone-dialog" aria-label="Close phone setup">×</button></div>
+    <section><h3>Android over USB</h3><p>Unlock the phone and connect a USB data cable. For mirroring, file access and hardware readings, enable USB debugging in Developer options and approve this computer on the phone.</p>
+      <button type="button" class="button secondary" id="add-phone-scan">Scan USB</button><p id="add-phone-status" role="status"></p><div id="add-phone-results"></div></section>
+    <section><h3>Android over Wi-Fi</h3><p>On Android 11 or later, join the same Wi-Fi network and open Wireless debugging. Choose “Pair device with pairing code.”</p>
+      <button type="button" class="button primary" id="add-phone-wifi">Pair over Wi-Fi</button></section>
+    <section><h3>HarmonyOS over USB</h3><p>Enable USB debugging and approve this computer. Open Phone tools to select your HDC target.</p>
+      <button type="button" class="button secondary" id="add-harmony">Open HarmonyOS tools</button></section>
+    <section><h3>iPhone or iPad</h3><p>Use the OmniCast iOS companion and a pairing link to share the screen over Wi-Fi. The receiving tile is view-only.</p>
+      <button type="button" class="button secondary" data-apple-setup>Open screen sharing</button></section>
+  </dialog>
+  <dialog id="hid-dialog" aria-labelledby="hid-title">
+    <div class="dialog-heading"><h2 id="hid-title">Virtual keyboard &amp; mouse</h2><button type="button" class="icon-button" data-close="hid-dialog" aria-label="Close">×</button></div>
+    <div class="hid-target"><label>Connection<select id="hid-transport"><option value="adb">ADB · USB or Wi-Fi</option><option value="usb">Direct USB · without debugging</option></select></label><label>Send input to<select id="hid-target"></select></label><button type="button" id="hid-connect" class="button secondary">Connect</button></div>
+    <p id="hid-status" role="status">Choose a connected phone.</p>
+    <div class="hid-tabs" aria-label="Input panels"><button type="button" data-hid-tab="keyboard">Keyboard</button><button type="button" data-hid-tab="keypad">Number pad</button><button type="button" data-hid-tab="mouse">Mouse</button></div>
+    <section id="hid-keyboard" aria-label="On-screen keyboard"></section>
+    <section id="hid-keypad" hidden aria-label="Number pad"></section>
+    <section id="hid-mouse" hidden aria-label="Virtual mouse">
+      <div id="hid-pad" aria-label="Relative mouse touchpad"><span>Touchpad</span><small>Drag to move the pointer. Scroll to use the wheel.</small></div>
+      <div id="hid-buttons"></div>
+    </section>
+    <details id="hid-program"><summary>Game shortcuts</summary>
+      <div class="hid-target"><label>Game profile<select id="hid-profile"></select></label><button type="button" class="button secondary" id="hid-add">New shortcut</button></div>
+      <div id="hid-shortcuts"></div>
+      <div id="hid-editor" hidden><label>Shortcut name<input id="hid-name" maxlength="40" autocomplete="off"></label><span id="hid-choice"></span>
+        <div class="action-row"><button type="button" class="button primary" id="hid-save">Save shortcut</button><button type="button" class="button secondary" id="hid-clear">Clear keys</button><button type="button" class="link" id="hid-cancel">Cancel</button></div>
+      </div>
+    </details>
   </dialog>
 
   <dialog id="virtual-dialog" class="wide-dialog" aria-labelledby="virtual-title">
@@ -492,6 +956,73 @@
   <form method="dialog" class="donation-dialog-actions">
     <button type="button" class="donate-shortcut" id="donation-about">About donations</button>
     <button type="submit">Close</button>
+  </form>
+</dialog>
+
+<!-- The lock of the app.
+     The screen covers the whole app while the app is locked. It is put up
+     by the page when the main process says the app is locked, and taken
+     down when the secret is right.
+     The page cannot decide whether the app is locked: the main process
+     holds the secret, so it is the only one that can say so. -->
+<div id="app-lock-screen" class="lock-screen" hidden aria-labelledby="lock-title" role="dialog" aria-modal="true">
+  <div class="lock-card">
+    <img class="lock-mark" src="omnicast.png" width="72" height="72" alt="">
+    <h1 id="lock-title">OmniCast is locked</h1>
+    <p id="lock-kind-note" class="lock-note">Enter your PIN to continue.</p>
+
+    <!-- The PIN pad. A pad rather than a text field, because a PIN is
+         typed with the fingers and the numbers are easier to feel than to
+         read. -->
+    <div id="lock-pin-pad" class="lock-pin-pad">
+      <output id="lock-dots" class="lock-dots" aria-live="polite" aria-label="The digits you have typed"></output>
+      <div class="lock-keys" role="group" aria-label="The numbers">
+        <button type="button" class="lock-key" data-lock-key="1">1</button>
+        <button type="button" class="lock-key" data-lock-key="2">2</button>
+        <button type="button" class="lock-key" data-lock-key="3">3</button>
+        <button type="button" class="lock-key" data-lock-key="4">4</button>
+        <button type="button" class="lock-key" data-lock-key="5">5</button>
+        <button type="button" class="lock-key" data-lock-key="6">6</button>
+        <button type="button" class="lock-key" data-lock-key="7">7</button>
+        <button type="button" class="lock-key" data-lock-key="8">8</button>
+        <button type="button" class="lock-key" data-lock-key="9">9</button>
+        <button type="button" class="lock-key lock-key-blank" data-lock-key="clear" aria-label="Clear the digits">Clear</button>
+        <button type="button" class="lock-key" data-lock-key="0">0</button>
+        <button type="button" class="lock-key lock-key-blank" data-lock-key="back" aria-label="Take the last digit away">⌫</button>
+      </div>
+    </div>
+
+    <!-- The pattern pad. A grid of dots that the person draws on. The
+         shape is read from the pointer, and the path is drawn as it is
+         drawn. -->
+    <div id="lock-pattern-pad" class="lock-pattern-pad" hidden>
+      <svg id="lock-pattern-lines" class="lock-pattern-lines" viewBox="0 0 300 300" aria-hidden="true">
+        <line id="lock-pattern-tail" x1="0" y1="0" x2="0" y2="0" stroke="currentColor" stroke-width="4" stroke-linecap="round" opacity="0"></line>
+      </svg>
+      <div id="lock-pattern-dots" class="lock-pattern-dots" role="group" aria-label="The dots of the pattern"></div>
+      <p class="lock-note">Draw the pattern to unlock.</p>
+    </div>
+
+    <!-- The biometric. It is only shown when the computer can do one and the
+         lock has a master secret for it to open. -->
+    <div id="lock-biometric" class="lock-biometric" hidden>
+      <button type="button" class="button secondary" id="lock-biometric-button">Use the biometric</button>
+    </div>
+
+    <button type="button" class="link" id="lock-forgot" hidden>Forgot PIN or pattern?</button>
+    <p id="lock-message" class="lock-message" role="status" aria-live="polite"></p>
+    <p id="lock-wait" class="lock-message" role="status" aria-live="polite" hidden></p>
+  </div>
+</div>
+<dialog id="lock-recovery-dialog" aria-labelledby="lock-recovery-title">
+  <form id="lock-recovery-form">
+    <h2 id="lock-recovery-title">Reset app lock</h2>
+    <p id="lock-recovery-help"></p>
+    <label>Offline recovery code<input id="lock-recovery-code" spellcheck="false" autocomplete="off" maxlength="64" required></label>
+    <label id="lock-new-pin-label">New PIN<input id="lock-new-pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="new-password"></label>
+    <label id="lock-confirm-pin-label">Confirm new PIN<input id="lock-confirm-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+    <p id="lock-recovery-error" role="status"></p>
+    <div class="dialog-actions"><button type="button" class="button secondary" data-close="lock-recovery-dialog">Close</button><button id="lock-recovery-submit" class="button primary">Reset PIN</button></div>
   </form>
 </dialog>
 </body>

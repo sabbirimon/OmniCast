@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { callDetails, inspectMedia } = require('../src/call-recordings.cjs');
+const { callDetails, inspectMedia, trackName } = require('../src/call-recordings.cjs');
 const { createCallManager } = require('../src/call-manager.cjs');
 const { waveHeader } = require('../src/voip-capture.cjs');
 const { mirrorArgs } = require('../src/devices.cjs');
@@ -42,7 +42,7 @@ test('call library retains screen-only recovery, metadata and a retryable failed
   });
   const entry = await manager.prepare(callDetails({ type:'cellular',audio:'voice-call',copyToPhone:true,number:'+123' }),
     { key:'serial:A',model:'QA' }, 'QA');
-  const video = path.join(entry.directory,'screen.mp4');
+  const video = path.join(entry.directory,trackName(entry, 'screen.mp4'));
   await fs.writeFile(video,box('moov',track('vide')));
   const saved = await manager.finish({ callEntry:entry,key:'serial:A',kind:'usb',clock:Date.now()-2000,stopping:true },
     { code:0,output:'' });
@@ -101,4 +101,72 @@ test('remote PCM is bounded before the WAV limit and preserves a whole-sample pr
   for await (const bytes of bounded) parts.push(bytes);
   assert.deepEqual(Buffer.concat(parts),Buffer.from([1,2,3,4,5,6]));
   assert.equal(limited,1);
+});
+
+test('named recording retains identity across copy, edit, rename, reload and Trash', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicast-library-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const pushes = [];
+  let confirmed = false;
+  const options = {
+    app: { getPath: () => root }, getWindow: () => null, publish() {},
+    dialog: {
+      showOpenDialog: async () => ({ filePaths: [root] }),
+      showMessageBox: async () => ({ response: confirmed ? 1 : 0 }),
+    },
+    adbTarget: () => [], requireDevice: () => ({}),
+    adb: async args => { if (args[0] === 'push') pushes.push(args.slice(1)); },
+    trashItem: directory => fs.rename(directory, path.join(root, 'Trash')),
+  };
+  const manager = createCallManager(options);
+  const entry = await manager.prepare(callDetails({ app: 'Meet / QA', type: 'meeting', audio: 'mic', copyToPhone: true }), { key: 'qa' }, 'Test');
+  const filename = trackName(entry, 'screen.mp4');
+  assert.match(filename, /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z_Meet-QA_[a-f0-9]{16}-01_screen\.mp4$/);
+  const content = box('moov', track('vide'), track('soun'));
+  await fs.writeFile(path.join(entry.directory, filename), content);
+  const session = { callEntry: entry, clock: Date.now(), stopping: true };
+  await manager.finish(session, { code: 0, output: '' });
+  assert.equal(entry.phoneCopy, 'copied');
+  assert.ok(pushes[0].includes(path.join(entry.directory, filename)));
+  assert.ok(pushes[0].includes(path.join(entry.directory, 'call.json')));
+  assert.match(pushes[0].at(-1), /Movies\/OmniCast\/Calls\//);
+  await manager.editDetails(entry.id, { contact: 'Host', notes: 'Review', direction: 'incoming' });
+  await manager.renameFile(entry.id, filename, 'Team review');
+  const read = () => fs.readFile(path.join(entry.directory, 'call.json'), 'utf8').then(JSON.parse);
+  const result = await read();
+  assert.equal(result.contact, 'Host');
+  assert.equal(result.phoneCopy, 'outdated');
+  assert.equal(result.revision, 3);
+  assert.match(await manager.exportToPhone(entry.id, 'qa', 'usb'), /-r3$/);
+  assert.equal(result.sourceName, 'Meet / QA');
+  assert.equal(result.startedAt, entry.startedAt);
+  assert.equal(result.files[0].fileSerial, entry.recordingSerial + '-01');
+  assert.equal(result.files[0].name, filename.replace('_screen.', '_Team-review.'));
+  assert.deepEqual(await fs.readFile(path.join(entry.directory, result.files[0].name)), content);
+  await assert.rejects(fs.access(path.join(entry.directory, filename)), { code: 'ENOENT' });
+  const restored = createCallManager(options);
+  assert.equal(restored.entryFor(entry.id).files[0].name, result.files[0].name);
+  assert.equal(await restored.trash(entry.id), false);
+  confirmed = true;
+  assert.equal(await restored.trash(entry.id), true);
+  assert.equal(createCallManager(options).snapshot().calls.length, 0);
+  assert.deepEqual(await fs.readFile(path.join(root, 'Trash', result.files[0].name)), content);
+});
+
+test('audio-only captures support a phone copy on demand and keep the PC original', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'omnicast-audio-copy-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const commands = [];
+  const manager = createCallManager({ app: { getPath: () => root }, getWindow: () => null, publish() {},
+    dialog: { showOpenDialog: async () => ({ filePaths: [root] }) },
+    adbTarget: () => [], requireDevice: () => ({}), adb: async args => { commands.push(args); } });
+  const entry = await manager.prepare(callDetails({ type: 'app-audio', package: 'app.chat', audio: 'mic', mode: 'audio' }), { key: 'qa' }, 'Test');
+  const filename = path.join(entry.directory, trackName(entry, 'media.m4a'));
+  await fs.writeFile(filename, box('moov', track('soun')));
+  await manager.finish({ callEntry: entry, clock: Date.now(), stopping: true }, { code: 0, output: '' });
+  assert.equal(commands.length, 0);
+  await manager.exportToPhone(entry.id, 'qa', 'usb');
+  assert.match(entry.phonePath, /Music\/OmniCast\/Calls\//);
+  assert.ok(commands.some(args => args.includes(filename)));
+  await fs.access(filename);
 });

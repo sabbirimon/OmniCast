@@ -32,8 +32,15 @@ function createReporter({dir, version, openExternal, send = publish}) {
   const attempt = path.join(dir, 'attempt');
   const categories = new Set(['Interface failure', 'Renderer crash', 'Main process failure']);
   const consent = () => fs.existsSync(enabled);
+  // The reports that were filed in this session, newest first. The Logs page
+  // shows them, so a crash is not a silent thing that happened once.
+  const filed = [];
   function record(category) {
-    if (categories.has(category) && consent()) {
+    if (!categories.has(category)) return;
+    const report = { category, time: Date.now(), title: category, message: category + ' recorded by OmniCast.' };
+    filed.unshift(report);
+    if (filed.length > 50) filed.pop();
+    if (consent()) {
       try { fs.writeFileSync(pending, category); } catch { /* crash handling is best effort */ }
     }
   }
@@ -72,6 +79,6 @@ function createReporter({dir, version, openExternal, send = publish}) {
       default: throw new Error('Unknown reporting action.');
     }
   }
-  return {handle, record};
+  return {handle, record, reports: () => filed};
 }
 module.exports = {createReporter};

@@ -2,12 +2,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { callDetails, prepareCall, writeMetadata, inspectMedia, copyCall } = require('./call-recordings.cjs');
+const { callDetails, prepareCall, writeMetadata, inspectMedia, copyCall, trackName, trackInfo, safeStem } = require('./call-recordings.cjs');
 
-function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevice, run, publish, localFFmpeg }) {
+function createCallManager({ app, dialog, getWindow, trashItem, adb, adbTarget, requireDevice, run, publish, localFFmpeg, localFFprobe }) {
   const file = path.join(app.getPath('userData'), 'call-recordings.json');
   const library = new Map();
   const transfers = new Set();
+  const editing = new Set();
   let writes = Promise.resolve();
   try {
     const entries = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -20,12 +21,23 @@ function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevi
       library.set(e.id, e);
     }
   } catch { /* A new profile starts with an empty library. */ }
+  async function writeIndex() {
+    await fs.promises.writeFile(file + '.tmp', JSON.stringify([...library.values()]), { mode: 0o600 });
+    await fs.promises.rename(file + '.tmp', file);
+  }
   async function save(entry) {
     writes = writes.catch(() => {}).then(async () => {
+      const previous = library.get(entry.id);
       await writeMetadata(entry);
       library.set(entry.id, entry);
-      await fs.promises.writeFile(file + '.tmp', JSON.stringify([...library.values()]), { mode: 0o600 });
-      await fs.promises.rename(file + '.tmp', file);
+      try { await writeIndex(); }
+      catch (error) {
+        if (previous) {
+          library.set(entry.id, previous);
+          await writeMetadata(previous);
+        } else library.delete(entry.id);
+        throw error;
+      }
     });
     await writes;
     publish();
@@ -40,7 +52,7 @@ function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevi
   async function exportToPhone(id, key, kind) {
     const entry = library.get(id);
     if (!entry || !['saved', 'partial'].includes(entry.status)) throw new Error('Choose a finished capture.');
-    if (transfers.has(id)) throw new Error('This capture is already being copied.');
+    if (transfers.has(id) || editing.has(id)) throw new Error('This capture is busy. Try again when the current action finishes.');
     const target = requireDevice(key, kind);
     transfers.add(id);
     publish();
@@ -62,55 +74,76 @@ function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevi
   }
   async function finish(session, result) {
     const entry = session.callEntry;
-    entry.endedAt = new Date().toISOString();
+    entry.endedAt = new Date(session.endedAt || Date.now()).toISOString();
     entry.durationKind = 'capture-session';
-    entry.durationSeconds = Math.max(0, Math.round((Date.now() - session.clock) / 1000));
+    entry.durationSeconds = Math.max(0, Math.round(((session.endedAt || Date.now()) - (session.recordingStartedAt || session.clock)) / 1000));
     const warnings = [];
     if (session.farError) warnings.push('Remote app voice was unavailable. ' + session.farError.slice(-500));
     if (session.farResult?.code) warnings.push('Remote app voice ended with an error. ' + session.farResult.output.slice(-500));
+    const ffprobe = localFFprobe?.();
+    const inspect = filename => inspectMedia(filename, { run, ffprobe });
     const files = [];
+    const primaryName = trackName(entry, entry.mode === 'audio' ? 'media.m4a' : 'screen.mp4');
+    const remoteName = trackName(entry, 'remote-voice.wav');
     for (const name of ['screen.mp4', 'media.m4a', 'mic.m4a', 'remote-voice.wav']) {
-      const media = await inspectMedia(path.join(entry.directory, name));
-      if (media) files.push(media);
+      const media = await inspect(path.join(entry.directory, trackName(entry, name)));
+      if (media) files.push({ ...media, ...trackInfo(entry, name) });
     }
-    if (entry.audio === 'voip' && files.some(f => f.name === 'remote-voice.wav')) {
+    if (entry.audio === 'voip' && files.some(f => f.name === remoteName)) {
       if (!session.mix) warnings.push('App-call tracks are separate. FFmpeg is needed to combine remote voice with the screen and microphone.');
-      entry.audioChannels = { near: entry.mode === 'audio' ? 'media.m4a' : 'screen.mp4', remote: 'remote-voice.wav' };
+      entry.audioChannels = { near: primaryName, remote: remoteName };
     }
-    if (session.mix && files.filter(f => f.audio).length === 2) {
-      try {
-        const combined = path.join(entry.directory, entry.mode === 'audio' ? 'combined.m4a' : 'combined.mp4');
-        const videoArgs = entry.mode === 'audio' ? [] : ['-map', '0:v:0', '-c:v', 'copy'];
-        const alignment = session.farStartedAt ? ['-ss', String(Math.max(0,(session.primaryStartedAt - session.farStartedAt)/1000))] : [];
-        if (alignment.length) entry.estimatedRemoteLeadMs = session.primaryStartedAt - session.farStartedAt;
-        await run(session.mix.ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-          '-i', session.mix.media, ...alignment, '-i', session.mix.mic, '-filter_complex',
-          '[0:a:0][1:a:0]amix=inputs=2:duration=longest:normalize=1[a]',
-          ...videoArgs, '-map', '[a]', '-c:a', 'aac', '-movflags', '+faststart', combined], { timeout: 300000 });
-        const media = await inspectMedia(combined);
-        if (media) files.unshift(media);
-      } catch (e) { warnings.push('Mixing failed. Original tracks were retained. ' + e.message.slice(-200)); }
-    } else if (session.mix) warnings.push('One or both requested audio tracks were unavailable. Available media was retained.');
+    if (session.mix) {
+      const primary = files.find(file => file.name === path.basename(session.mix.media));
+      const secondary = files.find(file => file.name === path.basename(session.mix.mic));
+      if (secondary?.audio && (primary?.audio || primary?.video)) {
+        const template = entry.mode === 'audio' ? 'combined.m4a' : 'combined.mp4';
+        const combined = path.join(entry.directory, trackName(entry, template));
+        const temporary = combined.replace(/(\.[^.]+)$/, '.partial$1');
+        try {
+          const videoArgs = primary.video ? ['-map', '0:v:0', '-c:v', 'copy'] : [];
+          const secondaryStart = session.farStartedAt || session.micStartedAt;
+          const offset = secondaryStart && session.primaryStartedAt ? Math.round(secondaryStart - session.primaryStartedAt) : 0;
+          const trim = offset < 0 ? ['-ss', String(-offset / 1000)] : [];
+          const delay = 'adelay=' + Math.max(0, offset) + ':all=1';
+          const filter = primary.audio ? '[1:a:0]' + delay + '[second];[0:a:0][second]amix=inputs=2:duration=longest:normalize=1[a]'
+            : '[1:a:0]' + delay + '[a]';
+          await run(session.mix.ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error',
+            '-i', session.mix.media, ...trim, '-i', session.mix.mic, '-filter_complex', filter,
+            ...videoArgs, '-map', '[a]', '-c:a', 'aac',
+            '-metadata', 'title=' + (entry.sourceName || 'Call recording'), '-metadata', 'creation_time=' + entry.startedAt,
+            '-metadata', 'comment=' + (trackInfo(entry, template).fileSerial || entry.id), '-movflags', '+faststart', temporary], { timeout: 300000 });
+          const media = await inspect(temporary);
+          if (!media?.audio || (primary.video && !media.video)) throw new Error('Combined file is missing a requested track.');
+          await fs.promises.rename(temporary, combined);
+          files.unshift({ ...media, name: path.basename(combined), ...trackInfo(entry, template) });
+          if (secondaryStart) entry.secondaryOffsetMs = offset;
+          if (!primary.audio) warnings.push('Only the secondary audio source was available with the screen.');
+        } catch (e) { warnings.push('Mixing failed. Original tracks were retained. ' + e.message.slice(-200)); }
+        finally { await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } else warnings.push('One or both requested audio tracks were unavailable. Available media was retained.');
+    }
     if (entry.mode === 'video' && !files.some(f => f.video)) warnings.push('Android returned no usable video track.');
     if (entry.audio !== 'off' && !files.some(f => f.audio)) warnings.push('Android returned no usable audio track.');
     if (!session.stopping && result.code !== 0) warnings.push('Capture ended unexpectedly. Review the recovered media.');
     const errors = result.output.split(/\r?\n/).filter(l => /ERROR:|audio.*(fail|denied|disable)/i.test(l));
     entry.engineMessage = errors.length ? errors.slice(-4).join('\n').slice(-1600) : result.output.slice(-4000);
     entry.files = files;
+    if (files[0]?.durationSeconds) entry.mediaDurationSeconds = files[0].durationSeconds;
     entry.audioStatus = files.some(f => f.audio) ? 'track-present-unverified' : 'no-audio-track';
     const sound = files.find(f => f.audio);
     const ffmpeg = localFFmpeg?.();
-    if (entry.audio === 'voip' && files.some(f => f.name === 'remote-voice.wav') && ffmpeg) {
+    if (entry.audio === 'voip' && files.some(f => f.name === remoteName) && ffmpeg) {
       try {
-        const probe = await run(ffmpeg, ['-nostdin','-hide_banner','-i',path.join(entry.directory,'remote-voice.wav'),'-t','30','-af','volumedetect','-f','null','-'], { timeout:45000 });
+        const probe = await run(ffmpeg, ['-nostdin','-hide_banner','-i',path.join(entry.directory,remoteName),'-t','30','-af','volumedetect','-f','null','-'], { timeout:45000 });
         const peak = /max_volume:\s*(-?(?:\d+(?:\.\d+)?|inf)) dB/.exec(probe)?.[1];
         entry.remoteAudioProbe = { peakDb: peak, checkedWindowSeconds:30 };
         if (peak === '-inf' || Number(peak) < -60) warnings.push('Remote voice has little or no audible signal in the first 30 seconds. This capture may contain only your voice.');
       } catch { warnings.push('Remote voice could not be checked. Listen to both tracks.'); }
     }
-    if (entry.audio === 'voip' && files.some(f => f.name === (entry.mode === 'audio' ? 'media.m4a' : 'screen.mp4')) && ffmpeg) {
+    if (entry.audio === 'voip' && files.some(f => f.name === primaryName) && ffmpeg) {
       try {
-        const nearFile = entry.mode === 'audio' ? 'media.m4a' : 'screen.mp4';
+        const nearFile = primaryName;
         const probe = await run(ffmpeg, ['-nostdin','-hide_banner','-i',path.join(entry.directory,nearFile),'-t','30','-vn','-af','volumedetect','-f','null','-'], { timeout:45000 });
         const peak = /max_volume:\s*(-?(?:\d+(?:\.\d+)?|inf)) dB/.exec(probe)?.[1];
         entry.localAudioProbe = { peakDb: peak, checkedWindowSeconds:30 };
@@ -145,7 +178,67 @@ function createCallManager({ app, dialog, getWindow, adb, adbTarget, requireDevi
     if (!entry) throw new Error('Capture no longer exists.');
     return entry;
   }
-  return { prepare, save, finish, exportToPhone, entryFor,
+  async function change(id, action) {
+    const entry = entryFor(id);
+    if (['starting', 'recording'].includes(entry.status) || editing.has(id) || transfers.has(id))
+      throw new Error('Wait for this recording or file operation to finish.');
+    editing.add(id);
+    try { return await action(entry); }
+    finally { editing.delete(id); }
+  }
+  function revised(entry) {
+    return { ...entry, revision: (entry.revision || 1) + 1, editedAt: new Date().toISOString(),
+      phoneCopy: entry.phonePath ? 'outdated' : entry.phoneCopy };
+  }
+  function editDetails(id, fields) {
+    return change(id, async entry => {
+      const updated = callDetails({ ...entry, contact: fields.contact, number: fields.number, notes: fields.notes,
+        direction: fields.direction });
+      await save({ ...revised(entry), ...updated });
+    });
+  }
+  function renameFile(id, oldName, label) {
+    return change(id, async entry => {
+      const media = entry.files.find(item => item.name === oldName);
+      if (!media || path.basename(oldName) !== oldName) throw new Error('Choose a file from this recording.');
+      if (typeof label !== 'string' || !label.trim() || !/[\p{L}\p{N}]/u.test(label))
+        throw new Error('Enter a file label containing a letter or number.');
+      const newName = media.template ? trackName(entry, media.template, label) : 'call_' + safeStem(label) + path.extname(oldName);
+      if (newName === oldName) return;
+      const original = path.join(entry.directory, oldName);
+      const destination = path.join(entry.directory, newName);
+      try { await fs.promises.link(original, destination); }
+      catch (error) {
+        if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV'].includes(error.code)) throw error;
+        await fs.promises.copyFile(original, destination, fs.constants.COPYFILE_EXCL);
+      }
+      const updated = { ...revised(entry), files: entry.files.map(item => item === media ? { ...item, name: newName, label: label.trim().slice(0, 32) } : item) };
+      if (entry.audioChannels) updated.audioChannels = Object.fromEntries(Object.entries(entry.audioChannels)
+        .map(([channel, name]) => [channel, name === oldName ? newName : name]));
+      try { await save(updated); }
+      catch (error) { await fs.promises.unlink(destination); throw error; }
+      await fs.promises.unlink(original);
+    });
+  }
+  function trash(id) {
+    return change(id, async entry => {
+      const metadata = JSON.parse(await fs.promises.readFile(path.join(entry.directory, 'call.json'), 'utf8'));
+      if (metadata.id !== id) throw new Error('This folder no longer belongs to the selected recording.');
+      const answer = await dialog.showMessageBox(getWindow(), { type: 'warning', title: 'Move recording to Trash?',
+        message: 'Move this recording folder and its contents to Trash?', detail: entry.directory + '\nAny phone copy stays on the phone.',
+        buttons: ['Cancel', 'Move to Trash'], defaultId: 0, cancelId: 0 });
+      if (answer.response !== 1) return false;
+      await trashItem(entry.directory);
+      writes = writes.catch(() => {}).then(async () => {
+        library.delete(id);
+        await writeIndex();
+      });
+      await writes;
+      publish();
+      return true;
+    });
+  }
+  return { prepare, save, finish, exportToPhone, entryFor, editDetails, renameFile, trash,
     snapshot: () => ({ calls: [...library.values()].slice(-200).reverse(), callTransfers: [...transfers] }) };
 }
 module.exports = { createCallManager, callDetails };

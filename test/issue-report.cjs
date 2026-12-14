@@ -33,3 +33,32 @@ test('optional public issue drafts and minimal opt-in crash reporting', async t 
   await handle('disable');
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+
+test('the reports that were filed are kept, so the Logs page can show them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-reports-'));
+  const reporter = createReporter({dir, version:'fixture', send: () => {}, openExternal: () => {}});
+  assert.deepEqual(reporter.reports(), []);
+  reporter.record('Renderer crash');
+  reporter.record('Interface failure');
+  const reports = reporter.reports();
+  assert.equal(reports.length, 2);
+  assert.equal(reports[0].category, 'Interface failure');
+  assert.equal(reports[1].category, 'Renderer crash');
+  assert.ok(reports[0].time > 0);
+  assert.equal(reports[0].title, 'Interface failure');
+});
+
+test('a category that is not one of the known ones is not kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-reports-'));
+  const reporter = createReporter({dir, version:'fixture', send: () => {}, openExternal: () => {}});
+  reporter.record('Something else entirely');
+  assert.deepEqual(reporter.reports(), []);
+});
+
+test('the reports do not carry a serial or a path', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-reports-'));
+  const reporter = createReporter({dir, version:'fixture', send: () => {}, openExternal: () => {}});
+  reporter.record('Main process failure');
+  const [report] = reporter.reports();
+  assert.ok(!/\/Users\/|\/home\/|[A-Z0-9]{8,}/.test(report.message));
+});

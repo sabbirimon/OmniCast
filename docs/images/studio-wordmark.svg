@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 220" role="img" aria-labelledby="title description">
+  <title id="title">OmniCast Studio</title>
+  <desc id="description">OmniCast’s monitor and handset mark beside a mint, sky blue and lavender wordmark. Three colored signal traces cross the right side.</desc>
+  <defs>
+    <linearGradient id="panel" x2="1" y2="1"><stop stop-color="#152c3e"/><stop offset=".7" stop-color="#0e1d31"/><stop offset="1" stop-color="#162340"/></linearGradient>
+    <linearGradient id="type" x2="1" y2=".12"><stop stop-color="#8af0ce"/><stop offset=".52" stop-color="#75ddff"/><stop offset="1" stop-color="#c8aaff"/></linearGradient>
+    <linearGradient id="trace"><stop stop-color="#9bf3d8" stop-opacity="0"/><stop offset=".34" stop-color="#69d9ef"/><stop offset="1" stop-color="#aa96ff"/></linearGradient>
+    <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#7793ad" opacity=".24"/></pattern>
+    <clipPath id="edges"><rect width="1000" height="220" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#edges)">
+    <rect width="1000" height="220" fill="url(#panel)"/>
+    <path d="M620 0h380v220H620z" fill="url(#grid)"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M680 143h47q17 0 27-16l34-54q10-16 29-16h183" stroke="url(#trace)" stroke-width="5"/>
+      <path d="M704 165h48q22 0 34-19l23-37q10-16 30-16h161" stroke="url(#trace)" stroke-width="3"/>
+      <path d="M735 186h47q20 0 32-19l14-22q10-16 30-16h142" stroke="url(#trace)" stroke-width="2"/>
+    </g>
+    <g transform="translate(44 48)" fill="none" stroke-linecap="round">
+      <rect width="120" height="120" rx="27" fill="#1b354d" stroke="#46647b"/>
+      <path d="M68 75H33a8 8 0 0 1-8-8V40a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v9M38 88h27" stroke="#f3f8ff" stroke-width="7"/>
+      <rect x="75" y="57" width="25" height="42" rx="7" fill="#183148" stroke="#69e4d5" stroke-width="6"/>
+      <path d="M85 91h5" stroke="#a5f6d9" stroke-width="3"/>
+      <path d="m49 45 13 9-13 8z" fill="#f3f8ff"/>
+      <path d="M95 27h1m6 9h1" stroke="#83e8da" stroke-width="4"/>
+    </g>
+    <g font-family="Inter, Helvetica, Arial, sans-serif">
+      <text x="193" y="107" fill="url(#type)" font-size="70" font-weight="700" letter-spacing="-3">OmniCast</text>
+      <text x="516" y="107" fill="#f0f6ff" font-size="68" font-weight="400" letter-spacing="-3">Studio</text>
+      <text x="198" y="151" fill="#c0d4df" font-size="23">Multi-device mirroring, control and streaming</text>
+    </g>
+  </g>
+</svg>

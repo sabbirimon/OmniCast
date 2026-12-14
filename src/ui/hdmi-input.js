@@ -30,11 +30,11 @@
       if (current !== scan || !dialog.open || stream || opening) return;
       el('access').hidden = devices.length > 0 || state.platform !== 'darwin';
       const selected = inputs.value;
-      inputs.replaceChildren(new Option('Choose capture card', ''));
+      inputs.replaceChildren(new Option('Choose a video input', ''));
       devices.forEach((d, index) => inputs.add(new Option(d.label || 'Video input ' + (index + 1), d.deviceId)));
       inputs.value = devices.some(d => d.deviceId === selected) ? selected : '';
-      if (!recording && !pendingSave) status(devices.length ? 'Choose the capture card’s video input, then start preview.'
-        : 'No video inputs are available. Connect a USB capture card and allow camera access for OmniCast in system settings.');
+      if (!recording && !pendingSave) status(devices.length ? 'Choose the video input, then start preview.'
+        : 'No video inputs are available. Connect a USB capture device and allow camera access for OmniCast in system settings.');
     } catch (error) {
       if (current === scan && dialog.open) status(error.message);
     }
@@ -66,7 +66,7 @@
     opening = true;
     scan++;
     controls();
-    status('Opening the selected capture card…');
+    status('Opening the selected video input…');
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({
         video: { deviceId: { exact: inputs.value }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -152,9 +152,13 @@
           if (closing && dialog.open) dialog.close();
         }
       };
+      recorder.onstart = () => {
+        status('Recording video');
+        el('status').insertAdjacentHTML('beforeend', sessionClock({ recordingReady: true, recordingStartedAt: Date.now() }));
+      };
       recorder.start(500);
       recording = clip;
-      status('Recording HDMI video…');
+      status('Recording video…');
     } catch (error) {
       if (id) await window.omni.hdmiRecordFinish(id, false).catch(() => {});
       status(error.message);

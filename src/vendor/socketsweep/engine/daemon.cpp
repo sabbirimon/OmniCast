@@ -15,6 +15,7 @@
 #include <limits>
 #if defined(__linux__)
 #include <linux/fs.h>
+#include <sys/syscall.h>
 #include <linux/magic.h>
 #include <sys/vfs.h>
 #endif
@@ -61,6 +62,8 @@ static int publish_no_replace(const char* temporary, const char* destination) {
     // Both platform operations atomically reject any existing destination.
 #if defined(__APPLE__)
     return ::renamex_np(temporary, destination, RENAME_EXCL);
+#elif defined(__ANDROID__) && __ANDROID_API__ < 30
+    return ::syscall(SYS_renameat2, AT_FDCWD, temporary, AT_FDCWD, destination, RENAME_NOREPLACE);
 #else
     return ::renameat2(AT_FDCWD, temporary, AT_FDCWD, destination, RENAME_NOREPLACE);
 #endif

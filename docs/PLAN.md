@@ -1,5 +1,17 @@
 # OmniCast project plan
 
+## Current milestones · December 14, 2026
+
+- [x] Add model photos and attribution, disconnected-device layouts, connection setup, session timers, input controls and manual or live hardware gauges.
+- [x] Add multi-destination streaming, source assignments, saved site credentials, parallel download jobs, and separate audio/video merging.
+- [x] Add Android ADB and HarmonyOS HDC terminal routes, paired iOS diagnostics, and per-phone desktop and capture preferences.
+- [x] Add source/date/time/serial recording names and metadata, optional phone copies, editing, renaming and local Trash. Verify a phone file round trip with a physical handset.
+- [x] Add installed-app discovery and configurable calling routes. Build x64 and ARM64 Windows companions. Keep app lock opt-in and provide offline recovery.
+- [x] Compare USB startup and sustained two-source desktop decoding against the previous public preview. See [measured results](STATUS.md).
+- [ ] Verify two-way Bluetooth cellular audio, incoming answer and audio switching on a paired Windows PC. Run a consented live call and listen to both recorded participants on each supported target app/device.
+- [ ] Exercise the Android companion with two physical handsets, check iOS and HarmonyOS on hardware, and measure multiple physical USB and Wi-Fi mirrors under motion.
+- [ ] Confirm clean-machine installer trust and upgrade behavior for each release channel across supported operating systems.
+
 ## Release scope
 
 1. Ship a shared desktop UI for macOS, Windows, and Linux with ADB and scrcpy included.
@@ -20,5 +32,5 @@
 
 - Try Windows and Linux with more manufacturers and USB drivers.
 - Check phone encoder limits with more than two simultaneous sessions.
-- Add verified model silhouettes and use marketed names where available.
+- Expand verified, licensed model-photo coverage and retain source credits.
 - Measure audio synchronization across phones before offering continuous mixed recording across reconnects.

@@ -62,9 +62,9 @@ class ControlSender(private val stream: AdbStream) {
     fun sendKeyEvent(action: Int, keycode: Int, repeat: Int = 0, metaState: Int = 0) =
         send(ScrcpyProtocol.buildKeyEvent(action, keycode, repeat, metaState))
 
-    fun pressKey(keycode: Int) {
-        sendKeyEvent(0, keycode)
-        sendKeyEvent(1, keycode)
+    fun pressKey(keycode: Int, metaState: Int = 0) {
+        sendKeyEvent(0, keycode, metaState = metaState)
+        sendKeyEvent(1, keycode, metaState = metaState)
     }
 
     fun sendText(text: String) = send(ScrcpyProtocol.buildTextEvent(text))

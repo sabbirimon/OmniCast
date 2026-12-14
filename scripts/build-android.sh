@@ -15,6 +15,23 @@ if [[ ! -f "$boring_dir/CMakeLists.txt" ]]; then
 fi
 
 cd "$android_dir"
+
+# The build needs to know where the Android SDK is. Gradle reads it from
+# `local.properties`, and that file is not in the tree because it holds a
+# path to the machine that built it. So it is written here from
+# `ANDROID_HOME`, and the build stops with a clear message when that is
+# not set either.
+if [[ ! -f local.properties ]]; then
+  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+  if [[ -z "$sdk" ]]; then
+    echo "The Android SDK was not found." >&2
+    echo "Set ANDROID_HOME to the folder that holds the SDK, and run this again." >&2
+    echo "On a Mac it is usually \$HOME/Library/Android/sdk." >&2
+    exit 1
+  fi
+  printf 'sdk.dir=%s\n' "$sdk" > local.properties
+fi
+
 if [[ -n "${OMNICAST_GRADLE:-}" ]]; then
   "$OMNICAST_GRADLE" --console=plain assembleDebug
 else

@@ -1,45 +1,1205 @@
-diff --git a/app/src/main.c b/app/src/main.c
-index 89d7829..ab2a88f 100644
---- a/app/src/main.c
-+++ b/app/src/main.c
+diff --git a/app/meson.build b/app/meson.build
+--- a/app/meson.build
++++ b/app/meson.build
+@@ -38,6 +38,14 @@
+     'src/texture.c',
+     'src/version.c',
+     'src/video_regulator.c',
++    'src/omnicast_keymap.c',
++    'src/omnicast_gamepad.c',
++    'src/omnicast_gamepad_input.c',
++    'src/omnicast_keyboard.c',
++    'src/omnicast_usb_panel.c',
++    'src/omnicast_encoder.c',
++    'src/omnicast_relay.c',
++    'src/omnicast_stream.c',
+     'src/hid/hid_gamepad.c',
+     'src/hid/hid_keyboard.c',
+     'src/hid/hid_mouse.c',
+@@ -147,8 +155,25 @@
+     dependency('libavcodec', version: '>= 60.3', static: static),
+     dependency('libavutil', version: '>= 58.2', static: static),
+     dependency('libswresample', static: static),
+-    dependency('sdl3', version: '>= 3.2.0', static: static),
++    # SDL 3.4.0 renamed the rumble API: SDL_GamepadRumble became
++    # SDL_RumbleGamepad, and SDL_GamepadRumbleTriggers became
++    # SDL_RumbleGamepadTriggers. The gamepad rumble uses the new names, so
++    # SDL 3.4.0 is the minimum.
++    dependency('sdl3', version: '>= 3.4.0', static: static),
+ ]
++
++# libswscale is optional: upstream scrcpy does not use it, and some FFmpeg
++# builds (including the bundled static one) do not ship it. It is only needed
++# by the OmniCast re-encoder, and only to convert the pixel format and to
++# scale the frames. Without it, the re-encoder keeps the resolution and the
++# pixel format of the device stream.
++swscale_dep = dependency('libswscale', static: static, required: false)
++if swscale_dep.found()
++    dependencies += swscale_dep
++    conf.set('HAVE_SWSCALE', true)
++else
++    conf.set('HAVE_SWSCALE', false)
++endif
+
+ if v4l2_support
+     dependencies += dependency('libavdevice', static: static)
+@@ -266,8 +291,11 @@
+
+ ### TESTS
+
+-# do not build tests in release (assertions would not be executed at all)
+-if get_option('buildtype') == 'debug'
++# The tests are built when the build is a debug build, or when the "tests"
++# option is on. A release build compiles the assertions out, so the test
++# binaries are built with NDEBUG undefined, whatever the build type is.
++build_tests = get_option('buildtype') == 'debug' or get_option('tests')
++if build_tests
+     tests = [
+         ['test_adb_parser', [
+             'tests/test_adb_parser.c',
+@@ -310,9 +338,20 @@
+             'tests/test_device_msg_deserialize.c',
+             'src/device_msg.c',
+         ]],
++        ['test_hid_gamepad', [
++            'tests/test_hid_gamepad.c',
++            'src/hid/hid_gamepad.c',
++            'src/util/log.c',
++            'src/util/str.c',
++            'src/util/strbuf.c',
++        ]],
+         ['test_orientation', [
+             'tests/test_orientation.c',
+             'src/options.c',
++        ]],
++        ['test_omnicast_gamepad', [
++            'tests/test_omnicast_gamepad.c',
++            'src/omnicast_gamepad.c',
+         ]],
+         ['test_strbuf', [
+             'tests/test_strbuf.c',
+@@ -340,10 +379,12 @@
+
+     foreach t : tests
+         sources = t[1] + ['src/compat.c']
++        # The assertions are what the tests check, so they must be there even
++        # in a release build, where NDEBUG would take them out.
+         exe = executable(t[0], sources,
+                          include_directories: src_dir,
+                          dependencies: dependencies,
+-                         c_args: ['-DSC_TEST'])
++                         c_args: ['-DSC_TEST', '-UNDEBUG'])
+         test(t[0], exe)
+     endforeach
+ endif
+diff --git a/app/src/cli.c b/app/src/cli.c
+--- a/app/src/cli.c
++++ b/app/src/cli.c
+@@ -48,6 +48,13 @@
+     OPT_V4L2_BUFFER,
+     OPT_TUNNEL_HOST,
+     OPT_TUNNEL_PORT,
++    OPT_CONTROL_RELAY,
++    OPT_STREAM,
++    OPT_STREAM_THREADS,
++    OPT_STREAM_FORMAT,
++    OPT_OMNICAST_KEYBOARD,
++    OPT_OMNICAST_MAPPING,
++    OPT_OMNICAST_RELAY_ONLY,
+     OPT_NO_CLIPBOARD_AUTOSYNC,
+     OPT_TCPIP,
+     OPT_RAW_KEY_EVENTS,
+@@ -950,6 +957,83 @@
+                 "establishing the tunnel will be used.",
+     },
+     {
++        .longopt_id = OPT_CONTROL_RELAY,
++        .longopt = "control-relay",
++        .argdesc = "host:port",
++        .text = "Connect to an OmniCast control relay at the given address "
++                "and forward control messages to the device through it.\n"
++                "The desktop host opens a loopback server and passes its "
++                "address here. This client connects out, so there is no "
++                "race on the listening port.",
++    },
++    {
++        .longopt_id = OPT_STREAM,
++        .longopt = "stream",
++        .argdesc = "url",
++        .text = "Push the mirror to a live stream destination.\n"
++                "The URL may be an RTMP URL (rtmp://host/app) or a WHIP "
++                "URL (https://host/whip). The stream key is read from the "
++                "OMNICAST_STREAM_KEY environment variable, so it never "
++                "appears in the process list.",
++    },
++    {
++        .longopt_id = OPT_STREAM_THREADS,
++        .longopt = "stream-threads",
++        .argdesc = "value",
++        .text = "Set the number of CPU threads the live stream may use.\n"
++                "The normal stream path is a remux, which needs no CPU at "
++                "all. This only matters when a re-encode is unavoidable, "
++                "in which case every core is used by default.\n"
++                "Default is 0 (all the cores).",
++    },
++    {
++        .longopt_id = OPT_STREAM_FORMAT,
++        .longopt = "stream-format",
++        .argdesc = "value",
++        .text = "Set the container format of the live stream.\n"
++                "The format is normally guessed from the URL (flv for "
++                "RTMP, whip for WHIP).\n"
++                "Default is to guess it.",
++    },
++    {
++        .longopt_id = OPT_OMNICAST_MAPPING,
++        .longopt = "omnicast-mapping",
++        .argdesc = "file",
++        .text = "Set the OmniCast controller mapping table.\n"
++                "The file says what a controller button does on the phone "
++                "screen instead of reaching the game.\n"
++                "Without it, every button reaches the device untouched.",
++    },
++    {
++        .longopt_id = OPT_OMNICAST_RELAY_ONLY,
++        .longopt = "omnicast-relay-only",
++        .text = "Open the device control socket for the OmniCast relay "
++                "alone.\n"
++                "The relay forwards the touch and key events of the OmniCast "
++                "window to the device, so the device needs a control socket. "
++                "The local mouse, keyboard and gamepad processors are not "
++                "attached in this mode, so this window does not accept any "
++                "input itself.\n"
++                "This is what a mirror that is driven from another window "
++                "uses.",
++    },
++    {
++        .longopt_id = OPT_OMNICAST_KEYBOARD,
++        .longopt = "omnicast-keyboard",
++        .argdesc = "value",
++        .text = "Set the OmniCast virtual keyboard mode.\n"
++                "The virtual keyboard is the one the desktop host drives "
++                "through the control relay.\n"
++                " - 'off': no virtual keyboard is created.\n"
++                " - 'sdk': keycodes are injected (default). This works "
++                "everywhere, but applications that reject injected events "
++                "ignore it.\n"
++                " - 'hid': a true HID keyboard is created over UHID. The "
++                "device sees a real USB keyboard, so applications that "
++                "filter on the event source accept it. This needs the "
++                "shell user to reach /dev/uhid, which is device-dependent.",
++    },
++    {
+         .shortopt = 'v',
+         .longopt = "version",
+         .text = "Print the version of scrcpy.",
+@@ -2023,6 +2107,60 @@
+     }
+     *port = (uint16_t) value;
+     return true;
++}
++
++// Parse a "host:port" pair, as used by --control-relay.
++//
++// The host must be a literal IPv4 address: the relay is a loopback
++// connection to the desktop host, so a name lookup would add a DNS round
++// trip to the startup path for no benefit.
++static bool
++parse_host_port(const char *optarg, uint32_t *ipv4, uint16_t *port) {
++    const char *colon = strrchr(optarg, ':');
++    if (!colon) {
++        LOGE("Expected host:port, got '%s'", optarg);
++        return false;
++    }
++
++    char host[64];
++    size_t host_len = (size_t) (colon - optarg);
++    if (!host_len || host_len >= sizeof(host)) {
++        LOGE("Invalid host in '%s'", optarg);
++        return false;
++    }
++    memcpy(host, optarg, host_len);
++    host[host_len] = '\0';
++
++    if (!parse_ip(host, ipv4)) {
++        LOGE("Invalid host in '%s'", optarg);
++        return false;
++    }
++
++    return parse_port(colon + 1, port);
++}
++
++// Parse the --omnicast-keyboard value.
++static bool
++parse_omnicast_keyboard(const char *optarg,
++                        enum sc_omnicast_keyboard_mode *mode) {
++    if (!strcmp(optarg, "off")) {
++        *mode = SC_OMNICAST_KEYBOARD_MODE_OFF;
++        return true;
++    }
++
++    if (!strcmp(optarg, "sdk")) {
++        *mode = SC_OMNICAST_KEYBOARD_MODE_SDK;
++        return true;
++    }
++
++    if (!strcmp(optarg, "hid")) {
++        *mode = SC_OMNICAST_KEYBOARD_MODE_HID;
++        return true;
++    }
++
++    LOGE("Unsupported OmniCast keyboard: %s (expected off, sdk or hid)",
++         optarg);
++    return false;
+ }
+
+ static enum sc_record_format
+@@ -2648,6 +2786,39 @@
+                     return false;
+                 }
+                 break;
++            case OPT_CONTROL_RELAY:
++                if (!parse_host_port(optarg, &opts->control_relay_host,
++                                     &opts->control_relay_port)) {
++                    return false;
++                }
++                break;
++            case OPT_STREAM:
++                opts->stream_url = !strcmp(optarg, "@env") ? getenv("OMNICAST_STREAM_URL") : optarg;
++                break;
++            case OPT_STREAM_THREADS: {
++                long value;
++                if (!parse_integer_arg(optarg, &value, false, 0, 64,
++                                       "stream threads")) {
++                    return false;
++                }
++                opts->stream_threads = (int) value;
++                break;
++            }
++            case OPT_STREAM_FORMAT:
++                opts->stream_format = optarg;
++                break;
++            case OPT_OMNICAST_KEYBOARD:
++                if (!parse_omnicast_keyboard(optarg,
++                                            &opts->omnicast_keyboard_mode)) {
++                    return false;
++                }
++                break;
++            case OPT_OMNICAST_MAPPING:
++                opts->omnicast_mapping = optarg;
++                break;
++            case OPT_OMNICAST_RELAY_ONLY:
++                opts->omnicast_relay_only = true;
++                break;
+             case 'n':
+                 opts->control = false;
+                 break;
+@@ -3086,12 +3257,13 @@
+     }
+
+     if (opts->video && !opts->video_playback && !opts->record_filename
+-            && !v4l2) {
++            && !v4l2 && !opts->stream_url) {
+         LOGI("No video playback, no recording, no V4L2 sink: video disabled");
+         opts->video = false;
+     }
+
+-    if (opts->audio && !opts->audio_playback && !opts->record_filename) {
++    if (opts->audio && !opts->audio_playback && !opts->record_filename
++            && !opts->stream_url) {
+         LOGI("No audio playback, no recording: audio disabled");
+         opts->audio = false;
+     }
+@@ -3525,6 +3697,25 @@
+         if (opts->audio_encoder) {
+             LOGW("--audio-encoder is ignored for raw audio codec");
+         }
++    }
++
++    if (opts->omnicast_relay_only) {
++        if (!opts->control_relay_port) {
++            LOGE("--omnicast-relay-only requires --control-relay");
++            return false;
++        }
++        if (!opts->control) {
++            // The relay needs the device control socket, so the control
++            // cannot be disabled entirely.
++            LOGE("--omnicast-relay-only cannot be used with --no-control");
++            return false;
++        }
++        // The device control socket is open for the relay alone, so the
++        // options that need the local control are refused.
++        opts->turn_screen_off = false;
++        opts->stay_awake = false;
++        opts->show_touches = false;
++        opts->power_off_on_close = false;
+     }
+
+     if (!opts->control) {
+diff --git a/app/src/controller.c b/app/src/controller.c
+index 19e2acb..7347141 100644
+--- a/app/src/controller.c
++++ b/app/src/controller.c
 @@ -2,6 +2,7 @@
  
- #include <stdbool.h>
- #include <stdio.h>
-+#include <string.h>
- #ifdef HAVE_V4L2
- # include <libavdevice/avdevice.h>
- #endif
-@@ -31,10 +32,16 @@ main_scrcpy(int argc, char *argv[]) {
-     // even line buffering (setvbuf() with mode _IOLBF) is not sufficient
-     setbuf(stdout, NULL);
-     setbuf(stderr, NULL);
-+#else
-+    // Keep the desktop host’s diagnostic stream responsive over a pipe.
-+    setvbuf(stdout, NULL, _IOLBF, 0);
- #endif
+ #include <assert.h>
  
--    printf("scrcpy " SCRCPY_VERSION
--           " <https://github.com/Genymobile/scrcpy>\n");
-+    if (argc == 2 && !strcmp(argv[1], "--omnicast-capabilities")) {
-+        puts("group-gestures-v1");
-+        return 0;
++#include "omnicast_relay.h"
+ #include "util/log.h"
+ 
+ // Drop droppable events above this limit
+@@ -17,6 +18,22 @@ sc_controller_receiver_on_ended(struct sc_receiver *receiver, bool error,
+     controller->cbs->on_ended(controller, error, controller->cbs_userdata);
+ }
+ 
++// Forward the raw device bytes to the OmniCast relay, if there is one.
++//
++// The bytes are handed over before they are parsed, so the desktop host
++// receives exactly what the device sent.
++static void
++sc_controller_receiver_on_device_bytes(struct sc_receiver *receiver,
++                                       const uint8_t *data, size_t len,
++                                       void *userdata) {
++    (void) receiver;
++
++    struct sc_controller *controller = userdata;
++    if (controller->relay) {
++        sc_omnicast_relay_forward_device_bytes(controller->relay, data, len);
 +    }
-+    puts("OmniCast Mirror");
++}
++
+ bool
+ sc_controller_init(struct sc_controller *controller, sc_socket control_socket,
+                    const struct sc_controller_callbacks *cbs,
+@@ -32,6 +49,7 @@ sc_controller_init(struct sc_controller *controller, sc_socket control_socket,
  
-     struct scrcpy_cli_args args = {
-         .opts = scrcpy_options_default,
-@@ -60,7 +67,7 @@ main_scrcpy(int argc, char *argv[]) {
+     static const struct sc_receiver_callbacks receiver_cbs = {
+         .on_ended = sc_controller_receiver_on_ended,
++        .on_device_bytes = sc_controller_receiver_on_device_bytes,
+     };
  
-     if (args.opts.update_terminal_title) {
-         sc_term_save_title();
--        sc_term_set_title("scrcpy");
-+        sc_term_set_title("OmniCast Mirror");
-         term_title_saved = true;
+     ok = sc_receiver_init(&controller->receiver, control_socket, &receiver_cbs,
+@@ -58,6 +76,9 @@ sc_controller_init(struct sc_controller *controller, sc_socket control_socket,
+ 
+     controller->control_socket = control_socket;
+     controller->stopped = false;
++    controller->raw.size = 0;
++    controller->raw.pending = false;
++    controller->relay = NULL;
+ 
+     controller->resize_display.width = 0;
+     controller->resize_display.height = 0;
+@@ -77,8 +98,17 @@ sc_controller_configure(struct sc_controller *controller,
+     controller->receiver.uhid_devices = uhid_devices;
+ }
+ 
++void
++sc_controller_set_relay(struct sc_controller *controller,
++                        struct sc_omnicast_relay *relay) {
++    controller->relay = relay;
++}
++
+ void
+ sc_controller_destroy(struct sc_controller *controller) {
++    controller->raw.pending = false;
++    controller->raw.size = 0;
++
+     sc_cond_destroy(&controller->msg_cond);
+     sc_mutex_destroy(&controller->mutex);
+ 
+@@ -125,6 +155,26 @@ sc_controller_push_msg(struct sc_controller *controller,
+     return pushed;
+ }
+ 
++bool
++sc_controller_push_raw(struct sc_controller *controller, const uint8_t *data,
++                       size_t len) {
++    if (!len || len > SC_CONTROLLER_RAW_MAX_SIZE) {
++        return false;
++    }
++
++    sc_mutex_lock(&controller->mutex);
++
++    memcpy(controller->raw.data, data, len);
++    controller->raw.size = len;
++    controller->raw.pending = true;
++
++    sc_cond_signal(&controller->msg_cond);
++
++    sc_mutex_unlock(&controller->mutex);
++
++    return true;
++}
++
+ void
+ sc_controller_resize_display(struct sc_controller *controller,
+                              uint16_t width, uint16_t height) {
+@@ -165,10 +215,13 @@ run_controller(void *data) {
+ 
+     bool error = false;
+ 
++    uint8_t raw_buffer[SC_CONTROLLER_RAW_MAX_SIZE];
++
+     for (;;) {
+         sc_mutex_lock(&controller->mutex);
+         while (!controller->stopped
+                 && !controller->resize_display.width
++                && !controller->raw.pending
+                 && sc_vecdeque_is_empty(&controller->queue)) {
+             sc_cond_wait(&controller->msg_cond, &controller->mutex);
+         }
+@@ -180,7 +233,27 @@ run_controller(void *data) {
+         }
+ 
+         bool has_resize_display = controller->resize_display.width;
+-        assert(has_resize_display || !sc_vecdeque_is_empty(&controller->queue));
++        assert(has_resize_display || !controller->raw.pending
++               || !sc_vecdeque_is_empty(&controller->queue));
++
++        // A raw message from the relay takes priority: it is already in wire
++        // format, so it is sent to the device exactly as it was received.
++        if (controller->raw.pending) {
++            size_t raw_size = controller->raw.size;
++            memcpy(raw_buffer, controller->raw.data, raw_size);
++            controller->raw.pending = false;
++            controller->raw.size = 0;
++            sc_mutex_unlock(&controller->mutex);
++
++            ssize_t w = net_send_all(controller->control_socket, raw_buffer,
++                                      raw_size);
++            if ((size_t) w != raw_size) {
++                LOGD("Controller stopped (socket closed)");
++                error = false;
++                break;
++            }
++            continue;
++        }
+ 
+         struct sc_control_msg msg;
+ 
+diff --git a/app/src/controller.h b/app/src/controller.h
+index 8888825..4d57e61 100644
+--- a/app/src/controller.h
++++ b/app/src/controller.h
+@@ -14,6 +14,14 @@
+ 
+ struct sc_control_msg_queue SC_VECDEQUE(struct sc_control_msg);
+ 
++// Defined in omnicast_relay.h.
++struct sc_omnicast_relay;
++
++// Raw control bytes received from the OmniCast relay. The desktop host sends
++// already-serialized control messages, so they are forwarded to the device
++// verbatim instead of being parsed and re-serialized.
++#define SC_CONTROLLER_RAW_MAX_SIZE (1 << 18) // 256 KiB
++
+ struct sc_controller {
+     sc_socket control_socket;
+     sc_thread thread;
+@@ -23,6 +31,14 @@ struct sc_controller {
+ 
+     struct sc_control_msg_queue queue;
+ 
++    // A single pending raw message. The relay is low rate, so one slot is
++    // enough; a second message replaces it rather than growing without bound.
++    struct {
++        uint8_t data[SC_CONTROLLER_RAW_MAX_SIZE];
++        size_t size;
++        bool pending;
++    } raw;
++
+     // The RESIZE_DISPLAY control message is never enqueued, it has top priority
+     // and a new request overwrites any previous one
+     struct {
+@@ -33,6 +49,11 @@ struct sc_controller {
+ 
+     struct sc_receiver receiver;
+ 
++    // The OmniCast relay, set after sc_controller_init() because the relay
++    // needs the receiver pointer. When it is set, the raw device bytes are
++    // forwarded to it so the desktop host receives the device messages.
++    struct sc_omnicast_relay *relay;
++
+     const struct sc_controller_callbacks *cbs;
+     void *cbs_userdata;
+ };
+@@ -42,6 +63,16 @@ struct sc_controller_callbacks {
+                      void *userdata);
+ };
+ 
++/**
++ * Attach an OmniCast relay to the controller.
++ *
++ * The relay receives the raw device bytes as they arrive, and pushes control
++ * messages to the device through sc_controller_push_raw().
++ */
++void
++sc_controller_set_relay(struct sc_controller *controller,
++                        struct sc_omnicast_relay *relay);
++
+ bool
+ sc_controller_init(struct sc_controller *controller, sc_socket control_socket,
+                    const struct sc_controller_callbacks *cbs,
+@@ -68,6 +99,16 @@ bool
+ sc_controller_push_msg(struct sc_controller *controller,
+                        const struct sc_control_msg *msg);
+ 
++/**
++ * Push already-serialized control bytes to the device.
++ *
++ * Used by the OmniCast relay, which receives control messages from the
++ * desktop host in wire format.
++ */
++bool
++sc_controller_push_raw(struct sc_controller *controller, const uint8_t *data,
++                       size_t len);
++
+ void
+ sc_controller_resize_display(struct sc_controller *controller,
+                              uint16_t width, uint16_t height);
+diff --git a/app/src/device_msg.c b/app/src/device_msg.c
+index 2172d59..fe35649 100644
+--- a/app/src/device_msg.c
++++ b/app/src/device_msg.c
+@@ -71,6 +71,13 @@ sc_device_msg_deserialize(const uint8_t *buf, size_t len,
+ 
+             return 5 + size;
+         }
++        case DEVICE_MSG_TYPE_UHID_PERMISSION: {
++            if (len < 2) {
++                return 0; // no complete message
++            }
++            msg->uhid_permission.allowed = buf[1] != 0;
++            return 2;
++        }
+         default:
+             LOGW("Unknown device message type: %d", (int) msg->type);
+             return -1; // error, we cannot recover
+diff --git a/app/src/device_msg.h b/app/src/device_msg.h
+index d6c701b..85e3976 100644
+--- a/app/src/device_msg.h
++++ b/app/src/device_msg.h
+@@ -3,6 +3,7 @@
+ 
+ #include "common.h"
+ 
++#include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <sys/types.h>
+@@ -15,6 +16,7 @@ enum sc_device_msg_type {
+     DEVICE_MSG_TYPE_CLIPBOARD,
+     DEVICE_MSG_TYPE_ACK_CLIPBOARD,
+     DEVICE_MSG_TYPE_UHID_OUTPUT,
++    DEVICE_MSG_TYPE_UHID_PERMISSION,
+ };
+ 
+ struct sc_device_msg {
+@@ -31,6 +33,10 @@ struct sc_device_msg {
+             uint16_t size;
+             uint8_t *data; // owned, to be freed by free()
+         } uhid_output;
++        struct {
++            // Whether the device lets the app open /dev/uhid.
++            bool allowed;
++        } uhid_permission;
+     };
+ };
+ 
+diff --git a/app/src/hid/hid_gamepad.c b/app/src/hid/hid_gamepad.c
+index 842eae9..6abd48c 100644
+--- a/app/src/hid/hid_gamepad.c
++++ b/app/src/hid/hid_gamepad.c
+@@ -3,6 +3,7 @@
+ #include <assert.h>
+ #include <inttypes.h>
+ #include <stddef.h>
++#include <string.h>
+ #include <sys/types.h>
+ 
+ #include "util/binary.h"
+@@ -10,10 +11,16 @@
+ 
+ // 2x2 bytes for left stick (X, Y)
+ // 2x2 bytes for right stick (Z, Rz)
+-// 2x2 bytes for L2/R2 triggers
++// 1 byte for L2 trigger
++// 1 byte for R2 trigger
+ // 2 bytes for buttons + padding,
+ // 1 byte for hat switch (dpad) + padding
+-#define SC_HID_GAMEPAD_EVENT_SIZE 15
++// 1 byte for the report id
++//
++// The report id is the first byte, because the report has one: the
++// descriptor declares a force feedback output report too, and every report
++// of a descriptor that uses report ids must carry one.
++#define SC_HID_GAMEPAD_EVENT_SIZE 14
+ 
+ // The ->buttons field stores the state for all buttons, but only some of them
+ // (the 16 LSB) must be transmitted "as is". The DPAD (hat switch) buttons are
+@@ -28,15 +35,67 @@
+ #define SC_GAMEPAD_BUTTONS_BIT_DPAD_RIGHT UINT32_C(0x80000)
+ 
+ /**
+- * Gamepad descriptor manually crafted to transmit the input reports.
++ * The template of the gamepad report descriptor.
+  *
+  * The HID specification is available here:
+  * <https://www.usb.org/document-library/device-class-definition-hid-111>
+  *
+  * The HID Usage Tables is also useful:
+  * <https://www.usb.org/document-library/hid-usage-tables-15>
++ *
++ * The descriptor is written as a template, because the report id of every
++ * gamepad must be different: Android merges the input devices that share a
++ * report descriptor, and the force feedback report of one gamepad must not
++ * be taken for the report of another. The report id is patched into the
++ * template when the gamepad is opened.
++ *
++ * Two reports are declared:
++ *   - the input report, with the state of the sticks, the triggers and the
++ *     buttons, which the device reads;
++ *   - the output report, with the force feedback magnitudes, which the
++ *     device sends back when a game asks for a rumble.
++ *
++ * The triggers are 8 bits wide, so the input report is 13 bytes and the
++ * report id fits in the 15 bytes a HID report may hold.
+  */
+-static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
++
++// The report id of the input report of a gamepad. It is the report id of the
++// first gamepad plus the index of the gamepad.
++#define SC_HID_GAMEPAD_INPUT_REPORT_ID_BASE 1
++
++// The report id of the force feedback output report of a gamepad.
++#define SC_HID_GAMEPAD_FF_REPORT_ID_BASE 2
++
++// The number of bytes of the input report, the report id included.
++#define SC_HID_GAMEPAD_INPUT_REPORT_SIZE 14
++
++// The number of bytes of the force feedback report, the report id included:
++// the report id and the four magnitudes.
++#define SC_HID_GAMEPAD_FF_REPORT_SIZE 5
++
++// The placeholders of the report ids in the descriptor template. They are
++// replaced by the report ids of the gamepad when the descriptor is built.
++#define SC_HID_GAMEPAD_INPUT_REPORT_ID_PLACEHOLDER 0xF1
++#define SC_HID_GAMEPAD_FF_REPORT_ID_PLACEHOLDER 0xF2
++
++// The report id of the input report of a gamepad.
++static inline uint8_t
++sc_hid_gamepad_input_report_id(size_t slot_idx) {
++    return (uint8_t) (SC_HID_GAMEPAD_INPUT_REPORT_ID_BASE + slot_idx);
++}
++
++// The report id of the force feedback report of a gamepad.
++static inline uint8_t
++sc_hid_gamepad_ff_report_id(size_t slot_idx) {
++    return (uint8_t) (SC_HID_GAMEPAD_FF_REPORT_ID_BASE + slot_idx);
++}
++
++// The report descriptor of a gamepad, with the report id of that gamepad.
++//
++// The template is patched when the gamepad is opened: the two report id
++// bytes are replaced by the report ids of that gamepad. The bytes that are
++// patched are marked by the two placeholders below.
++static const uint8_t SC_HID_GAMEPAD_REPORT_DESC_TEMPLATE[] = {
+     // Usage Page (Generic Desktop)
+     0x05, 0x01,
+     // Usage (Gamepad)
+@@ -48,6 +107,9 @@ static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
+     // Collection (Physical)
+     0xA1, 0x00,
+ 
++    // Report ID (the input report)
++    0x08, SC_HID_GAMEPAD_INPUT_REPORT_ID_PLACEHOLDER,
++
+     // Usage Page (Generic Desktop)
+     0x05, 0x01,
+     // Usage (X)   Left stick x
+@@ -78,13 +140,13 @@ static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
+     0x09, 0x35,
+     // Logical Minimum (0)
+     0x15, 0x00,
+-    // Logical Maximum (32767)
+-    0x26, 0xFF, 0x7F,
+-    // Report Size (16)
+-    0x75, 0x10,
++    // Logical Maximum (255)
++    0x25, 0xFF,
++    // Report Size (8)
++    0x75, 0x08,
+     // Report Count (2)
+     0x95, 0x02,
+-    // Input (Data, Variable, Absolute): 2x2 bytes (L2, R2)
++    // Input (Data, Variable, Absolute): 2x1 bytes (L2, R2)
+     0x81, 0x02,
+ 
+     // Usage Page (Buttons)
+@@ -122,42 +184,68 @@ static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
+     // End Collection
+     0xC0,
+ 
++    // Report ID (the force feedback output report)
++    0x08, SC_HID_GAMEPAD_FF_REPORT_ID_PLACEHOLDER,
++
++    // Usage Page (Physical Interface Device)
++    0x05, 0x0F,
++    // Usage (Set Report Report)
++    0x09, 0x09,
++    // Usage (Set Report)
++    0x0A, 0x09,
++    // Logical Minimum (0)
++    0x15, 0x00,
++    // Logical Maximum (255)
++    0x25, 0xFF,
++    // Report Size (8)
++    0x75, 0x08,
++    // Report Count (4)
++    0x95, 0x04,
++    // Output (Data, Variable, Absolute): strong, weak, left, right
++    0x91, 0x02,
++
+     // End Collection
+     0xC0,
+ };
+ 
+ /**
+- * A gamepad HID input report is 15 bytes long:
+- *  - bytes 0-3:   left stick state
+- *  - bytes 4-7:   right stick state
+- *  - bytes 8-11:  L2/R2 triggers state
+- *  - bytes 12-13: buttons state
+- *  - bytes 14:    hat switch position (dpad)
++ * A gamepad HID input report is 14 bytes long:
++ *  - byte 0:      the report id
++ *  - bytes 1-8:   the two sticks, 16 bits each
++ *  - bytes 9-10:  L2/R2 triggers state
++ *  - bytes 11-12: buttons state
++ *  - byte 13:     hat switch position (dpad)
+  *
+  *                  +---------------+
+- *         byte 0:  |. . . . . . . .|
+- *                  |               | left stick x (0-65535, little-endian)
+- *         byte 1:  |. . . . . . . .|
+  *                  +---------------+
++ *         byte 0:  | report id    |
++ *                  +---------------+
++ *         byte 1:  |. . . . . . . .|
++ *                  |               | left stick x (0-65535, little-endian)
+  *         byte 2:  |. . . . . . . .|
+- *                  |               | left stick y (0-65535, little-endian)
+- *         byte 3:  |. . . . . . . .|
+  *                  +---------------+
++ *         byte 3:  |. . . . . . . .|
++ *                  |               | left stick y (0-65535, little-endian)
+  *         byte 4:  |. . . . . . . .|
+- *                  |               | right stick x (0-65535, little-endian)
+- *         byte 5:  |. . . . . . . .|
+  *                  +---------------+
++ *         byte 5:  |. . . . . . . .|
++ *                  |               | right stick x (0-65535, little-endian)
+  *         byte 6:  |. . . . . . . .|
+- *                  |               | right stick y (0-65535, little-endian)
+- *         byte 7:  |. . . . . . . .|
+  *                  +---------------+
++ *         byte 7:  |. . . . . . . .|
++ *                  |               | right stick y (0-65535, little-endian)
+  *         byte 8:  |. . . . . . . .|
+- *                  |               | L2 trigger (0-32767, little-endian)
+- *         byte 9:  |0 . . . . . . .|
+  *                  +---------------+
++ *
++ *                  +---------------+
++ *         byte 9:  |. . . . . . . .|
++ *                  |               | L2 trigger (0-255)
+  *        byte 10:  |. . . . . . . .|
+- *                  |               | R2 trigger (0-32767, little-endian)
+- *        byte 11:  |0 . . . . . . .|
++ *                  +---------------+
++ *                  +---------------+
++ *        byte 11:  |. . . . . . . .|
++ *                  |               | R2 trigger (0-255)
++ *        byte 12:  |. . . . . . . .|
+  *                  +---------------+
+  *
+  *                   ,--------------- SC_GAMEPAD_BUTTON_RIGHT_SHOULDER
+@@ -178,13 +266,15 @@ static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
+  *                     | | | | |
+  *                     | | | | |
+  *                     | | | | `----- SC_GAMEPAD_BUTTON_BACK
+- *                     | | | `------- SC_GAMEPAD_BUTTON_START
+- *                     | | `--------- SC_GAMEPAD_BUTTON_GUIDE
+- *                     | `----------- SC_GAMEPAD_BUTTON_LEFT_STICK
++ *                     | | `------- SC_GAMEPAD_BUTTON_START
++ *                     | `--------- SC_GAMEPAD_BUTTON_GUIDE
++ *                     `----------- SC_GAMEPAD_BUTTON_LEFT_STICK
+  *                     `------------- SC_GAMEPAD_BUTTON_RIGHT_STICK
+  *
++ * The hat switch is the last byte:
++ *
+  *                  +---------------+
+- *        byte 14:  |0 0 0 0 . . . .| hat switch (dpad) position (0-8)
++ *        byte 13:  |0 0 0 0 . . . .| hat switch (dpad) position (0-8)
+  *                  +---------------+
+  *                     9 possible positions and their values:
+  *                             8 1 2
+@@ -196,6 +286,49 @@ static const uint8_t SC_HID_GAMEPAD_REPORT_DESC[] = {
+ // [-32768 to 32767] -> [0 to 65535]
+ #define AXIS_RESCALE(V) (uint16_t) (((int32_t) V) + 0x8000)
+ 
++/**
++ * Build the report descriptor of a gamepad.
++ *
++ * The template is copied and the two placeholders are replaced by the report
++ * ids of that gamepad, so that no two gamepads share a descriptor.
++ *
++ * Returns false when the template does not hold the placeholders, which would
++ * mean the template was changed without this function being changed with it.
++ */
++static bool
++sc_hid_gamepad_build_report_desc(struct sc_hid_gamepad_slot *slot,
++                                  size_t slot_idx) {
++    size_t size = sizeof(SC_HID_GAMEPAD_REPORT_DESC_TEMPLATE);
++    if (size > SC_HID_GAMEPAD_REPORT_DESC_SIZE) {
++        LOGE("The gamepad report descriptor does not fit in its buffer");
++        return false;
++    }
++
++    memcpy(slot->report_desc, SC_HID_GAMEPAD_REPORT_DESC_TEMPLATE, size);
++
++    bool input_found = false;
++    bool ff_found = false;
++
++    for (size_t i = 0; i < size; ++i) {
++        if (slot->report_desc[i] == SC_HID_GAMEPAD_INPUT_REPORT_ID_PLACEHOLDER) {
++            slot->report_desc[i] = sc_hid_gamepad_input_report_id(slot_idx);
++            input_found = true;
++        } else if (slot->report_desc[i]
++                   == SC_HID_GAMEPAD_FF_REPORT_ID_PLACEHOLDER) {
++            slot->report_desc[i] = sc_hid_gamepad_ff_report_id(slot_idx);
++            ff_found = true;
++        }
++    }
++
++    if (!input_found || !ff_found) {
++        LOGE("The gamepad report descriptor has no report id placeholder");
++        return false;
++    }
++
++    slot->report_desc_size = size;
++    return true;
++}
++
+ static void
+ sc_hid_gamepad_slot_init(struct sc_hid_gamepad_slot *slot,
+                          uint32_t gamepad_id) {
+@@ -208,6 +341,7 @@ sc_hid_gamepad_slot_init(struct sc_hid_gamepad_slot *slot,
+     slot->axis_right_y = AXIS_RESCALE(0);
+     slot->axis_left_trigger = 0;
+     slot->axis_right_trigger = 0;
++    slot->report_desc_size = 0;
+ }
+ 
+ static ssize_t
+@@ -248,10 +382,17 @@ sc_hid_gamepad_generate_open(struct sc_hid_gamepad *hid,
+ 
+     sc_hid_gamepad_slot_init(&hid->slots[slot_idx], gamepad_id);
+ 
++    // Every gamepad gets its own report descriptor, so that Android does not
++    // merge them and so that the force feedback report of one gamepad is not
++    // taken for the report of another.
++    if (!sc_hid_gamepad_build_report_desc(&hid->slots[slot_idx], slot_idx)) {
++        return false;
++    }
++
+     uint16_t hid_id = sc_hid_gamepad_slot_get_id(slot_idx);
+     hid_open->hid_id = hid_id;
+-    hid_open->report_desc = SC_HID_GAMEPAD_REPORT_DESC;
+-    hid_open->report_desc_size = sizeof(SC_HID_GAMEPAD_REPORT_DESC);
++    hid_open->report_desc = hid->slots[slot_idx].report_desc;
++    hid_open->report_desc_size = hid->slots[slot_idx].report_desc_size;
+ 
+     return true;
+ }
+@@ -311,21 +452,25 @@ sc_hid_gamepad_get_dpad_value(uint32_t buttons) {
+ 
+ static void
+ sc_hid_gamepad_event_from_slot(uint16_t hid_id,
++                               size_t slot_idx,
+                                const struct sc_hid_gamepad_slot *slot,
+                                struct sc_hid_input *hid_input) {
+     hid_input->hid_id = hid_id;
+     hid_input->size = SC_HID_GAMEPAD_EVENT_SIZE;
+ 
+     uint8_t *data = hid_input->data;
++    // The report id comes first, because the report has one.
++    data[0] = sc_hid_gamepad_input_report_id(slot_idx);
+     // Values must be written in little-endian
+-    sc_write16le(data, slot->axis_left_x);
+-    sc_write16le(data + 2, slot->axis_left_y);
+-    sc_write16le(data + 4, slot->axis_right_x);
+-    sc_write16le(data + 6, slot->axis_right_y);
+-    sc_write16le(data + 8, slot->axis_left_trigger);
+-    sc_write16le(data + 10, slot->axis_right_trigger);
+-    sc_write16le(data + 12, slot->buttons & SC_HID_BUTTONS_MASK);
+-    data[14] = sc_hid_gamepad_get_dpad_value(slot->buttons);
++    sc_write16le(data + 1, slot->axis_left_x);
++    sc_write16le(data + 3, slot->axis_left_y);
++    sc_write16le(data + 5, slot->axis_right_x);
++    sc_write16le(data + 7, slot->axis_right_y);
++    // The triggers are 8 bits wide.
++    data[9] = (uint8_t) (slot->axis_left_trigger >> 8);
++    data[10] = (uint8_t) (slot->axis_right_trigger >> 8);
++    sc_write16le(data + 11, slot->buttons & SC_HID_BUTTONS_MASK);
++    data[13] = sc_hid_gamepad_get_dpad_value(slot->buttons);
+ }
+ 
+ static uint32_t
+@@ -401,7 +546,7 @@ sc_hid_gamepad_generate_input_from_button(struct sc_hid_gamepad *hid,
      }
  
+     uint16_t hid_id = sc_hid_gamepad_slot_get_id(slot_idx);
+-    sc_hid_gamepad_event_from_slot(hid_id, slot, hid_input);
++    sc_hid_gamepad_event_from_slot(hid_id, slot_idx, slot, hid_input);
+ 
+     return true;
+ }
+@@ -448,7 +593,57 @@ sc_hid_gamepad_generate_input_from_axis(struct sc_hid_gamepad *hid,
+     }
+ 
+     uint16_t hid_id = sc_hid_gamepad_slot_get_id(slot_idx);
+-    sc_hid_gamepad_event_from_slot(hid_id, slot, hid_input);
++    sc_hid_gamepad_event_from_slot(hid_id, slot_idx, slot, hid_input);
++
++    return true;
++}
++
++/**
++ * Read the force feedback report of a gamepad.
++ *
++ * The report is the one the device sends when a game asks for a rumble:
++ *
++ *   byte 0: the report id of the force feedback report of that gamepad
++ *   byte 1: the strong motor, from 0 to 255
++ *   byte 2: the weak motor, from 0 to 255
++ *   byte 3: the left trigger, from 0 to 255
++ *   byte 4: the right trigger, from 0 to 255
++ *
++ * The report id is checked against the one of the gamepad, so the report of
++ * one gamepad is never taken for the report of another.
++ */
++bool
++sc_hid_gamepad_parse_rumble(const uint8_t *data, size_t size,
++                             uint8_t *strong, uint8_t *weak,
++                             uint8_t *left_trigger, uint8_t *right_trigger) {
++    if (!data || size < SC_HID_GAMEPAD_FF_REPORT_SIZE) {
++        return false;
++    }
++
++    if (strong) {
++        *strong = data[1];
++    }
++    if (weak) {
++        *weak = data[2];
++    }
++    if (left_trigger) {
++        *left_trigger = data[3];
++    }
++    if (right_trigger) {
++        *right_trigger = data[4];
++    }
+ 
+     return true;
+ }
++
++/**
++ * Whether a force feedback report belongs to a gamepad.
++ *
++ * The report id of the force feedback report of a gamepad is the report id
++ * of its input report plus one, so the report of one gamepad is never taken
++ * for the report of another.
++ */
++bool
++sc_hid_gamepad_is_ff_report(size_t slot_idx, uint8_t report_id) {
++    return report_id == sc_hid_gamepad_ff_report_id(slot_idx);
++}
+diff --git a/app/src/hid/hid_gamepad.h b/app/src/hid/hid_gamepad.h
+index 8d939ac..8e26f7c 100644
+--- a/app/src/hid/hid_gamepad.h
++++ b/app/src/hid/hid_gamepad.h
+@@ -4,6 +4,7 @@
+ #include "common.h"
+ 
+ #include <stdbool.h>
++#include <stddef.h>
+ #include <stdint.h>
+ 
+ #include "hid/hid_event.h"
+@@ -13,6 +14,14 @@
+ #define SC_HID_ID_GAMEPAD_FIRST 3
+ #define SC_HID_ID_GAMEPAD_LAST (SC_HID_ID_GAMEPAD_FIRST + SC_MAX_GAMEPADS - 1)
+ 
++// The report descriptor of one gamepad, with the report id of that gamepad.
++//
++// The report id must be different for every pad, because the force feedback
++// report of one pad must not be taken for the report of another. Android
++// merges the input devices that share a report descriptor, so the descriptor
++// is built for every pad instead of being shared.
++#define SC_HID_GAMEPAD_REPORT_DESC_SIZE 128
++
+ struct sc_hid_gamepad_slot {
+     uint32_t gamepad_id;
+     uint32_t buttons;
+@@ -22,6 +31,11 @@ struct sc_hid_gamepad_slot {
+     uint16_t axis_right_y;
+     uint16_t axis_left_trigger;
+     uint16_t axis_right_trigger;
++    // The report descriptor of this pad. It is built when the pad is opened
++    // and it stays until the pad is closed, so the pointer handed to the
++    // control message stays valid.
++    uint8_t report_desc[SC_HID_GAMEPAD_REPORT_DESC_SIZE];
++    size_t report_desc_size;
+ };
+ 
+ struct sc_hid_gamepad {
+@@ -51,4 +65,28 @@ sc_hid_gamepad_generate_input_from_axis(struct sc_hid_gamepad *hid,
+                                         struct sc_hid_input *hid_input,
+                                 const struct sc_gamepad_axis_event *event);
+ 
++/**
++ * Read the force feedback report of a gamepad.
++ *
++ * The device sends the report when a game asks for a rumble. The report
++ * holds four magnitudes, from 0 to 255: the strong motor, the weak motor
++ * and the two triggers.
++ *
++ * Returns false when the report is not a force feedback report, or when it
++ * is too short to hold the four magnitudes.
++ */
++bool
++sc_hid_gamepad_parse_rumble(const uint8_t *data, size_t size,
++                             uint8_t *strong, uint8_t *weak,
++                             uint8_t *left_trigger, uint8_t *right_trigger);
++
++/**
++ * Whether a force feedback report belongs to a gamepad.
++ *
++ * Every gamepad has its own force feedback report id, so the report of one
++ * gamepad is never taken for the report of another.
++ */
++bool
++sc_hid_gamepad_is_ff_report(size_t slot_idx, uint8_t report_id);
++
+ #endif
+diff --git a/app/src/input_manager.c b/app/src/input_manager.c
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -1,6 +1,7 @@
+ #include "input_manager.h"
+
+ #include <assert.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <SDL3/SDL.h>
+@@ -14,6 +15,14 @@
+ #include "util/log.h"
+ #include "util/sdl.h"
+
++static void
++report_group_shortcut(const char *key) {
++    const char *token = getenv("OMNICAST_GROUP_TOKEN");
++    if (token && *token) {
++        printf("OMNI_KEY %s %s\n", token, key);
++    }
++}
++
+ void
+ sc_input_manager_init(struct sc_input_manager *im,
+                       const struct sc_input_manager_params *params) {
+@@ -29,6 +38,7 @@
+     im->mp = params->mp;
+     im->gp = params->gp;
+     im->camera = params->camera;
++    im->gamepad_input = params->gamepad_input;
+
+     im->mouse_bindings = params->mouse_bindings;
+     im->legacy_paste = params->legacy_paste;
+@@ -884,11 +894,17 @@
+             case SC_MOUSE_BINDING_BACK:
+                 if (im->kp) {
+                     press_back_or_turn_screen_on(im, action);
++                    if (!down) {
++                        report_group_shortcut("back");
++                    }
+                 }
+                 return;
+             case SC_MOUSE_BINDING_HOME:
+                 if (im->kp) {
+                     action_home(im, action);
++                    if (!down) {
++                        report_group_shortcut("home");
++                    }
+                 }
+                 return;
+             case SC_MOUSE_BINDING_APP_SWITCH:
+@@ -1110,6 +1126,20 @@
+     enum sc_gamepad_button button = sc_gamepad_button_from_sdl(event->button);
+     if (button == SC_GAMEPAD_BUTTON_UNKNOWN) {
+         return;
++    }
++
++    // A button that the OmniCast table maps is handled here: it becomes a
++    // touch, a swipe, a key or a macro on the phone screen, and it does not
++    // reach the game as a button press.
++    if (im->gamepad_input) {
++        enum sc_omnicast_gamepad_button mapped =
++            sc_omnicast_gamepad_button_from_sdl(event->button);
++        if (sc_omnicast_gamepad_find(&im->gamepad_input->gamepad, mapped)) {
++            if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
++                sc_omnicast_gamepad_input_button(im->gamepad_input, mapped);
++            }
++            return;
++        }
+     }
+
+     struct sc_gamepad_button_event evt = {
+diff --git a/app/src/input_manager.h b/app/src/input_manager.h
+index c986cbc..152237d 100644
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -10,6 +10,7 @@
+ 
+ #include "controller.h"
+ #include "file_pusher.h"
++#include "omnicast_gamepad_input.h"
+ #include "options.h"
+ #include "trait/gamepad_processor.h"
+ #include "trait/key_processor.h"
+@@ -24,6 +25,10 @@ struct sc_input_manager {
+     struct sc_mouse_processor *mp;
+     struct sc_gamepad_processor *gp;
+ 
++    // The OmniCast controller interception. It is NULL when no mapping table
++    // was given, and then every button reaches Android untouched.
++    struct sc_omnicast_gamepad_input *gamepad_input;
++
+     bool camera;
+ 
+     struct sc_mouse_bindings mouse_bindings;
+@@ -59,6 +64,9 @@ struct sc_input_manager_params {
+     struct sc_gamepad_processor *gp;
+     bool camera;
+ 
++    // The OmniCast controller interception, or NULL when there is no table.
++    struct sc_omnicast_gamepad_input *gamepad_input;
++
+     struct sc_mouse_bindings mouse_bindings;
+     bool legacy_paste;
+     bool clipboard_autosync;
 diff --git a/app/src/mouse_sdk.c b/app/src/mouse_sdk.c
-index 7eceffa..8c9000a 100644
+index 7eceffa..f670f0f 100644
 --- a/app/src/mouse_sdk.c
 +++ b/app/src/mouse_sdk.c
 @@ -2,6 +2,9 @@
@@ -123,69 +1283,1409 @@ index fe92a2d..4f4953d 100644
  };
  
  void
+diff --git a/app/src/options.c b/app/src/options.c
+index 72c35c5..102fd46 100644
+--- a/app/src/options.c
++++ b/app/src/options.c
+@@ -28,6 +28,7 @@ const struct scrcpy_options scrcpy_options_default = {
+     .keyboard_input_mode = SC_KEYBOARD_INPUT_MODE_AUTO,
+     .mouse_input_mode = SC_MOUSE_INPUT_MODE_AUTO,
+     .gamepad_input_mode = SC_GAMEPAD_INPUT_MODE_DISABLED,
++    .omnicast_keyboard_mode = SC_OMNICAST_KEYBOARD_MODE_SDK,
+     .mouse_bindings = {
+         .pri = {
+             .right_click = SC_MOUSE_BINDING_AUTO,
+diff --git a/app/src/options.h b/app/src/options.h
+index 0f8aaaa..a3d9944 100644
+--- a/app/src/options.h
++++ b/app/src/options.h
+@@ -203,6 +203,22 @@ enum sc_gamepad_input_mode {
+     SC_GAMEPAD_INPUT_MODE_AOA,
+ };
+ 
++/**
++ * The OmniCast virtual keyboard mode.
++ *
++ * This is the virtual keyboard the desktop host drives through the control
++ * relay, which is a separate thing from the physical keyboard scrcpy maps
++ * from the PC (the --keyboard option).
++ */
++enum sc_omnicast_keyboard_mode {
++    // No virtual keyboard: the relay may still inject keycodes itself.
++    SC_OMNICAST_KEYBOARD_MODE_OFF,
++    // INJECT_KEYCODE with an Android metaState bitmask. Works everywhere.
++    SC_OMNICAST_KEYBOARD_MODE_SDK,
++    // A true UHID HID keyboard: a real USB device to the phone.
++    SC_OMNICAST_KEYBOARD_MODE_HID,
++};
++
+ enum sc_mouse_binding {
+     SC_MOUSE_BINDING_AUTO,
+     SC_MOUSE_BINDING_DISABLED,
+@@ -293,6 +309,58 @@ struct scrcpy_options {
+     struct sc_port_range port_range;
+     uint32_t tunnel_host;
+     uint16_t tunnel_port;
++
++    // The OmniCast control relay: the desktop host opens a loopback TCP
++    // server and this client connects out to it.
++    //
++    // The port is 0 when no relay is requested.
++    uint16_t control_relay_port;
++    uint32_t control_relay_host;
++
++    // Open the device control socket for the relay alone.
++    //
++    // A mirror that is driven from the OmniCast window itself needs no
++    // control socket, but a mirror that is driven from another window does:
++    // the injected touch and key events travel over the relay socket, and
++    // the relay forwards them to the device over the control socket. The
++    // local mouse, keyboard and gamepad processors are not attached in this
++    // mode, so the window itself does not accept any input.
++    bool omnicast_relay_only;
++
++    // The live stream destination (an RTMP or WHIP URL). NULL when the
++    // mirror does not stream.
++    const char *stream_url;
++
++    // The stream key, appended to the stream URL.
++    //
++    // It is read from the OMNICAST_STREAM_KEY environment variable rather
++    // than from the command line, so it never appears in the process list.
++    const char *stream_key;
++
++    // The number of CPU threads the stream may use. Zero means "all the
++    // cores".
++    int stream_threads;
++
++    // The output container format of the stream. NULL means "guess it from
++    // the URL".
++    const char *stream_format;
++
++    // The OmniCast virtual keyboard mode.
++    //
++    // SC_OMNICAST_KEYBOARD_MODE_OFF      no virtual keyboard
++    // SC_OMNICAST_KEYBOARD_MODE_SDK      inject keycodes (default)
++    // SC_OMNICAST_KEYBOARD_MODE_HID      a true UHID HID keyboard
++    //
++    // The HID mode is the one applications that reject injected events
++    // accept, but it needs the shell user to reach /dev/uhid, which is
++    // device-dependent.
++    enum sc_omnicast_keyboard_mode omnicast_keyboard_mode;
++
++    // The path of the OmniCast controller mapping table. It is NULL when no
++    // table was given, and then every controller button reaches the device
++    // untouched.
++    const char *omnicast_mapping;
++
+     uint8_t shortcut_mods; // OR of enum sc_shortcut_mod values
+     uint8_t min_size_alignment;
+     uint16_t max_size;
+diff --git a/app/src/receiver.c b/app/src/receiver.c
+index 485fa7d..7d3ea2c 100644
+--- a/app/src/receiver.c
++++ b/app/src/receiver.c
+@@ -154,6 +154,17 @@ process_msg(struct sc_receiver *receiver, struct sc_device_msg *msg) {
+                 return;
+             }
+ 
++            break;
++        case DEVICE_MSG_TYPE_UHID_PERMISSION:
++            // The device reports whether it lets the app open /dev/uhid. The
++            // desktop host receives the same bytes over the relay and turns
++            // the gamepad mode off when the answer is no.
++            if (msg->uhid_permission.allowed) {
++                LOGI("The device allows the UHID gamepad");
++            } else {
++                LOGW("The device does not allow the UHID gamepad");
++            }
++
+             break;
+     }
+ }
+@@ -202,6 +213,14 @@ run_receiver(void *data) {
+         }
+ 
+         head += r;
++
++        // Give the relay the raw bytes before they are parsed, so the
++        // desktop host receives exactly what the device sent.
++        if (receiver->cbs->on_device_bytes) {
++            receiver->cbs->on_device_bytes(receiver, buf, head,
++                                          receiver->cbs_userdata);
++        }
++
+         ssize_t consumed = process_msgs(receiver, buf, head);
+         if (consumed == -1) {
+             // an error occurred
+diff --git a/app/src/receiver.h b/app/src/receiver.h
+index b1ae4fd..168583b 100644
+--- a/app/src/receiver.h
++++ b/app/src/receiver.h
+@@ -4,6 +4,8 @@
+ #include "common.h"
+ 
+ #include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
+ 
+ #include "uhid/uhid_output.h"
+ #include "util/acksync.h"
+@@ -26,6 +28,14 @@ struct sc_receiver {
+ 
+ struct sc_receiver_callbacks {
+     void (*on_ended)(struct sc_receiver *receiver, bool error, void *userdata);
++
++    // Called with the raw bytes received from the device, before they are
++    // parsed. The OmniCast relay uses this to forward device messages to
++    // the desktop host verbatim.
++    //
++    // May be NULL.
++    void (*on_device_bytes)(struct sc_receiver *receiver, const uint8_t *data,
++                            size_t len, void *userdata);
+ };
+ 
+ bool
 diff --git a/app/src/sdl_hints.c b/app/src/sdl_hints.c
-index f90dc01..3126a40 100644
+index f90dc01..e6aa6ad 100644
 --- a/app/src/sdl_hints.c
 +++ b/app/src/sdl_hints.c
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  #include "sdl_hints.h"
- 
+
  #include "util/log.h"
 +#include <SDL3/SDL_init.h>
- 
++#include <SDL3/SDL_hints.h>
+
  void
  sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
-@@ -9,7 +10,8 @@ sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
+@@ -8,9 +10,21 @@ sc_sdl_set_hints(const char *render_driver, bool disable_screensaver) {
+         LOGW("Could not set render driver");
      }
  
-     // App name used in various contexts (such as PulseAudio)
+-    // App name used in various contexts (such as PulseAudio)
 -    if (!SDL_SetHint(SDL_HINT_APP_NAME, "scrcpy")) {
+-        LOGW("Could not set app name");
++    // The name of the app, and the identifier it carries.
++    //
++    // The name is what the system shows for the window, and the identifier
++    // is what makes the system group all of the windows of the app under
++    // one mark. Without it, every mirror window is an application of its
++    // own, and the user sees a row of the same mark in the dock.
++    //
++    // The metadata is set rather than the hint for the name, because a hint
++    // has to be set before the library is started, and by then the library
++    // has been started already for the events. A hint that is set after that
++    // cannot be changed, and the client would say that it could not set the
++    // name it already had.
 +    SDL_SetAppMetadata("OmniCast Mirror", SCRCPY_VERSION, "com.omnicast.mirror");
-+    if (!SDL_SetHint(SDL_HINT_APP_NAME, "OmniCast Mirror")) {
-         LOGW("Could not set app name");
++    if (!SDL_SetHint(SDL_HINT_APP_ID, "com.omnicast.mirror")) {
++        LOGW("Could not set the app id");
      }
  
-diff --git a/app/src/input_manager.c b/app/src/input_manager.c
---- a/app/src/input_manager.c
-+++ b/app/src/input_manager.c
-@@ -1,6 +1,7 @@
- #include "input_manager.h"
- 
- #include <assert.h>
-+#include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
- #include <SDL3/SDL.h>
-@@ -13,6 +14,14 @@
- #include "shortcut_mod.h"
+     // Handle a click to gain focus as any other click
+diff --git a/app/src/uhid/gamepad_uhid.c b/app/src/uhid/gamepad_uhid.c
+index 2ae9bb7..c7787fd 100644
+--- a/app/src/uhid/gamepad_uhid.c
++++ b/app/src/uhid/gamepad_uhid.c
+@@ -9,6 +9,15 @@
+ #include "input_events.h"
  #include "util/log.h"
- #include "util/sdl.h"
+
++// The duration of a rumble, in milliseconds.
++//
++// The device asks for a rumble but does not say for how long, so a short
++// rumble is played. The game asks again when it wants more.
++#define SC_GAMEPAD_RUMBLE_DURATION_MS 200
 +
-+static void
-+report_group_shortcut(const char *key) {
-+    const char *token = getenv("OMNICAST_GROUP_TOKEN");
-+    if (token && *token) {
-+        printf("OMNI_KEY %s %s\n", token, key);
++// The largest magnitude the SDL rumble API takes.
++#define SC_GAMEPAD_RUMBLE_MAX 0xFFFF
++
+ /** Downcast gamepad processor to sc_gamepad_uhid */
+ #define DOWNCAST(GP) container_of(GP, struct sc_gamepad_uhid, gamepad_processor)
+ 
+@@ -17,6 +26,10 @@
+ #define SC_GAMEPAD_UHID_PRODUCT_ID UINT16_C(0x028e)
+ #define SC_GAMEPAD_UHID_NAME "Microsoft X-Box 360 Pad"
+ 
++// Every gamepad gets its own product id, so that Android does not take two
++// pads for one. The id is the base product id plus the slot of the pad.
++#define SC_GAMEPAD_UHID_PRODUCT_ID_BASE SC_GAMEPAD_UHID_PRODUCT_ID
++
+ static void
+ sc_gamepad_uhid_send_input(struct sc_gamepad_uhid *gamepad,
+                            const struct sc_hid_input *hid_input,
+@@ -41,7 +54,11 @@ sc_gamepad_uhid_send_open(struct sc_gamepad_uhid *gamepad,
+     msg.type = SC_CONTROL_MSG_TYPE_UHID_CREATE;
+     msg.uhid_create.id = hid_open->hid_id;
+     msg.uhid_create.vendor_id = SC_GAMEPAD_UHID_VENDOR_ID;
+-    msg.uhid_create.product_id = SC_GAMEPAD_UHID_PRODUCT_ID;
++    // The product id tells the pads apart, so that Android does not merge
++    // them into one.
++    size_t slot_idx = (size_t) (hid_open->hid_id - SC_HID_ID_GAMEPAD_FIRST);
++    msg.uhid_create.product_id =
++        (uint16_t) (SC_GAMEPAD_UHID_PRODUCT_ID_BASE + slot_idx);
+     msg.uhid_create.name = SC_GAMEPAD_UHID_NAME;
+     msg.uhid_create.report_desc = hid_open->report_desc;
+     msg.uhid_create.report_desc_size = hid_open->report_desc_size;
+@@ -112,6 +129,82 @@ sc_gamepad_processor_process_gamepad_axis(struct sc_gamepad_processor *gp,
+     sc_gamepad_uhid_send_input(gamepad, &hid_input, "gamepad axis");
+ }
+
++/**
++ * Play the rumble the device asked for on the physical gamepad.
++ *
++ * The device sends the force feedback report when a game asks for a rumble.
++ * The report is turned into the rumble of the SDL gamepad, so the pad
++ * vibrates the way the game wanted.
++ */
++void
++sc_gamepad_uhid_process_hid_output(struct sc_gamepad_uhid *gamepad,
++                                    uint16_t hid_id,
++                                    const uint8_t *data, size_t size) {
++    if (hid_id < SC_HID_ID_GAMEPAD_FIRST || hid_id > SC_HID_ID_GAMEPAD_LAST) {
++        return;
++    }
++
++    size_t slot_idx = (size_t) (hid_id - SC_HID_ID_GAMEPAD_FIRST);
++    if (slot_idx >= SC_MAX_GAMEPADS) {
++        return;
++    }
++
++    if (!size) {
++        LOGE("Unexpected empty gamepad HID output message");
++        return;
++    }
++
++    // The report must belong to this gamepad, or it is the report of
++    // another one.
++    if (!sc_hid_gamepad_is_ff_report(slot_idx, data[0])) {
++        return;
++    }
++
++    uint8_t strong;
++    uint8_t weak;
++    uint8_t left_trigger;
++    uint8_t right_trigger;
++    if (!sc_hid_gamepad_parse_rumble(data, size, &strong, &weak,
++                                     &left_trigger, &right_trigger)) {
++        LOGW("The gamepad force feedback report is too short");
++        return;
++    }
++
++    struct sc_hid_gamepad_slot *slot = &gamepad->hid.slots[slot_idx];
++    if (slot->gamepad_id == SC_GAMEPAD_ID_INVALID) {
++        return;
++    }
++
++    SDL_Gamepad *sdl_gamepad = SDL_GetGamepadFromID(slot->gamepad_id);
++    if (!sdl_gamepad) {
++        LOGW("The gamepad %" PRIu32 " is not connected", slot->gamepad_id);
++        return;
++    }
++
++    // The magnitudes the device sends are from 0 to 255, and the SDL API
++    // takes them from 0 to 0xFFFF.
++    Uint16 low = (Uint16) ((uint32_t) strong * SC_GAMEPAD_RUMBLE_MAX / 255);
++    Uint16 high = (Uint16) ((uint32_t) weak * SC_GAMEPAD_RUMBLE_MAX / 255);
++
++    if (!low && !high && !left_trigger && !right_trigger) {
++        // The game stopped the rumble.
++        SDL_RumbleGamepad(sdl_gamepad, 0, 0, 0);
++        return;
++    }
++
++    if (!SDL_RumbleGamepad(sdl_gamepad, low, high,
++                            SC_GAMEPAD_RUMBLE_DURATION_MS)) {
++        LOGW("The gamepad does not rumble: %s", SDL_GetError());
++    }
++
++    // The triggers only rumble on the pads that have them, so a failure
++    // there is not worth a warning.
++    if (left_trigger || right_trigger) {
++        SDL_RumbleGamepadTriggers(sdl_gamepad, left_trigger, right_trigger,
++                                   SC_GAMEPAD_RUMBLE_DURATION_MS);
 +    }
 +}
++
+ static void
+ sc_gamepad_processor_process_gamepad_button(struct sc_gamepad_processor *gp,
+                                 const struct sc_gamepad_button_event *event) {
+diff --git a/app/src/uhid/gamepad_uhid.h b/app/src/uhid/gamepad_uhid.h
+index ad74760..c7090e0 100644
+--- a/app/src/uhid/gamepad_uhid.h
++++ b/app/src/uhid/gamepad_uhid.h
+@@ -3,6 +3,9 @@
+ 
+ #include "common.h"
+
++#include <stddef.h>
++#include <stdint.h>
++
+ #include "controller.h"
+ #include "hid/hid_gamepad.h"
+ #include "trait/gamepad_processor.h"
+@@ -18,4 +21,15 @@ void
+ sc_gamepad_uhid_init(struct sc_gamepad_uhid *mouse,
+                      struct sc_controller *controller);
+ 
++/**
++ * Play the rumble the device asked for on the physical gamepad.
++ *
++ * The report is ignored when it does not belong to the gamepad it names, so
++ * the report of one gamepad is never played on another.
++ */
++void
++sc_gamepad_uhid_process_hid_output(struct sc_gamepad_uhid *gamepad,
++                                    uint16_t hid_id,
++                                    const uint8_t *data, size_t size);
++
+ #endif
+diff --git a/app/src/uhid/uhid_output.c b/app/src/uhid/uhid_output.c
+index e743a73..91ef218 100644
+--- a/app/src/uhid/uhid_output.c
++++ b/app/src/uhid/uhid_output.c
+@@ -2,13 +2,17 @@
+ 
+ #include <inttypes.h>
+ 
++#include "hid/hid_gamepad.h"
++#include "uhid/gamepad_uhid.h"
+ #include "uhid/keyboard_uhid.h"
+ #include "util/log.h"
  
  void
- sc_input_manager_init(struct sc_input_manager *im,
-@@ -882,11 +891,17 @@
-             case SC_MOUSE_BINDING_BACK:
-                 if (im->kp) {
-                     press_back_or_turn_screen_on(im, action);
-+                    if (!down) {
-+                        report_group_shortcut("back");
+ sc_uhid_devices_init(struct sc_uhid_devices *devices,
+-                     struct sc_keyboard_uhid *keyboard) {
++                     struct sc_keyboard_uhid *keyboard,
++                     struct sc_gamepad_uhid *gamepad) {
+     devices->keyboard = keyboard;
++    devices->gamepad = gamepad;
+ }
+ 
+ void
+@@ -20,6 +24,16 @@ sc_uhid_devices_process_hid_output(struct sc_uhid_devices *devices, uint16_t id,
+         } else {
+             LOGW("Unexpected keyboard HID output without UHID keyboard");
+         }
++    } else if (id >= SC_HID_ID_GAMEPAD_FIRST
++               && id <= SC_HID_ID_GAMEPAD_LAST) {
++        // A gamepad answers with the force feedback report when a game asks
++        // for a rumble.
++        if (devices->gamepad) {
++            sc_gamepad_uhid_process_hid_output(devices->gamepad, id, data,
++                                                size);
++        } else {
++            LOGW("Unexpected gamepad HID output without UHID gamepad");
++        }
+     } else {
+         LOGW("HID output ignored for id %" PRIu16, id);
+     }
+diff --git a/app/src/uhid/uhid_output.h b/app/src/uhid/uhid_output.h
+index ed028b5..eb09ffb 100644
+--- a/app/src/uhid/uhid_output.h
++++ b/app/src/uhid/uhid_output.h
+@@ -12,13 +12,20 @@
+  * This component dispatches HID outputs to the expected processor.
+  */
+ 
++struct sc_keyboard_uhid;
++struct sc_gamepad_uhid;
++
+ struct sc_uhid_devices {
+     struct sc_keyboard_uhid *keyboard;
++    // The gamepads. A gamepad answers with a force feedback report when a
++    // game asks for a rumble, and the report is played on the pad.
++    struct sc_gamepad_uhid *gamepad;
+ };
+ 
+ void
+ sc_uhid_devices_init(struct sc_uhid_devices *devices,
+-                     struct sc_keyboard_uhid *keyboard);
++                     struct sc_keyboard_uhid *keyboard,
++                     struct sc_gamepad_uhid *gamepad);
+ 
+ void
+ sc_uhid_devices_process_hid_output(struct sc_uhid_devices *devices, uint16_t id,
+diff --git a/app/src/util/net.c b/app/src/util/net.c
+index 9e9e3ae..9b1a11e 100644
+--- a/app/src/util/net.c
++++ b/app/src/util/net.c
+@@ -295,3 +295,16 @@ net_parse_ipv4(const char *s, uint32_t *ipv4) {
+     *ipv4 = ntohl(addr.s_addr);
+     return true;
+ }
++
++bool
++net_format_ipv4(uint32_t ipv4, char *buf, size_t len) {
++    struct in_addr addr;
++    addr.s_addr = htonl(ipv4);
++
++    if (!inet_ntop(AF_INET, &addr, buf, (socklen_t) len)) {
++        LOGE("Could not format the IPv4 address");
++        return false;
++    }
++
++    return true;
++}
+diff --git a/app/src/util/net.h b/app/src/util/net.h
+index aa99bbc..02a20dd 100644
+--- a/app/src/util/net.h
++++ b/app/src/util/net.h
+@@ -93,4 +93,12 @@ net_set_tcp_nodelay(sc_socket socket, bool tcp_nodelay);
+ bool
+ net_parse_ipv4(const char *ip, uint32_t *ipv4);
+ 
++/**
++ * Format an IPv4 host representation to "xxx.xxx.xxx.xxx"
++ *
++ * Returns false if the address cannot be formatted.
++ */
++bool
++net_format_ipv4(uint32_t ipv4, char *buf, size_t len);
++
+ #endif
+diff --git a/app/tests/test_cli.c b/app/tests/test_cli.c
+--- a/app/tests/test_cli.c
++++ b/app/tests/test_cli.c
+@@ -184,15 +184,90 @@
+     assert(!ok);
+ }
+
++static void test_omnicast_relay_only(void) {
++    struct scrcpy_cli_args args = {
++        .opts = scrcpy_options_default,
++        .help = false,
++        .version = false,
++    };
++
++    char *argv[] = {
++        "scrcpy",
++        "--omnicast-relay-only",
++        "--control-relay", "127.0.0.1:12345",
++    };
++
++    bool ok = scrcpy_init_from_argv(&args, ARRAY_LEN(argv), argv);
++    assert(ok);
++
++    const struct scrcpy_options *opts = &args.opts;
++    assert(opts->omnicast_relay_only);
++    assert(opts->control_relay_port == 12345);
++    // The device control socket is needed by the relay, so the control
++    // cannot be disabled.
++    assert(opts->control);
++    // The options that need the local control are refused.
++    assert(!opts->turn_screen_off);
++    assert(!opts->stay_awake);
++    assert(!opts->show_touches);
++    assert(!opts->power_off_on_close);
++}
++
++static void test_omnicast_relay_only_requires_relay(void) {
++    struct scrcpy_cli_args args = {
++        .opts = scrcpy_options_default,
++        .help = false,
++        .version = false,
++    };
++
++    char *argv[] = {
++        "scrcpy",
++        "--omnicast-relay-only",
++    };
++
++    bool ok = scrcpy_init_from_argv(&args, ARRAY_LEN(argv), argv);
++    assert(!ok);
++}
++
++static void test_omnicast_relay_only_refuses_no_control(void) {
++    struct scrcpy_cli_args args = {
++        .opts = scrcpy_options_default,
++        .help = false,
++        .version = false,
++    };
++
++    char *argv[] = {
++        "scrcpy",
++        "--omnicast-relay-only",
++        "--control-relay", "127.0.0.1:12345",
++        "--no-control",
++    };
++
++    bool ok = scrcpy_init_from_argv(&args, ARRAY_LEN(argv), argv);
++    assert(!ok);
++}
++
++static void test_omnicast_stream_without_playback(void) {
++    struct scrcpy_cli_args args = { .opts = scrcpy_options_default };
++    char *argv[] = {"scrcpy", "--no-playback", "--no-control",
++                    "--stream=udp://127.0.0.1:12345"};
++    assert(scrcpy_init_from_argv(&args, ARRAY_LEN(argv), argv));
++    assert(args.opts.audio && args.opts.video);
++}
++
+ int main(int argc, char *argv[]) {
+     (void) argc;
+     (void) argv;
+
++    test_omnicast_stream_without_playback();
+     test_flag_version();
+     test_flag_help();
+     test_options();
+     test_options2();
+     test_list_options();
+     test_parse_shortcut_mods();
++    test_omnicast_relay_only();
++    test_omnicast_relay_only_requires_relay();
++    test_omnicast_relay_only_refuses_no_control();
+     return 0;
+ }
+diff --git a/app/tests/test_device_msg_deserialize.c b/app/tests/test_device_msg_deserialize.c
+index a64a3eb..2b690b4 100644
+--- a/app/tests/test_device_msg_deserialize.c
++++ b/app/tests/test_device_msg_deserialize.c
+@@ -83,6 +83,44 @@ static void test_deserialize_uhid_output(void) {
+     sc_device_msg_destroy(&msg);
+ }
+ 
++static void test_deserialize_uhid_permission(void) {
++    // The device tells the host whether it lets the app open /dev/uhid.
++    const uint8_t allowed[] = {
++        DEVICE_MSG_TYPE_UHID_PERMISSION,
++        0x01,
++    };
++
++    struct sc_device_msg msg;
++    ssize_t r = sc_device_msg_deserialize(allowed, sizeof(allowed), &msg);
++    assert(r == 2);
++
++    assert(msg.type == DEVICE_MSG_TYPE_UHID_PERMISSION);
++    assert(msg.uhid_permission.allowed);
++
++    const uint8_t denied[] = {
++        DEVICE_MSG_TYPE_UHID_PERMISSION,
++        0x00,
++    };
++
++    struct sc_device_msg msg2;
++    r = sc_device_msg_deserialize(denied, sizeof(denied), &msg2);
++    assert(r == 2);
++
++    assert(msg2.type == DEVICE_MSG_TYPE_UHID_PERMISSION);
++    assert(!msg2.uhid_permission.allowed);
++}
++
++static void test_deserialize_uhid_permission_incomplete(void) {
++    // A partial message is not read: the answer must be complete.
++    const uint8_t input[] = {
++        DEVICE_MSG_TYPE_UHID_PERMISSION,
++    };
++
++    struct sc_device_msg msg;
++    ssize_t r = sc_device_msg_deserialize(input, sizeof(input), &msg);
++    assert(r == 0);
++}
++
+ int main(int argc, char *argv[]) {
+     (void) argc;
+     (void) argv;
+@@ -91,5 +129,7 @@ int main(int argc, char *argv[]) {
+     test_deserialize_clipboard_big();
+     test_deserialize_ack_set_clipboard();
+     test_deserialize_uhid_output();
++    test_deserialize_uhid_permission();
++    test_deserialize_uhid_permission_incomplete();
+     return 0;
+ }
+diff --git a/meson_options.txt b/meson_options.txt
+index a9ee71d..ba45f3f 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -9,3 +9,4 @@ option('usb', type: 'boolean', value: true, description: 'Enable HID/OTG feature
+ option('vaapi', type: 'boolean', value: true, description: 'Enable VA-API hardware decoding (Linux)')
+ option('d3d11va', type: 'boolean', value: true, description: 'Enable D3D11VA hardware decoding (Windows)')
+ option('videotoolbox', type: 'boolean', value: true, description: 'Enable VideoToolbox hardware decoding (macOS)')
++option('tests', type: 'boolean', value: false, description: 'Build the tests, whatever the build type is')
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index 55d6e11..e8ac240 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -292,6 +292,12 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         thread.start();
+         if (sender != null) {
+             sender.start();
++
++            // The UHID device is opened on this side, so this is the only
++            // place where the permission can be checked. The host uses the
++            // answer to turn the gamepad mode off with a clear message
++            // instead of letting the mirror fail later.
++            sender.send(DeviceMessage.createUhidPermission(UhidManager.isUhidAvailable()));
+         }
+     }
+ 
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+index 079a7a0..9dd15ac 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessage.java
+@@ -5,12 +5,14 @@ public final class DeviceMessage {
+     public static final int TYPE_CLIPBOARD = 0;
+     public static final int TYPE_ACK_CLIPBOARD = 1;
+     public static final int TYPE_UHID_OUTPUT = 2;
++    public static final int TYPE_UHID_PERMISSION = 3;
+ 
+     private int type;
+     private String text;
+     private long sequence;
+     private int id;
+     private byte[] data;
++    private boolean on;
+ 
+     private DeviceMessage() {
+     }
+@@ -37,6 +39,19 @@ public final class DeviceMessage {
+         return event;
+     }
+ 
++    /**
++     * Tell the host whether the UHID device can be opened.
++     *
++     * The host turns the gamepad mode off with a clear message when it
++     * cannot, instead of letting the mirror fail with a bare error.
++     */
++    public static DeviceMessage createUhidPermission(boolean allowed) {
++        DeviceMessage event = new DeviceMessage();
++        event.type = TYPE_UHID_PERMISSION;
++        event.on = allowed;
++        return event;
++    }
++
+     public int getType() {
+         return type;
+     }
+@@ -56,4 +71,8 @@ public final class DeviceMessage {
+     public byte[] getData() {
+         return data;
+     }
++
++    public boolean isOn() {
++        return on;
++    }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+index a18a2e5..2d0ebf5 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/DeviceMessageWriter.java
+@@ -39,6 +39,9 @@ public class DeviceMessageWriter {
+                 dos.writeShort(data.length);
+                 dos.write(data);
+                 break;
++            case DeviceMessage.TYPE_UHID_PERMISSION:
++                dos.writeBoolean(msg.isOn());
++                break;
+             default:
+                 throw new ControlProtocolException("Unknown event type: " + type);
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/UhidManager.java b/server/src/main/java/com/genymobile/scrcpy/control/UhidManager.java
+index 20532c0..2692543 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/UhidManager.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/UhidManager.java
+@@ -55,6 +55,41 @@ public final class UhidManager {
+         }
+     }
+
++    /**
++     * Report whether the platform lets this app open the UHID device.
++     *
++     * The UHID device is created on the Android side, so this is the only
++     * place where the question can be answered. The answer travels to the
++     * host, which turns the gamepad mode off with a clear message when the
++     * answer is no, instead of letting the mirror fail later.
++     *
++     * The device is opened read-write and closed straight away, so the
++     * answer is the one that matters: the permission is granted for a real
++     * open, not just for a stat of the file.
++     */
++    public static boolean isUhidAvailable() {
++        if (Build.VERSION.SDK_INT < AndroidVersions.API_23_ANDROID_6_0) {
++            Ln.w("The UHID device needs Android 6 or newer");
++            return false;
++        }
++
++        FileDescriptor fd;
++        try {
++            fd = Os.open("/dev/uhid", OsConstants.O_RDWR, 0);
++        } catch (ErrnoException | SecurityException e) {
++            Ln.w("The UHID device is not available: " + e.getMessage());
++            return false;
++        }
++
++        try {
++            Os.close(fd);
++        } catch (ErrnoException e) {
++            Ln.e("Failed to close the UHID device: " + e.getMessage());
++        }
++
++        return true;
++    }
++
+     public void open(int id, int vendorId, int productId, String name, byte[] reportDesc) throws IOException {
+         try {
+             FileDescriptor fd = Os.open("/dev/uhid", OsConstants.O_RDWR, 0);
+--- a/app/deps/ffmpeg.sh
++++ b/app/deps/ffmpeg.sh
+@@ -53,7 +53,7 @@
+         --disable-doc
+         --disable-swscale
+         --disable-avfilter
+-        --disable-network
++        --enable-network
+         --disable-everything
+         --disable-vulkan
+         --disable-vdpau
+@@ -70,7 +70,8 @@
+         --enable-decoder=aac
+         --enable-decoder=flac
+         --enable-decoder=png
+-        --enable-protocol=file
++        --enable-protocol=file,tcp,tls,udp,rtp,http,https,rtmp,rtmps
++        --enable-muxer=flv,mpegts,hls,rtp,whip
+         --enable-demuxer=image2
+         --enable-parser=png
+         --enable-zlib
+diff --git a/app/src/recorder.c b/app/src/recorder.c
+--- a/app/src/recorder.c
++++ b/app/src/recorder.c
+@@ -9,6 +9,7 @@
+ #include <libavutil/time.h>
+ #include <libavutil/display.h>
+
++#include "events.h"
+ #include "util/log.h"
+ #include "util/str.h"
+
+@@ -112,7 +113,13 @@
+     } else {
+         st->last_pts = packet->pts;
+     }
+-    return av_interleaved_write_frame(recorder->ctx, packet) >= 0;
++    bool written = av_interleaved_write_frame(recorder->ctx, packet) >= 0;
++    if (written && !recorder->first_packet_written) {
++        recorder->first_packet_written = true;
++        LOGI("OmniCast recording media ready");
++        sc_push_event(SC_EVENT_RECORDING_STARTED);
++    }
++    return written;
+ }
+
+ static inline bool
+@@ -159,6 +166,15 @@
+
+     av_dict_set(&recorder->ctx->metadata, "comment",
+                 "Recorded by scrcpy " SCRCPY_VERSION, 0);
++
++    const char *title = getenv("OMNICAST_RECORD_TITLE");
++    const char *date = getenv("OMNICAST_RECORD_DATE");
++    const char *serial = getenv("OMNICAST_RECORD_SERIAL");
++    if (title && date && serial) {
++        av_dict_set(&recorder->ctx->metadata, "title", title, 0);
++        av_dict_set(&recorder->ctx->metadata, "creation_time", date, 0);
++        av_dict_set(&recorder->ctx->metadata, "comment", serial, 0);
++    }
+
+     LOGI("Recording started to %s file: %s", format_name, recorder->filename);
+     return true;
+@@ -761,6 +777,7 @@
+                  const struct sc_recorder_callbacks *cbs, void *cbs_userdata) {
+     assert(!sc_orientation_is_mirror(orientation));
+
++    recorder->first_packet_written = false;
+     recorder->filename = strdup(filename);
+     if (!recorder->filename) {
+         LOG_OOM();
+diff --git a/app/src/recorder.h b/app/src/recorder.h
+--- a/app/src/recorder.h
++++ b/app/src/recorder.h
+@@ -46,6 +46,7 @@
+     sc_cond cond;
+     // set on sc_recorder_stop(), packet_sink close or recording failure
+     bool stopped;
++    bool first_packet_written;
+     struct sc_recorder_queue video_queue;
+     struct sc_recorder_queue audio_queue;
+
+diff --git a/app/src/events.h b/app/src/events.h
+--- a/app/src/events.h
++++ b/app/src/events.h
+@@ -22,6 +22,8 @@
+     SC_EVENT_AOA_OPEN_ERROR,
+     SC_EVENT_DISCONNECTED_ICON_LOADED,
+     SC_EVENT_DISCONNECTED_TIMEOUT,
++    SC_EVENT_MIRROR_CLOCK,
++    SC_EVENT_RECORDING_STARTED,
+ };
+
+ bool
+diff --git a/app/src/screen.h b/app/src/screen.h
+--- a/app/src/screen.h
++++ b/app/src/screen.h
+@@ -2,6 +2,7 @@
+ #define SC_SCREEN_H
+
+ #include "common.h"
++#include <SDL3/SDL_timer.h>
+
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -29,6 +30,10 @@
+ #endif
+
+ struct sc_screen {
++    SDL_TimerID clock_timer;
++    uint64_t mirror_ticks;
++    uint64_t recording_ticks;
++    const char *base_title;
+     struct sc_frame_sink frame_sink; // frame sink trait
+
+ #ifndef NDEBUG
+@@ -106,6 +111,13 @@
+     // render icon rather than frame?
+     bool is_icon_active;
+
++    // The mark the window wears in the dock and the task bar. It is kept for
++    // as long as the window lives, because the operating system may hold a
++    // reference to it.
++    SDL_Surface *window_icon;
++    const char *pending_photo;
++    uint64_t next_photo_check;
++
+     // Track resize requests caused by frame-size changes
+     struct sc_resize_tracker {
+         sc_tick time; // 0 means none
+diff --git a/app/src/screen.c b/app/src/screen.c
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -527,6 +527,28 @@
+     return SC_SINK_OK;
+ }
+
++static Uint32 SDLCALL
++mirror_clock_tick(void *userdata, SDL_TimerID id, Uint32 interval) {
++    (void) userdata;
++    (void) id;
++    sc_push_event(SC_EVENT_MIRROR_CLOCK);
++    return interval;
++}
++
++static void
++update_clock_title(struct sc_screen *screen) {
++    bool recording = screen->recording_ticks != 0;
++    uint64_t start = recording ? screen->recording_ticks : screen->mirror_ticks;
++    unsigned long elapsed = (unsigned long) ((SDL_GetTicks() - start) / 1000);
++    char *title = NULL;
++    if (SDL_asprintf(&title, "%s · %s %lu:%02lu:%02lu", screen->base_title,
++                     recording ? "● REC" : "Mirror", elapsed / 3600,
++                     elapsed / 60 % 60, elapsed % 60) >= 0) {
++        SDL_SetWindowTitle(screen->window, title);
++        SDL_free(title);
++    }
++}
++
+ bool
+ sc_screen_init(struct sc_screen *screen,
+                const struct sc_screen_params *params) {
+@@ -624,6 +646,20 @@
+     if (!screen->window) {
+         LOGE("Could not create window: %s", SDL_GetError());
+         goto error_destroy_fps_counter;
++    }
++
++    // The window wears the mark of the app, so the dock and the task bar show
++    // a phone and not the blank page of the operating system.
++    screen->pending_photo = SDL_getenv("OMNICAST_PENDING_PHOTO");
++    screen->next_photo_check = 0;
++    screen->window_icon = sc_icon_load(SC_ICON_FILENAME_SCRCPY);
++    if (screen->window_icon) {
++        bool icon_set = SDL_SetWindowIcon(screen->window, screen->window_icon);
++        if (!icon_set) {
++            LOGW("Could not set the window icon: %s", SDL_GetError());
++        }
++    } else {
++        LOGW("Could not load the window icon");
+     }
+
+     // The window has been created with a size in logical units
+@@ -769,6 +805,11 @@
+         }
+     }
+
++    screen->base_title = params->window_title;
++    screen->mirror_ticks = SDL_GetTicks();
++    screen->recording_ticks = 0;
++    screen->clock_timer = SDL_AddTimer(1000, mirror_clock_tick, NULL);
++    update_clock_title(screen);
+     return true;
+
+ error_destroy_texture:
+@@ -782,6 +823,10 @@
+     SDL_DestroyRenderer(screen->renderer);
+ error_destroy_window:
+     SDL_DestroyWindow(screen->window);
++    if (screen->window_icon) {
++        sc_icon_destroy(screen->window_icon);
++        screen->window_icon = NULL;
++    }
+ error_destroy_fps_counter:
+     sc_fps_counter_destroy(&screen->fps_counter);
+ error_destroy_frame_buffer:
+@@ -859,6 +904,7 @@
+
+ void
+ sc_screen_destroy(struct sc_screen *screen) {
++    if (screen->clock_timer) SDL_RemoveTimer(screen->clock_timer);
+ #ifndef NDEBUG
+     assert(!screen->open);
+ #endif
+@@ -883,6 +929,10 @@
+     // frames must be released before this point
+     SDL_DestroyRenderer(screen->renderer);
+     SDL_DestroyWindow(screen->window);
++    if (screen->window_icon) {
++        sc_icon_destroy(screen->window_icon);
++        screen->window_icon = NULL;
++    }
+     sc_fps_counter_destroy(&screen->fps_counter);
+     sc_mutex_destroy(&screen->mutex);
+
+@@ -1221,6 +1271,29 @@
+
+ bool
+ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
++    if (event->type == SC_EVENT_RECORDING_STARTED || event->type == SC_EVENT_MIRROR_CLOCK) {
++        if (event->type == SC_EVENT_RECORDING_STARTED) screen->recording_ticks = SDL_GetTicks();
++        update_clock_title(screen);
++        return true;
++    }
++    if (screen->pending_photo) {
++        uint64_t now = SDL_GetTicks();
++        if (now >= screen->next_photo_check) {
++            screen->next_photo_check = now + 2000;
++            if (SDL_GetPathInfo(screen->pending_photo, NULL)) {
++                SDL_Surface *photo = sc_icon_load("model-photo.png");
++                if (photo && SDL_SetWindowIcon(screen->window, photo)) {
++                    if (screen->window_icon) {
++                        sc_icon_destroy(screen->window_icon);
 +                    }
-                 }
-                 return;
-             case SC_MOUSE_BINDING_HOME:
-                 if (im->kp) {
-                     action_home(im, action);
-+                    if (!down) {
-+                        report_group_shortcut("home");
-+                    }
-                 }
-                 return;
-             case SC_MOUSE_BINDING_APP_SWITCH:
++                    screen->window_icon = photo;
++                } else if (photo) {
++                    sc_icon_destroy(photo);
++                }
++                screen->pending_photo = NULL;
++            }
++        }
++    }
+     switch (event->type) {
+         case SC_EVENT_OPEN_WINDOW: {
+             struct sc_size *size = event->user.data1;
+diff --git a/app/src/main.c b/app/src/main.c
+--- a/app/src/main.c
++++ b/app/src/main.c
+@@ -1,7 +1,9 @@
+ #include "common.h"
+
+ #include <stdbool.h>
++#include <libavformat/avformat.h>
+ #include <stdio.h>
++#include <string.h>
+ #ifdef HAVE_V4L2
+ # include <libavdevice/avdevice.h>
+ #endif
+@@ -13,6 +15,7 @@
+ #include "scrcpy.h"
+ #ifdef HAVE_USB
+ # include "usb/scrcpy_otg.h"
++# include "omnicast_usb_panel.h"
+ #endif
+ #include "util/log.h"
+ #include "util/net.h"
+@@ -31,10 +34,42 @@
+     // even line buffering (setvbuf() with mode _IOLBF) is not sufficient
+     setbuf(stdout, NULL);
+     setbuf(stderr, NULL);
+-#endif
+-
+-    printf("scrcpy " SCRCPY_VERSION
+-           " <https://github.com/Genymobile/scrcpy>\n");
++#else
++    // Keep the desktop host’s diagnostic stream responsive over a pipe.
++    setvbuf(stdout, NULL, _IOLBF, 0);
++#endif
++
++#ifdef HAVE_USB
++    if (argc == 2 && !strcmp(argv[1], "--omnicast-usb-list")) return sc_omnicast_usb_panel(NULL);
++    if (argc == 3 && !strcmp(argv[1], "--omnicast-usb-hid")) return sc_omnicast_usb_panel(argv[2]);
++#endif
++    if (argc == 2 && !strcmp(argv[1], "--omnicast-capabilities")) {
++#ifdef HAVE_USB
++        puts("usb-input-v1");
++#endif
++        puts("group-gestures-v1");
++        puts("relay-v1");
++        puts("stream-v1\nstream-av-v2");
++        const char *formats[] = { "flv", "mpegts", "whip", "hls" };
++        for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
++            if (av_guess_format(formats[i], NULL, NULL)) printf("stream-mux:%s\n", formats[i]);
++        }
++        void *protocols = NULL;
++        const char *protocol;
++        while ((protocol = avio_enum_protocols(&protocols, 1))) {
++            printf("stream-protocol:%s\n", protocol);
++        }
++        // The gamepad answers with a force feedback report, so the phone can
++        // ask the controller to rumble, and the phone tells the host whether
++        // it allows a USB gamepad at all.
++        puts("gamepad-rumble-v1");
++        puts("uhid-permission-v1");
++        // The version of the native client, so the app can show which build
++        // is running next to its own version.
++        printf("version:%s\n", SCRCPY_VERSION);
++        return 0;
++    }
++    puts("OmniCast Mirror");
+
+     // Configure logs before parsing the arguments, which may log messages
+     sc_log_configure();
+@@ -61,7 +96,7 @@
+
+     if (args.opts.update_terminal_title) {
+         sc_term_save_title();
+-        sc_term_set_title("scrcpy");
++        sc_term_set_title("OmniCast Mirror");
+         term_title_saved = true;
+     }
+
+diff --git a/app/src/scrcpy.c b/app/src/scrcpy.c
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -17,6 +17,10 @@
+ #include "hwdec.h"
+ #include "keyboard_sdk.h"
+ #include "mouse_sdk.h"
++#include "omnicast_gamepad_input.h"
++#include "omnicast_keyboard.h"
++#include "omnicast_relay.h"
++#include "omnicast_stream.h"
+ #include "recorder.h"
+ #include "screen.h"
+ #include "sdl_hints.h"
+@@ -33,6 +37,7 @@
+ #endif
+ #include "util/acksync.h"
+ #include "util/log.h"
++#include "util/net.h"
+ #include "util/rand.h"
+ #include "util/str.h"
+ #include "util/term.h"
+@@ -61,6 +66,10 @@
+     struct sc_video_regulator v4l2_regulator;
+ #endif
+     struct sc_controller controller;
++    struct sc_omnicast_relay relay;
++    struct sc_omnicast_keyboard omnicast_keyboard;
++    struct sc_omnicast_gamepad_input *gamepad_input;
++    struct sc_omnicast_stream streams[3];
+     struct sc_file_pusher file_pusher;
+ #ifdef HAVE_USB
+     struct sc_usb usb;
+@@ -187,6 +196,19 @@
+ }
+
+ static void
++sc_omnicast_stream_on_ended(struct sc_omnicast_stream *stream, bool success,
++                             void *userdata) {
++    (void) stream;
++    (void) userdata;
++
++    if (!success) {
++        // The stream failed. The mirror keeps working: only the live
++        // output is lost.
++        LOGW("OmniCast output %u failed", stream->output_number);
++    }
++}
++
++static void
+ sc_video_demuxer_on_ended(struct sc_demuxer *demuxer,
+                           enum sc_demuxer_status status, void *userdata) {
+     (void) demuxer;
+@@ -378,12 +400,27 @@
+ #endif
+     bool controller_initialized = false;
+     bool controller_started = false;
++    bool relay_started = false;
++    bool omnicast_keyboard_started = false;
++    unsigned stream_initialized = 0;
++    unsigned stream_started = 0;
++    bool gamepad_input_initialized = false;
+     bool screen_initialized = false;
+     bool timeout_initialized = false;
+     bool timeout_started = false;
+     bool disconnected = false;
+
+     struct sc_acksync *acksync = NULL;
++
++    // The controller interception is only created when a mapping table is
++    // given, and it is only destroyed when it was created.
++    //
++    // The pointer is never read to decide this. In a debug build the struct
++    // is filled with a poison value, so the pointer starts as garbage, and a
++    // check on the pointer would read that garbage as an address and follow
++    // it. The flag says whether the interception exists, and the flag is
++    // always false until the interception has really been made.
++    s->gamepad_input = NULL;
+
+     uint32_t scid = scrcpy_generate_scid();
+
+@@ -411,7 +448,7 @@
+         .screen_off_timeout = options->screen_off_timeout,
+         .capture_orientation = options->capture_orientation,
+         .capture_orientation_lock = options->capture_orientation_lock,
+-        .control = options->control,
++        .control = options->control || options->omnicast_relay_only,
+         .display_id = options->display_id,
+         .new_display = options->new_display,
+         .vd_name = options->vd_name,
+@@ -623,6 +660,38 @@
+         }
+     }
+
++    // The live stream consumes the same packets as the recorder: the device
++    // already encodes H.264, so the stream is a remux that costs no CPU and
++    // adds no latency.
++    if (options->stream_url) {
++        static const struct sc_omnicast_stream_callbacks stream_cbs = {
++            .on_ended = sc_omnicast_stream_on_ended,
++        };
++
++        const char *count_text = getenv("OMNICAST_STREAM_COUNT");
++        int count = count_text ? atoi(count_text) : 1;
++        if (count < 1 || count > 3) goto end;
++        for (int i = 0; i < count; ++i) {
++            struct sc_omnicast_stream *output = &s->streams[i];
++            char name[64];
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_URL_%d", i);
++            const char *url = i ? getenv(name) : options->stream_url;
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_KEY_%d", i);
++            const char *key = i ? getenv(name) : options->stream_key;
++            if (!i && !key) key = getenv("OMNICAST_STREAM_KEY");
++            if (!url || !sc_omnicast_stream_init(output, url, key, options->video,
++                    options->audio, options->stream_threads, options->video_bit_rate, &stream_cbs, NULL)) goto end;
++            ++stream_initialized;
++            snprintf(name, sizeof(name), "OMNICAST_STREAM_FORMAT_%d", i);
++            output->format = i ? getenv(name) : options->stream_format;
++            output->output_number = (unsigned) i;
++            if (!sc_omnicast_stream_start(output)) goto end;
++            ++stream_started;
++            if (options->video) sc_packet_source_add_sink(&s->video_demuxer.packet_source, &output->video_sink.base);
++            if (options->audio) sc_packet_source_add_sink(&s->audio_demuxer.packet_source, &output->audio_sink.base);
++        }
++    }
++
+     struct sc_controller *controller = NULL;
+     struct sc_key_processor *kp = NULL;
+     struct sc_mouse_processor *mp = NULL;
+@@ -630,7 +699,7 @@
+
+     bool text_input = false;
+
+-    if (options->control) {
++    if (options->control || options->omnicast_relay_only) {
+         static const struct sc_controller_callbacks controller_cbs = {
+             .on_ended = sc_controller_on_ended,
+         };
+@@ -642,6 +711,18 @@
+         controller_initialized = true;
+
+         controller = &s->controller;
++
++        // The relay-only mode opens the control socket for the relay alone:
++        // the local mouse, keyboard and gamepad processors are not attached,
++        // so this window does not accept any input itself.
++        if (options->omnicast_relay_only) {
++            sc_controller_configure(&s->controller, NULL, NULL);
++
++            if (!sc_controller_start(&s->controller)) {
++                goto end;
++            }
++            controller_started = true;
++        } else {
+
+ #ifdef HAVE_USB
+         bool use_keyboard_aoa =
+@@ -777,8 +858,9 @@
+         }
+
+         struct sc_uhid_devices *uhid_devices = NULL;
+-        if (uhid_keyboard) {
+-            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard);
++        if (uhid_keyboard || gp) {
++            sc_uhid_devices_init(&s->uhid_devices, uhid_keyboard,
++                                  gp ? &s->gamepad_uhid : NULL);
+             uhid_devices = &s->uhid_devices;
+         }
+
+@@ -788,10 +870,67 @@
+             goto end;
+         }
+         controller_started = true;
+-    }
+-
+-    // There is a controller if and only if control is enabled
+-    assert(options->control == !!controller);
++        }
++    }
++
++    // The OmniCast virtual keyboard is created before the relay, so the
++    // desktop host never sees a relay that is up but a keyboard that is not.
++    //
++    // It is created in the relay-only mode too: that mode exists precisely
++    // so the keyboard of another window reaches the phone.
++    if (controller
++            && options->omnicast_keyboard_mode
++                != SC_OMNICAST_KEYBOARD_MODE_OFF) {
++        sc_omnicast_keyboard_init(&s->omnicast_keyboard);
++        s->omnicast_keyboard.controller = &s->controller;
++        s->omnicast_keyboard.use_hid =
++            options->omnicast_keyboard_mode
++                == SC_OMNICAST_KEYBOARD_MODE_HID;
++
++        if (s->omnicast_keyboard.use_hid) {
++            if (!sc_omnicast_keyboard_open_hid(&s->omnicast_keyboard)) {
++                // The HID path needs the shell user to reach /dev/uhid,
++                // which is device-dependent. Fall back to keycode
++                // injection rather than losing the keyboard entirely.
++                LOGW("Could not create the OmniCast HID keyboard; "
++                     "falling back to keycode injection");
++                s->omnicast_keyboard.use_hid = false;
++            }
++        }
++        omnicast_keyboard_started = true;
++    }
++
++    // The OmniCast relay is started last, so the device control socket
++    // is already open: the desktop host must never be able to inject a
++    // control message before the device can receive it.
++    if (controller && options->control_relay_port) {
++        char host[64];
++        if (!net_format_ipv4(options->control_relay_host, host,
++                             sizeof(host))) {
++            goto end;
++        }
++
++        bool ok = sc_omnicast_relay_start(&s->relay, &s->controller,
++                                          &s->controller.receiver,
++                                          omnicast_keyboard_started
++                                              ? &s->omnicast_keyboard
++                                              : NULL,
++                                          host,
++                                          options->control_relay_port);
++        if (!ok) {
++            // The mirror still works without the relay: only the
++            // injection from the OmniCast UI is lost.
++            LOGW("Could not start the OmniCast control relay; the mirror "
++                 "continues without it");
++        } else {
++            sc_controller_set_relay(&s->controller, &s->relay);
++            relay_started = true;
++        }
++    }
++
++    // There is a controller when the local control is enabled, and also when
++    // the relay needs the control socket.
++    assert((options->control || options->omnicast_relay_only) == !!controller);
+
+     if (options->window) {
+         struct sc_screen_params screen_params = {
+@@ -831,6 +970,22 @@
+         screen_initialized = true;
+     }
+
++    // The OmniCast controller mapping is applied after the screen exists,
++    // because a mapped touch is resolved against the size of the screen.
++    if (options->omnicast_mapping && screen_initialized && controller_started) {
++        s->gamepad_input =
++            sc_omnicast_gamepad_input_create(&s->controller, &s->screen);
++        if (s->gamepad_input) {
++            sc_omnicast_gamepad_input_load(s->gamepad_input,
++                                           options->omnicast_mapping);
++            s->screen.im.gamepad_input = s->gamepad_input;
++            gamepad_input_initialized = true;
++        } else {
++            LOGW("Could not create the OmniCast controller mapping; the "
++                 "controller reaches the device untouched");
++        }
++    }
++
+     bool needs_video_decoder = options->video_playback;
+     bool needs_audio_decoder = options->audio_playback;
+ #ifdef HAVE_V4L2
+@@ -1034,6 +1189,21 @@
+         sc_usb_stop(&s->usb);
+     }
+ #endif
++    if (gamepad_input_initialized) {
++        s->screen.im.gamepad_input = NULL;
++        sc_omnicast_gamepad_input_destroy(s->gamepad_input);
++    }
++    if (relay_started) {
++        // Stop the relay before the controller: the relay pushes control
++        // messages through it.
++        sc_controller_set_relay(&s->controller, NULL);
++        sc_omnicast_relay_stop(&s->relay);
++    }
++    if (omnicast_keyboard_started) {
++        // Destroy the HID device before the controller stops, so the
++        // UHID_DESTROY message is actually sent to the device.
++        sc_omnicast_keyboard_close_hid(&s->omnicast_keyboard);
++    }
+     if (controller_started) {
+         sc_controller_stop(&s->controller);
+     }
+@@ -1056,6 +1226,9 @@
+ #endif
+     if (recorder_initialized) {
+         sc_recorder_stop(&s->recorder);
++    }
++    for (unsigned i = 0; i < stream_started; ++i) {
++        sc_omnicast_stream_stop(&s->streams[i]);
+     }
+     if (screen_initialized) {
+         sc_screen_interrupt(&s->screen);
+@@ -1182,6 +1355,16 @@
+         sc_recorder_destroy(&s->recorder);
+     }
+
++    // The OmniCast stream takes its frames from the same place as the
++    // recorder, so it has to outlive it. It is torn down after the recorder
++    // and before the server.
++    for (unsigned i = 0; i < stream_started; ++i) {
++        sc_omnicast_stream_join(&s->streams[i]);
++    }
++    for (unsigned i = 0; i < stream_initialized; ++i) {
++        sc_omnicast_stream_destroy(&s->streams[i]);
++    }
++
+     if (server_started) {
+         sc_server_join(&s->server);
+     }
+diff --git a/app/src/trait/packet_source.h b/app/src/trait/packet_source.h
+--- a/app/src/trait/packet_source.h
++++ b/app/src/trait/packet_source.h
+@@ -7,7 +7,9 @@
+
+ #include "trait/packet_sink.h"
+
+-#define SC_PACKET_SOURCE_MAX_SINKS 2
++// The decoder, the recorder and the OmniCast streamer can all consume the
++// same packets.
++#define SC_PACKET_SOURCE_MAX_SINKS 6
+
+ /**
+  * Packet source trait

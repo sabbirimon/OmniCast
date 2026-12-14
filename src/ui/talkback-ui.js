@@ -94,7 +94,7 @@ function showTalkBack(key, kind) {
   const phone = state.phones.find(item => item.key === key);
   const route = (kind ? [kind] : ['usb', 'wifi', 'emulator']).map(choice =>
     phone?.connections.find(item => item.kind === choice && item.state === 'device')).find(Boolean);
-  if (!route) return showNotice('Reconnect the phone to use TalkBack.', 'error');
+  if (!route) return showNotice('Reconnect the phone to use TalkBack.', 'caution');
   clearTimeout(talkBackTimer);
   talkBackTarget = { key, kind: route.kind, transport: route.transport };
   $('talkback-target').textContent = nameOf(phone) + ' · ' + routes[route.kind];

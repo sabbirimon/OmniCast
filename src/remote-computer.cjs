@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const { isIP } = require('node:net');
 const path = require('node:path');
+const { unsupported } = require('./unsupported.cjs');
 
 function endpoint(protocol, hostname, port) {
   if (protocol !== 'rdp' && protocol !== 'vnc') throw new Error('Choose RDP or VNC.');
@@ -39,7 +40,7 @@ async function openRemoteComputer(protocol, hostname, port, {
     catch { throw new Error('Install Remmina and its ' + protocol.toUpperCase() + ' plugin to open this connection.'); }
     return 'Opened Remmina.';
   }
-  if (platform !== 'win32' && platform !== 'darwin') throw new Error('This platform has no supported desktop launcher.');
+  if (platform !== 'win32' && platform !== 'darwin') throw unsupported('This platform has no supported desktop launcher.');
   if (protocol === 'vnc') {
     const name = await openVnc(uri);
     return 'Opened ' + name + '.';
