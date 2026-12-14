@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { runner: windows-2025, target: win32, arch: win32-x64 }
-          - { runner: windows-2025, target: win32-arm64, arch: win32-arm64 }
+          - { runner: windows-11-arm, target: win32-arm64, arch: win32-arm64 }
           - { runner: macos-15, target: darwin-arm64, arch: darwin-arm64 }
           - { runner: ubuntu-24.04, target: linux, arch: linux-x64 }
     runs-on: ${{ matrix.runner }}
