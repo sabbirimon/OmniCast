@@ -355,6 +355,51 @@ Click a connection banner to read the problem and suggested fix. Choose **Dismis
 
 Open **Logs → Manage logs** to export local history as JSON, open an archive for inspection, or delete records. With the menu expanded, **Delete entry…** acts on one row. The category picker covers connection problems, events, crash reports and all local logs. **Return to local logs** closes the archive view.
 
+**Desktop mode** can remember the resolution and startup app for each phone. Mirror & record and Call capture also offer per-phone preferences for their recording and input controls. Choose **No startup app** to open the desktop by itself. External display has its own per-phone choice for source, size, audio and app.
+
+Under **Settings → Advanced mirror options**, lock capture orientation before recording or streaming. For uneven wireless playback, try the 50 ms video buffer first. If sound breaks up, try the 100 ms audio buffer. Larger buffers delay what you see or hear. [Upstream video controls](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/video.md#buffering) · [Audio buffering](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/audio.md#buffering)
+
+For phone-to-Studio sharing, Android Settings offers separate picture detail, frame rate and resolution controls. On iPhone and iPad, select **Data saver**, **Balanced** or **High detail** before starting the system broadcast. These choices persist across sessions. Each broadcast still uses a fresh Studio pairing link.
+
+## Platform builds
+
+The GitHub Actions workflows produce downloadable artifacts. **Package desktop apps** builds Intel and Apple Silicon macOS archives and Windows x64 and ARM64 archives. On Windows ARM64 the Studio runtime, mirror engine and window helper are native. The bundled FFmpeg and yt-dlp download helpers use Windows 11 x64 emulation.
+
+**Linux distribution packages** builds Debian 13 DEB and Enterprise Linux 10 RPM packages for x86-64 and ARM64. They use the distribution's ADB and media tools. Alpine Edge packages use the distribution's musl Electron from the testing repository. Each Alpine build provides its public signing key alongside the APK. The Alpine APK is a Linux desktop package. The Android companion is a separate Android APK.
+
+## Phone terminal and diagnostics
+
+In **ADB tools → Ghostty device terminal**, choose the platform and target. The terminal uses a locally bundled Ghostty VT engine through the ghostty-web WebAssembly integration.
+
+| Platform | Connection and operations |
+| --- | --- |
+| Android | Select an authorized device in Devices. Open its interactive shell, interrupt a command with Ctrl+C, or use the diagnostics and file shortcuts. |
+| HarmonyOS / OpenHarmony | Install HDC from the HarmonyOS SDK and make it available on PATH. Enable developer mode and USB debugging, approve the computer and choose **Add phone → Open HarmonyOS tools**. Refresh the list and open the HDC shell for that target, or choose Read device info for its model and software version. |
+| iPhone / iPad | Install libimobiledevice and trust the computer. Choose the paired device to query its name, product, OS version and build. For screen sharing, open the ReplayKit companion. |
+
+[Ghostty](https://github.com/ghostty-org/ghostty) · [Ghostty for the web](https://github.com/coder/ghostty-web) · [HDC](https://github.com/openharmony/developtools_hdc) · [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice)
+
+## Hardware performance
+
+In **Devices**, select an authorized Android phone and scroll to **Hardware performance**. **Live** samples the selected phone roughly every five seconds. Switch to **Manual** to pause polling, or use **Read now** for a single sample. Expand a gauge to see the scale, source and recent values.
+
+![Hardware dashboard from an HONOR WIN showing processor, memory, battery, thermal, storage, LTE, Wi-Fi, acceleration and ambient light gauges](docs/images/hardware-performance.png)
+
+| Component | What Studio can read when Android exposes it |
+| --- | --- |
+| Processor, memory and storage | CPU utilization, online cores, clock speeds, memory use and free storage. |
+| Battery and clock | Charge level, health, temperature, voltage, charging limits, cycle count, learned and design capacity, device uptime and hardware real-time clock. |
+| Sensors, cameras and microphones | Fresh motion and environmental readings, sensor inventory, Camera2 information, lens and sensor dimensions, and reported audio input routes. |
+| Network and radio | Wi-Fi signal, frequency and link speed, current network route, LTE or 5G NR signal strength, modem firmware and radio hardware identifier. |
+
+The screenshot shows one sample from an HONOR WIN. Android versions, vendors, current radio connections and active sensors determine which readings are available. An unavailable counter or sensor reading has no measured value.
+
+## Logs and connection warnings
+
+Click a connection banner to read the problem and suggested fix. Choose **Dismiss** to clear the sidebar banner. The details stay in **Logs**, and a new occurrence can alert you again.
+
+Open **Logs → Manage logs** to export local history as JSON, open an archive for inspection, or delete records. With the menu expanded, **Delete entry…** acts on one row. The category picker covers connection problems, events, crash reports and all local logs. **Return to local logs** closes the archive view.
+
 ## Device notifications
 
 Click the bell beside a device to see active notifications and the unread badge. OmniCast refreshes using authorized USB or wireless ADB while the app is running. Opening the bell loads app names, titles and available message text while the phone is unlocked. Open a card to read its details and mark it read in Studio. **All notifications** returns to the same place in the list. **Open app on phone** launches the originating app’s main screen. The red badge decreases by one and disappears at zero. **Mark all read** clears the Studio count for that device.
