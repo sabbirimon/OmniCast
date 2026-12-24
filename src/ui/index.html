@@ -111,12 +111,14 @@
         <button type="button" class="banner-details" data-page="logs">
         <span class="connection-banner-icon" aria-hidden="true">!</span>
         <span class="connection-banner-text"><b id="connection-banner-count">0 connection problems</b>
-          <small>What went wrong with the phone, and what to do about it.</small></span></button>
+          <strong id="connection-device"></strong><small id="connection-reason"></small>
+          <small id="connection-now"></small></span></button>
         <button type="button" class="link" id="dismiss-connection">Dismiss</button>
       </div>
       <section id="active-mirrors" class="active-mirrors" aria-label="Active sessions" hidden>
         <h2>Active sessions</h2>
         <div id="active-mirror-list"></div>
+        <div id="pending-mirror-list" aria-live="polite" hidden></div>
       </section>
       <section id="notifications" class="notifications" aria-label="Notifications" hidden>
         <div class="notifications-head"><h2>Notifications</h2>

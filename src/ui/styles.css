@@ -67,10 +67,18 @@ footer{height:34px;display:flex;justify-content:space-between;align-items:center
 /* The banner on the device list that points at the Logs page.
    It replaces the popup that used to cover the app when a phone fell over. */
 .connection-banner{display:flex;align-items:flex-start;gap:9px;width:100%;text-align:left;margin:11px 0 0;padding:10px 12px;border:1px solid #805660;border-radius:11px;background:#2b1f22;gap:10px}
+#dismiss-connection{margin-left:auto;font-size:12px;padding:4px 8px;border-radius:7px;background:#ffffff0c;color:inherit;border:1px solid #ffffff36}
+#dismiss-connection:hover{background:#ffffff20}
 .connection-banner[hidden]{display:none}
 .connection-banner:hover{background:#342429}
 .connection-banner-icon{flex-shrink:0;width:19px;height:19px;display:grid;place-items:center;border-radius:50%;background:#805660;color:#ffe3df;font-size:12px;font-weight:750}
-.connection-banner-text{display:grid;gap:2px;min-width:0}
+.connection-banner-text{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.connection-banner-text strong{font-size:13px;color:#fff;line-height:1.35}
+.connection-banner-text .link-ok,.connection-row .link-ok{color:var(--mint,#94edca)}
+.connection-row .link-name{font-weight:600;overflow-wrap:anywhere}
+.connection-banner[data-online=true]{border-color:#447969;background:#142e28}
+.connection-banner[data-online=true] .connection-banner-icon{background:#256450;color:#dcfff2}
+.connection-banner[data-online=true] .connection-banner-text b{color:#bcefdc}
 .connection-banner-text b{font-size:12px;color:#ffdcd6}
 .connection-banner-text small{font-size:var(--type-note,12px);color:var(--muted);line-height:1.45}
 dialog{padding:21px;width:min(440px,calc(100vw - 40px));border:1px solid #405b63;border-radius:16px;color:var(--text);background:#17262d;box-shadow:0 14px 60px #0008}dialog::backdrop{background:#081012b8}dialog form{display:grid;gap:13px}.dialog-heading,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:11px}.dialog-actions{justify-content:flex-end;margin-top:3px}dialog p{font-size:12px}.checkbox{display:flex;align-items:center;gap:7px}.checkbox input{accent-color:var(--mint)}.notice{position:fixed;right:20px;bottom:45px;max-width:min(440px,85vw);background:#203b36;border:1px solid #42665a;border-radius:11px;padding:12px 15px;font-size:12px;line-height:1.45;box-shadow:0 8px 25px #0005}.notice.error{background:#462f35;border-color:#805660;color:#ffdbd6}
@@ -252,6 +260,8 @@ body{grid-template-rows:auto 1fr auto auto}
 .session-row .link strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .session-row span{font-size:var(--type-note,12px);color:var(--muted)}
 .session-row .icon-button{width:29px;height:29px;flex:0 0 auto}
+.session-retry{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.session-row [data-cancel-recovery]{flex:none;min-height:32px;padding:4px 6px}
 
 .device-choice{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:5px;align-items:center}
 .device-bell{position:relative;color:var(--mint)}
@@ -501,9 +511,10 @@ body{grid-template-rows:auto 1fr auto auto}
 .catalog-export-row span {font-size:12px;color:var(--muted,#9fb3c1)}
 
 .donate-toolbar,.donate-top {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#f5a6de,#ffdc83,#8aece1);background-size:220% 100%;animation:donate-gradient 5s linear infinite}
+.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#f5a6de,#ffdc83,#8aece1);background-size:220% 100%}
+.donate-highlight:is(:hover,:focus-visible){animation:donate-gradient 5s linear 1}
 @keyframes donate-gradient {to {background-position:200% 0}}
-@media (prefers-reduced-motion:reduce) {.donate-highlight {animation:none}}
+@media (prefers-reduced-motion:reduce) {.donate-highlight:is(:hover,:focus-visible) {animation:none}}
 .donate-mini {display:inline-flex;padding:0;border:1px solid #aebfca;border-radius:5px;background:white}
 .donate-mini img,#donation-dialog img {display:block;image-rendering:pixelated;background:#fff;border-radius:4px}
 #donation-dialog {max-width:calc(100vw - 24px)}
@@ -704,7 +715,7 @@ main.page>.guide-card+*,main.page>.log-list,main.page>.settings-grid,.subpage>.c
 .tabs .tab{display:inline-flex;align-items:center;justify-content:center;gap:5px}
 @media(max-width:1200px){.tabs .control-icon{display:none}}
 .connection-banner{flex-wrap:wrap;align-items:center}
-.banner-details{flex:1 1 155px;min-width:0;background:transparent;border:0;display:flex;align-items:flex-start;gap:9px;text-align:start;padding:0;color:inherit;font:inherit}
+.banner-details{flex:1 1 100%;min-width:0;background:transparent;border:0;display:flex;align-items:flex-start;gap:9px;text-align:start;padding:0;color:inherit;font:inherit}
 .log-management label{min-width:min(220px,100%)}.log-management .action-row{align-items:end;margin-top:12px}
 .log-management p:empty{display:none}
 

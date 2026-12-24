@@ -91,6 +91,10 @@ let saveTarget = '';
 let backupTarget;
 let noticeTimeout;
 let stateShape = '';
+// The shape of what the panels below the device list show. It is kept apart
+// from stateShape, because the device list changes far more often than the
+// logs and the notices do.
+let panelShape = '';
 const controlStates = new Map();
 let controlCheck;
 const deviceTiles = new Map();
@@ -194,7 +198,7 @@ async function invoke(promise, options = {}) {
       // not cover the app with a popup. The main process decides where it
       // belongs: a trouble with the phone goes to the connection panel,
       // where it carries its answer, and anything else goes to the events.
-      void window.omni?.quietFailure?.(String(error.message || ''), error.detail || '');
+      void window.omni?.quietFailure?.(String(error.message || ''), error.detail || '', options.key, options.kind);
       return null;
     }
     showNotice(error.message, error.kind || 'error', error.detail || '');
@@ -506,7 +510,7 @@ function renderList() {
   const renderRow = (phone, index, kind) => {
     const link = phone.connections.find((item) => item.kind === kind);
     const available = link?.state === 'device';
-    const status = link ? routes[kind] + (available ? '' : link.state === 'unauthorized' ? ' · approve debugging' : ' · ' + link.state) : deviceStatus(phone);
+    const status = link ? routes[kind] + (link.usbPath ? ' · path ' + link.usbPath : '') + (available ? '' : link.state === 'unauthorized' ? ' · approve debugging' : ' · ' + link.state) : deviceStatus(phone);
     return '<div class="device-choice"><button type="button" class="device-row" data-device="' + index + '" data-device-route="' + kind
       + '" aria-pressed="' + (phone.key === selected && transport === kind)
       + '">' + silhouette(phone) + '<span class="row-text"><strong>' + esc(nameOf(phone)) + '</strong><small>'
@@ -561,11 +565,23 @@ function renderConnectionBanner() {
   if (!banner) return;
   const pending = (state.connectionProblems || []).filter(row=>row.id > (state.dismissedProblem || 0));
   const count = pending.length;
-  $('dismiss-connection').dataset.through = pending[0]?.id || 0;
+  const dismiss = $('dismiss-connection');
+  dismiss.dataset.through = Math.max(0, ...pending.map(item => item.id));
+  dismiss.textContent = count > 1 ? 'Dismiss all' : 'Dismiss';
+  dismiss.title = 'Hide current alerts and keep the entries in Logs';
   banner.hidden = count === 0;
+  if (!count) return;
+  const row = pending.find(item => !item.connected) || pending[0];
+  const when = new Date(row.time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  $('connection-device').textContent = [row.deviceLabel || 'Device unknown', row.routeLabel].filter(Boolean).join(' · ');
+  $('connection-reason').textContent = (row.summary || row.title) + ' · ' + when;
+  $('connection-now').textContent = row.linkStatus || 'View details in Logs';
+  $('connection-now').classList.toggle('link-ok', !!row.connected);
+  banner.dataset.online = String(pending.every(item => item.connected));
+  banner.querySelector('.connection-banner-icon').textContent = banner.dataset.online === 'true' ? '✓' : '!';
   const label = $('connection-banner-count');
   if (label) {
-    label.textContent = count + (count === 1 ? ' connection problem' : ' connection problems');
+    label.textContent = count + (count === 1 ? ' connection alert' : ' connection alerts') + (count > 1 ? ' · View all' : '');
   }
 }
 
@@ -620,7 +636,20 @@ function renderEngineState() {
 }
 
 function renderSessions() {
-  $('active-mirrors').hidden = state.sessions.length === 0;
+  const pending = state.pendingMirrors || [];
+  $('active-mirrors').hidden = !state.sessions.length && !pending.length;
+  const list = $('pending-mirror-list');
+  const focused = document.activeElement?.dataset.cancelRecovery;
+  list.hidden = !pending.length;
+  list.innerHTML = pending.map(item => {
+    const label = item.name + (item.slot === 'desktop' ? ' · Desktop' : '');
+    const status = routes[item.kind] + ' dropped · Check ' + item.check + ' of ' + item.total;
+    return '<div class="session-row"><div class="session-retry"><strong>' + esc(label)
+      + '</strong><span>Reconnecting…</span><span>' + esc(status) + '</span></div>'
+      + '<button type="button" class="link" data-cancel-recovery="' + esc(item.requestId)
+      + '" aria-label="Cancel reconnect for ' + esc(label) + '">Cancel</button></div>';
+  }).join('');
+  if (focused) [...list.querySelectorAll('button')].find(b => b.dataset.cancelRecovery === focused)?.focus({ preventScroll: true });
   $('active-mirror-list').innerHTML = state.sessions.map((session, index) => {
     const phone = state.phones.find((item) => item.key === session.key);
     const status = session.finalizing ? 'Saving' : session.protectedScreen ? 'Use phone screen' : session.streamStatus ? ({ live: 'Streaming', failed: 'Stream failed', connecting: 'Connecting stream', retrying: 'Reconnecting stream' }[session.streamStatus]) : session.recording ? (session.recordingReady ? 'Recording' : 'Starting recorder') : session.state === 'opening' ? 'Opening' : 'Live';
@@ -1814,7 +1843,7 @@ function renderDetail() {
   const desktopSession = Boolean(desktop);
   const talkBackOn = Boolean(state.talkBack?.[phone.key]);
   const connections = phone.connections.map((item) => '<option value="' + item.kind + '"' + (item.kind === transport ? ' selected' : '') + '>'
-    + esc(routes[item.kind] || item.kind) + (item.state === 'device' ? '' : ' · ' + esc(item.state)) + '</option>').join('');
+    + esc(routes[item.kind] || item.kind) + (item.usbPath ? ' · path ' + esc(item.usbPath) : '') + (item.state === 'device' ? '' : ' · ' + esc(item.state)) + '</option>').join('');
   const usbRoute = phone.connections.find(link => link.kind === 'usb' && link.state === 'device');
   const assisted = usbRoute && state.usbWireless?.find(item => item.key === phone.key && item.transport === usbRoute.transport);
   const wirelessHint = usbRoute ? '<div class="usb-wifi-shortcut"><button type="button" class="link" data-action="usbWireless">Set up Wi-Fi over USB</button>'
@@ -2086,7 +2115,7 @@ async function refreshDeviceTiles(key, kind) {
 async function refreshDeviceTileStates(key, kind) {
   // The reading happens on a timer without the person having asked, so a
   // failure is written to the Logs page rather than raised as a popup.
-  const answer = await invoke(window.omni.deviceTileStates(key, kind), { quiet: true });
+  const answer = await invoke(window.omni.deviceTileStates(key, kind), { key, kind, quiet: true });
   if (!answer || !answer.result) return;
   if (JSON.stringify(deviceTileStates.get(key)) === JSON.stringify(answer.result)) return;
   deviceTileStates.set(key, answer.result);
@@ -2102,7 +2131,7 @@ async function refreshMeters(key, kind, options = {}) {
   meterRequests.add(key);
   const previous = performanceState[key] || {};
   try {
-    const readings = await invoke(window.omni.meters(key, kind), {quiet:options.quiet});
+    const readings = await invoke(window.omni.meters(key, kind), { key, kind, quiet:options.quiet});
     if (!readings) {
       performanceState[key]={...previous,error:'Sample unavailable. Showing the last reading.'};
       return;
@@ -2114,7 +2143,7 @@ async function refreshMeters(key, kind, options = {}) {
     performanceState[key]={meters:sample,capabilities:previous.capabilities,history};
     paintPerformance(key);
     if (!previous.capabilities || !options.quiet) {
-      const answer=await invoke(window.omni.capabilities(key,kind),{quiet:options.quiet});
+      const answer=await invoke(window.omni.capabilities(key,kind),{ key, kind, quiet:options.quiet});
       if (answer) performanceState[key].capabilities=answer.result;
     }
   } finally { meterRequests.delete(key);paintPerformance(key); }
@@ -2399,7 +2428,9 @@ function renderLogs() {
       return '<div class="connection-row ' + esc(problem.kind || 'caution') + '">'
         + '<time>' + esc(new Date(problem.time || Date.now()).toLocaleTimeString()) + '</time>'
         + '<div class="connection-body"><b>' + esc(title) + '</b>'
+        + '<span class="link-name">' + esc([problem.deviceLabel || 'Device unknown', problem.routeLabel].filter(Boolean).join(' · ')) + '</span>'
         + '<span class="connection-what">' + esc(what) + '</span>'
+        + (problem.linkStatus ? '<span class="' + (problem.connected ? 'link-ok' : '') + '">' + esc(problem.linkStatus) + '</span>' : '')
         + (answer ? '<span class="connection-fix">' + esc(answer) + '</span>' : '')
         + (problem.detail && problem.detail !== what
           ? '<span class="connection-detail">' + esc(problem.detail) + '</span>' : '')
@@ -2587,24 +2618,44 @@ function applyState(next) {
   const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
   const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
     state.error, state.usbPhones, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups,
-    state.transferRows]);
+    state.transferRows, state.pendingMirrors]);
   if (shape !== stateShape) {
     stateShape = shape;
     renderList();
     renderSessions();
     renderDetail();
   } else if ($('transfer')) $('transfer').textContent = rateText(current().active);
-  $('footer-status').textContent = state.error || (state.sessions.length
+  $('footer-status').textContent = state.error || (state.pendingMirrors?.length ? 'Reconnecting…' : state.sessions.length
     ? state.sessions.length + (state.sessions.length === 1 ? ' session open' : ' sessions open')
     : 'Ready · USB and local Wi‑Fi');
   $('recording').hidden = !state.lastRecording;
-  renderBuild();
-  renderLogs();
-  renderConnectionBanner();
-  renderEngineState();
-  renderNotifications();
-  renderDownloads();
-  updateNotificationView();
+  // The panels below are redrawn only when what they show has changed.
+  //
+  // The state arrives every two and a half seconds, and most of the time
+  // nothing has changed at all. These panels used to be redrawn on every
+  // arrival, which cost a redraw of the log list and of the two filters in
+  // it. A filter that is open while the state arrives is closed by the
+  // redraw, because the list of choices is rebuilt from the start.
+  //
+  // The filters are not part of this test on purpose: a person who changes a
+  // filter has the panel redrawn by the handler of the filter, so a filter
+  // that is chosen by hand is never left showing the wrong list.
+  const panels = JSON.stringify([state.build, state.events, state.failures, state.connectionProblems, state.dismissedProblem,
+    state.engineFallback, state.notices, state.downloads, state.downloadParallel, state.notificationFeeds,
+    state.groupMirror, state.nativeDisplayReports, importedLogs ? 1 : 0,
+    // The notification badges are drawn per phone, and a phone that comes
+    // online or goes offline changes them without the feeds changing.
+    state.phones?.map((phone) => [phone.key, phone.connections?.map((route) => route.state)])]);
+  if (panels !== panelShape) {
+    panelShape = panels;
+    renderBuild();
+    renderLogs();
+    renderConnectionBanner();
+    renderEngineState();
+    renderNotifications();
+    renderDownloads();
+    updateNotificationView();
+  }
   document.dispatchEvent(new Event('omni-selection'));
   // The quick settings of the connected phone are asked for once, the first
   // time the phone is shown, so the panel offers the tiles this phone has.
@@ -2708,6 +2759,7 @@ document.addEventListener('click', async (event) => {
     if (phone) showDeviceNotifications(phone);
     return;
   }
+  if (button.dataset.cancelRecovery) return invoke(window.omni.cancelRecovery(button.dataset.cancelRecovery));
   if (button.dataset.stopSession !== undefined) {
     const session = state.sessions[Number(button.dataset.stopSession)];
     // The slot names the window, so the desktop mode is closed on its own
@@ -3020,7 +3072,7 @@ $('backup-form').addEventListener('submit', async (event) => {
   const message = copied.length ? 'Copied ' + copied.join(', ') + '.' : 'No folders were copied.';
   showNotice(message + (unavailable.length ? ' Unavailable · ' + unavailable.join(', ') + '.' : '')
     + (failed.length ? ' Interrupted · ' + failed.join(', ') + '. Partial backup kept.' : ''),
-  failed.length ? 'caution' : 'success', unavailable.concat(failed).join(', '));
+  failed.length || unavailable.length ? 'caution' : 'success', 'Copy only. File contents have not been verified against the phone.');
 });
 
 document.addEventListener('change', (event) => {

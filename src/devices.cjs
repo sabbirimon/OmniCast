@@ -27,6 +27,7 @@ function readDevices(output) {
     else if (!attrs.usb && (serial.includes(':') || serial.includes('._adb-'))) kind = 'wifi';
     return [{
       serial, state, kind, transport: attrs.transport_id || serial,
+      ...(kind === 'usb' && /^[a-zA-Z0-9.:-]{1,32}$/.test(attrs.usb || '') ? { usbPath: attrs.usb } : {}),
       model: attrs.model?.replaceAll('_', ' ') || 'Android device',
     }];
   });

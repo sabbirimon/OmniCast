@@ -238,6 +238,14 @@ for (const channel of ['call-edit', 'call-rename', 'call-trash', 'calling-launch
 handle('calling-apps', () => [{ id: 'com.tinder', name: 'Tinder', recognized: true },
   { id: 'com.sample', name: 'Other', recognized: false }]);
 handle('state', () => state);
+handle('connection-dismiss', id => {
+  state.dismissedProblem = id;
+  return state;
+});
+handle('cancel-recovery', requestId => {
+  state.pendingMirrors = state.pendingMirrors.filter(item => item.requestId !== requestId);
+  BrowserWindow.getAllWindows()[0].webContents.send('state', state);
+});
 handle('settings', (options) => {
   state.settings = { ...state.settings, ...(options || {}) };
   if (options?.advancedFlags) {
@@ -464,6 +472,17 @@ app.whenReady().then(async () => {
 
   await window.loadURL('omnicast://app/index.html');
   await new Promise(resolve => setTimeout(resolve, 1200));
+
+  state.pendingMirrors = [{ name: 'Other phone', kind: 'usb', slot: '', check: 2, total: 8, requestId: 'test-retry' }];
+  window.webContents.send('state', state);
+  await window.webContents.executeJavaScript(`(async () => {
+    const list = document.getElementById('pending-mirror-list');
+    if (!list.textContent.includes('Other phone') || !list.textContent.includes('Check 2 of 8')) throw Error('Missing recovery progress');
+    list.querySelector('button').click();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    if (!list.hidden || !document.querySelector('[data-stop-session]')) throw Error('Cancel changed another session');
+  })()`);
+  console.log('PASS  Cancel reconnect leaves another mirror running');
 
   await window.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1063,6 +1082,9 @@ app.whenReady().then(async () => {
     out.checks.logConnectionFixes = [...document.querySelectorAll('#log-connections .connection-fix')]
       .map(node => node.textContent);
     out.checks.logConnectionEmpty = document.getElementById('log-connections')?.textContent || '';
+    document.getElementById('dismiss-connection').click();
+    await wait(200);
+    out.checks.dismissPreservesLog = banner.hidden && document.querySelectorAll('#log-connections .connection-row').length === 2;
 
     // The engine that is being used. The panel is shown because the app fell
     // back to the older engine, and it says which one and why.
@@ -1395,7 +1417,7 @@ app.whenReady().then(async () => {
     }
     // The quiet banner that points at the Logs page.
     else if (name === 'connectionBannerVisible') ok = value === true;
-    else if (name === 'connectionBannerCount') ok = value === '2 connection problems';
+    else if (name === 'connectionBannerCount') ok = value === '2 connection alerts · View all';
     else if (name === 'connectionBannerPage') ok = value === 'logs';
     // The external display dialog is three cards, one workflow at a time.
     else if (name === 'externalOpens') ok = value === true;

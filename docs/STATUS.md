@@ -1,5 +1,45 @@
 # OmniCast validation
 
+## December 20, 2026 USB recovery review
+
+The local 2.1.5 candidate on Intel macOS 15.8.4 includes changes over `51e9729`. The packaged mirror decoded a video frame from one authorized USB AQUOS R7 in a five-second, muted, view-only run. This check did not involve moving the handset, touching the connector or unplugging it. **The cause of the reported disconnect when moving the phone remains unconfirmed.**
+
+With **Retry unexpected drops** enabled, a USB screen mirror looks for the same phone for about 30 seconds. A missing device leaves all three restart attempts available. Ten seconds of stable video resets the allowance. **Active sessions → Cancel** stops the pending retry for that mirror. **Fall back from USB to Wi-Fi** also permits the same phone’s authorized wireless connection. Camera, call capture, microphone and local recording sessions need a fresh start.
+
+For a recurring drop, open the warning and compare its time and last known cause in **Logs**. **Dismiss** keeps those details available. Check with a known-good data cable connected directly to a different computer port. A missing ADB endpoint alone cannot establish a hardware fault.
+
+| Check | Result |
+| --- | --- |
+| Desktop tests on Node 24.18.0 | 1,356 passed, zero failed. Five online download checks and one opt-in phone check were skipped. The separate handset run passed both tests. |
+| Electron with two simulated phones | Late USB return, authorized Wi-Fi handoff and return without duplicate mirrors, and cancellation while the other mirror stayed active all passed. The checks also verified that the logs omitted serials and ADB stayed running. |
+| Desktop and native clients | Phase D UI, game controls, app lock, version, assets and upstream compatibility checks passed. After a build interruption under load, all 15 native tests passed in a serial run. |
+| Android companion | 69 unit tests passed and the debug APK built. |
+| Intel Mac package | The ZIP passed its archive check. The app’s ad hoc signature verified and all 13 changed desktop runtime files matched local source byte for byte. |
+
+**Backup limits.** The summary counts files and bytes from completed folders. Restore checks totals for newer backups. Matching counts cannot prove content integrity or complete coverage of the phone. Retain the original data and the manifest for partial backups until you have independently verified restored files.
+
+**Remaining release checks.** Reproduce the movement-related drop on hardware, observe the OS and app logs together and repeat USB reconnection with a second live phone. Verify sustained video, real wireless fallback, an independent restore, Apple Silicon, Windows and Linux. Publisher signing, notarization and distribution remain pending.
+
+### Repeating the checks
+
+Run from the repository root with development dependencies, native prerequisites and the Android toolchain available.
+
+```sh
+npm test
+npm run test:reconnect
+node_modules/.bin/electron scripts/smoke-phase-d.cjs
+node --test test/game-mapping-roundtrip.cjs
+node_modules/.bin/electron scripts/check-app-lock.cjs
+MESON_TESTTHREADS=1 bash scripts/test-mirror-native.sh
+./android/gradlew -p android testDebugUnitTest assembleDebug
+```
+
+For the separate display check, use one authorized, awake USB AQUOS R7 and set the path to the extracted candidate. Its screen will appear on the computer.
+
+```sh
+OMNICAST_R7_RESOURCES="/path/to/OmniCast.app/Contents/Resources" node --test test/r7-usb.cjs
+```
+
 ## December 14, 2026 verification
 
 | Area | Observation |

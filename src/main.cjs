@@ -259,6 +259,44 @@ function deferBootModeScan() {
 }
 let usbRestart;
 let latestError = '';
+// The ADB service is restarted by itself when it fails in a way that only a
+// restart can mend, so that a person who unplugs the phone and plugs it back
+// in does not have to do anything about it.
+//
+// The failures that are mended are the ones where the service itself is
+// wrong rather than the phone: the service could not be asked for its
+// version, the conversation with it broke, or the system refused the phone's
+// USB interface to the service. A phone that is simply absent, offline or
+// not yet allowed is not a fault of the service, and restarting it would
+// only cost a second and a half on every poll while nothing is connected.
+//
+// The restart is rate limited, because a service that fails for a reason a
+// restart cannot mend — a cable that carries no data, say — would otherwise
+// be restarted twice a minute for as long as the app is open.
+const adbServiceFaults = /protocol fault|couldn't read status|cannot connect to daemon|failed to start daemon|cannot bind|address already in use|Could not open interface|not permitted/i;
+let lastAdbHeal = 0;
+let adbHeals = 0;
+async function healAdbService(error) {
+  const text = String(error?.message || '') + ' ' + String(error?.output || '');
+  if (quitting || !adbServiceFaults.test(text)) return false;
+  const now = Date.now();
+  if (now - lastAdbHeal < 15_000) return false;
+  if (adbHeals >= 5) return false;
+  lastAdbHeal = now;
+  adbHeals += 1;
+  tools = null;
+  platformTools = null;
+  try {
+    await adb(['kill-server']);
+    await adb(['start-server']);
+    log('Recovery', 'The ADB service was restarted after it failed: ' + String(error?.message || '').slice(0, 120));
+    return true;
+  } catch {
+    // A service that will not start cannot be mended from here, and the
+    // person is told about it by the detection error instead.
+    return false;
+  }
+}
 let lastRecording;
 let callManager;
 let storageBrowser;
@@ -283,6 +321,8 @@ const failures = [];
 // page never has to guess whether a line of the log is about the connection
 // or about the app.
 const connectionProblems = [];
+const connectionContext = require('./connection-context.cjs');
+const usbEvidence = require('./usb-evidence.cjs');
 let nextProblemId = 0, dismissedProblem = 0;
 // The recent notices of the app.
 //
@@ -366,7 +406,7 @@ function openGameProfiles() {
 let streamKey = '';
 let streamSites;
 const pendingBroadcasts = new Map();
-const networkRetryDelays = [1000, 2000, 4000, 8000, 16000, 24000];
+const { canRecover, resumeMirror, shouldAutoOpen, videoReady } = require('./mirror-recovery.cjs');
 let streamKeyDestination = '';
 let privateStreamDestination;
 let workerOnly = process.argv.includes('--task-worker');
@@ -732,7 +772,8 @@ function log(type, message) {
   if (events.length > 100) events.pop();
   // A failure is also a bug report, so the Logs page can show the failures on
   // their own and the person can decide whether to file one.
-  if (isFailure(events[0])) {
+  // USB warnings belong in the failures filter, but are not application crashes.
+  if (type !== 'USB warning' && isFailure(events[0])) {
     failures.unshift({ time: events[0].time, type, message, category: 'Main process failure', filed: false });
     if (failures.length > 100) failures.pop();
   }
@@ -755,26 +796,42 @@ function log(type, message) {
 //
 // The problem is also a notice, so it is in the list of recent notices and
 // says which phone it was about.
-function logConnection(problem, state = '', detail = '', phone = null) {
-  const help = connectionHelp(problem, state);
-  const text = String(problem || '').trim();
+function logConnection(problem, state = '', detail = '', phone = null, route = null, quietDrop = false) {
+  const text = connectionContext.diagnostic(problem, [route, phone]).trim();
+  const help = connectionHelp(text, state);
   const entry = {
     time: Date.now(),
     id: ++nextProblemId,
     title: help.title,
     problem: text || help.title,
     solution: help.solution,
-    detail: detail || help.detail || '',
+    detail: connectionContext.diagnostic(detail, [route, phone]) || help.detail || '',
     kind: help.kind,
-    state: help.state || '',
+    state: help.state || state,
   };
   // The same problem twice in a row is one problem, not two, so the newest
   // replaces the older one rather than piling up.
-  const same = connectionProblems.findIndex((row) => row.problem === entry.problem && row.state === entry.state);
+  connectionContext.identify(entry, phone, route);
+  const same = connectionProblems.findIndex(row => connectionContext.same(row, entry));
   if (same >= 0) connectionProblems.splice(same, 1);
   connectionProblems.unshift(entry);
   if (connectionProblems.length > 40) connectionProblems.pop();
-  log('Connection', (text || help.title) + (entry.detail ? ' · ' + entry.detail : ''));
+  if (quietDrop) {
+    if (route?.kind === 'usb') {
+      entry.summary = 'USB disconnected · Checking logs…';
+      usbEvidence.diagnose(route, entry.time, diagnosis => {
+        if (!connectionProblems.includes(entry)) return;
+        if (diagnosis) Object.assign(entry, diagnosis);
+        else entry.title = 'USB disconnected · Cause unknown';
+        entry.summary = entry.title;
+        log('USB warning', [entry.deviceLabel, entry.routeLabel, entry.title, entry.detail].filter(Boolean).join(' · '));
+        publish();
+      });
+    }
+    return entry;
+  }
+  const prefix = [entry.deviceLabel, entry.routeLabel].filter(Boolean).join(' · ');
+  log('Connection', [prefix, entry.problem, entry.detail !== entry.problem && entry.detail].filter(Boolean).join(' · '));
   // The notice names the phone, so a person with several phones connected
   // knows which one the trouble is about. The name is the tag of the entry,
   // so the message itself does not say it a second time.
@@ -784,7 +841,7 @@ function logConnection(problem, state = '', detail = '', phone = null) {
   const kind = entry.kind === 'caution' ? 'caution' : 'error';
   const notice = notices.notice({
     kind,
-    message: text || help.title,
+    message: [entry.routeLabel, entry.summary].filter(Boolean).join(' · '),
     title: entry.title,
     detail: entry.solution || entry.detail,
     phone,
@@ -801,10 +858,13 @@ function logConnection(problem, state = '', detail = '', phone = null) {
 // ask about. A trouble with the phone goes to the connection panel, where
 // it carries its answer. Anything else is a fault of the app, so it goes
 // to the ordinary events and the bug reports.
-function logQuiet(problem, detail = '') {
+function logQuiet(problem, detail = '', key, kind) {
   const text = String(problem || '').trim();
   if (!text) return null;
-  if (isConnectionProblem(text)) return logConnection(text, '', detail);
+  if (isConnectionProblem(text)) {
+    const route = connections.find(d => d.key === key && d.kind === kind) || knownLinks.get(key + '|' + kind);
+    return logConnection(text, '', detail, phoneForKey(key) || saved.find(d => d.key === key), route);
+  }
   log('Error', text + (detail ? ' · ' + detail : ''));
   // A failure the app found on its own is a failure the person has to know
   // about, so it is in the list of recent notices as well as in the Logs
@@ -1215,7 +1275,7 @@ function snapshot() {
         protectedScreen: !options.externalDisplay && !options.camera && !options.audioOnly && !options.virtualDisplay && nativeDisplayReports.has(key),
         screenSampleId, screenTransport: screenSampleId ? target.transport : undefined,
         panelOffAtStart: !options.viewOnly && !options.virtualDisplay && options.screenOff,
-        state: finalizing ? 'finishing' : !mirror ? 'opening' : 'running',
+        state: finalizing ? 'finishing' : !mirror || (mirror.waitingForVideo && !recordingStartedAt) ? 'opening' : 'running',
         micActive: tracks[options.audio === 'both' ? 1 : 0]?.live && ['mic', 'both', 'voip'].includes(options.audio),
         cameraActive: tracks[0]?.live && Boolean(options.camera),
         down: tracks.reduce((sum, rate) => sum + rate.down, 0),
@@ -1291,7 +1351,7 @@ function snapshot() {
     // The connection problems, each one with the solution. The Logs page
     // shows them in their own panel, so a trouble of the connection is never
     // mixed up with a fault in the app.
-    connectionProblems, dismissedProblem,
+    connectionProblems: connectionProblems.map(row => connectionContext.current(row, connections)), dismissedProblem,
     // The recent notices of the app. Each one names the phone it was about,
     // so a person with several phones connected knows which one it was.
     notices: notices_,
@@ -1310,6 +1370,8 @@ function snapshot() {
     // page offers what the streaming module knows.
     broadcastSites: streamSites?.list() || [],
     pendingBroadcasts: [...pendingBroadcasts.keys()],
+    pendingMirrors: [...recoveries.values()].filter(token => !token.broadcast && !token.opening)
+      .map(({ requestId, name, kind, slot, check, total }) => ({ requestId, name, kind, slot, check, total })),
     streamPlatforms: STREAM_PLATFORMS,
     streamKeyReady: Boolean(streamKey && streamKeyDestination === (privateStreamDestination?.url || streamUrl(settings.stream))),
     privateStreamReady: Boolean(privateStreamDestination),
@@ -1538,7 +1600,9 @@ async function discover() {
   if (discovery) return discovery;
   discovery = (async () => {
     try {
-      const listing = readDevices(await adb(['devices', '-l']));
+      const output = await adb(['devices', '-l'], { stdoutOnly: true });
+      if (!/^List of devices attached\s*$/m.test(output)) throw new Error('ADB returned an incomplete device list. Refresh to try again.');
+      const listing = readDevices(output);
       if (JSON.stringify(listing) !== JSON.stringify(detected)) {
         const previous = new Map(connections.map(route => [route.serial, route]));
         connections = listing.map(route => {
@@ -1640,9 +1704,15 @@ async function discover() {
       connections = identified.map(device => ({ ...device,
         ...profile(device.model, { ...device, device: device.codename }, modelIndex) }));
       const liveLinks = new Map(groupDevices(connections, []).flatMap((phone) => phone.connections.map((connection) => [
-        phone.key + '|' + connection.kind, { key: phone.key, title: phone.title, kind: connection.kind, state: connection.state },
+        phone.key + '|' + connection.kind, { key: phone.key, title: phone.title, model:phone.model, kind:connection.kind, state:connection.state,
+          usbPath:connection.usbPath, transport:connection.transport, serial:connection.serial,
+          name:saved.find(d => d.key === phone.key)?.name },
       ])));
-      for (const [id, link] of knownLinks) if (!liveLinks.has(id)) log('Disconnected', link.title + ' · ' + transportName(link.kind));
+      for (const [id, link] of knownLinks) if (!liveLinks.has(id) || connectionContext.usbReplaced(link, liveLinks.get(id))) {
+        log('Disconnected', [notices.phoneLabel(link), connectionContext.routeName(link)].join(' · '));
+        if (link.state === 'device' && ['usb','wifi'].includes(link.kind))
+          logConnection('Connection lost', 'disconnected', '', link, link, true);
+      }
       for (const [id, link] of liveLinks) {
         if (knownLinks.get(id)?.state === link.state) continue;
         // A phone that is present and usable is an ordinary event. A phone
@@ -1662,7 +1732,7 @@ async function discover() {
           // the model, and saying it twice reads like a stutter.
           sendNotice('Connected over ' + transportName(link.kind) + '.', 'info', phone);
         } else {
-          logConnection(link.title + ' · ' + transportName(link.kind) + ' · ' + link.state, link.state, '', phone);
+          logConnection(link.state, link.state, '', phone || link, link);
         }
       }
       knownLinks = liveLinks;
@@ -1680,15 +1750,22 @@ async function discover() {
       const usb = new Set(connections.filter((device) => device.kind === 'usb' && device.state === 'device').map((d) => d.key));
       for (const key of autoAttempts) if (!usb.has(key)) autoAttempts.delete(key);
       for (const phone of saved) {
-        if (workerOnly || !phone.auto || !usb.has(phone.key) || autoAttempts.has(phone.key) || [...pendingBroadcasts.values()].some(r => r.key === phone.key) || sessions.has(sessionID(phone.key, 'usb'))) continue;
+        if (workerOnly || quitting || !phone.auto || !usb.has(phone.key) || autoAttempts.has(phone.key) || appLock?.isLocked()) continue;
         autoAttempts.add(phone.key);
-        startSession(phone.key, 'usb', { ...settings, audio: 'off' }).catch((error) => logConnection(phone.title + ' · ' + error.message));
+        if (!shouldAutoOpen(phone.key, sessions, recoveries)) continue;
+        startSession(phone.key, 'usb', { ...settings, audio: 'off' }).catch((error) => logConnection(error.message, '', '', phone, liveLinks.get(phone.key + '|usb')));
       }
     } catch (error) {
+      // A service that failed in a way only a restart can mend is restarted
+      // here, and the detection is run again straight away so that a phone
+      // which was just plugged back in shows up without waiting for the next
+      // poll.
+      const healed = await healAdbService(error);
       if (latestError !== error.message) log('Error', 'Device detection failed. ' + error.message);
       latestError = error.message;
       tools = null;
       platformTools = null;
+      if (healed) setTimeout(() => { if (!quitting) discover().catch(() => {}); }, 0);
     } finally {
       discovery = null;
     }
@@ -2000,7 +2077,7 @@ function inputHelp(target) {
   return 'Android blocked simulated input. Try Physical mouse (UHID) in OmniCast’s input settings.';
 }
 
-function childMirror(args, { recordingTags, legacyReady, onStreamStatus, disconnect, onInputDenied, onRecordStart, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
+function childMirror(args, { recordingTags, legacyReady, onStreamStatus, disconnect, onInputDenied, onRecordStart, onVideoReady, deviceKey, displayTarget, gestureToken, onGesture, relay, stream, onDisplay } = {}) {
   const { scrcpy, env } = getTools();
   let command = scrcpy;
   if (process.platform === 'win32') {
@@ -2057,6 +2134,11 @@ function childMirror(args, { recordingTags, legacyReady, onStreamStatus, disconn
   let reportedDisplay = false;
   const append = (chunk) => {
     output = (output + chunk.toString()).slice(-8_000);
+    if (onVideoReady && videoReady(output)) {
+      const ready = onVideoReady;
+      onVideoReady = undefined;
+      ready();
+    }
     if (stream && onStreamStatus) {
       const latest = new Map();
       for (const match of output.matchAll(/OmniCast output (\d+) (live|failed|retrying)\b/g)) latest.set(Number(match[1]), match[2]);
@@ -2120,6 +2202,7 @@ function childMirror(args, { recordingTags, legacyReady, onStreamStatus, disconn
   }
   return {
     started, done,
+    get waitingForVideo() { return Boolean(onVideoReady); },
     // The number of the process of the client. The client is a program of its
     // own, so this is the only thing that can tell its window from the window
     // of the desktop mode, which runs the very same program.
@@ -2185,7 +2268,7 @@ function writeEngineOutput(name, result) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = path.join(folder, stamp + '-' + name.replace(/[^\w.-]+/g, '-') + '.log');
     const body = ['exit code: ' + result.code, '', result.output].join('\n');
-    fs.writeFileSync(file, body);
+    fs.writeFileSync(file, body, { mode: 0o600 });
     // Only the last few are kept, so the folder does not grow without end.
     const files = fs.readdirSync(folder).filter((entry) => entry.endsWith('.log')).sort();
     for (const old of files.slice(0, Math.max(0, files.length - 10))) {
@@ -2219,7 +2302,9 @@ async function finishSession(session, result) {
     || (inputDenied(result.output) ? inputHelp(session.target) : errors.at(-1));
   log(unexpected ? 'Disconnected' : 'Session',
     session.name + ' · ' + transportName(session.kind) + (unexpected ? ' mirror ended unexpectedly' : ' mirror stopped'));
-  if (unexpected) writeEngineOutput(session.name, result);
+  if (unexpected) writeEngineOutput(session.name, {
+    code: result.code, output: connectionContext.diagnostic(result.output, [session.target, ...connections]),
+  });
   if (session.callEntry) {
     session.finalizing = true;
     publish();
@@ -2267,77 +2352,65 @@ async function finishSession(session, result) {
     //
     // The notice names the phone, so a person with several phones connected
     // knows which one dropped.
-    const phone = connections.find((device) => device.key === session.key);
-    logConnection(session.name + ' · ' + (reported || 'The mirror disconnected.'), '', reported || '', phone);
+    const phone = { ...session.target, key:session.key, name:session.name };
+    logConnection(reported || 'The mirror disconnected.', '', reported || '', phone, session.target);
   }
   sessions.delete(session.id);
   publish();
-  if (unexpected && session.options.retry && (!session.options.record || session.options.goLive)
-    && !session.options.camera && session.options.audio !== 'mic' && !quitting) {
+  if (unexpected && canRecover(session) && !quitting && !appLock?.isLocked()) {
     recoverSession(session).catch(error => log('Error', error.message));
   }
 }
 
-async function reconnectKnownWireless(key) {
+async function reconnectKnownWireless(key, active, signal) {
   const previous = knownWireless.get(key);
   const services = await wirelessServices().catch(() => []);
+  if (!active() || connections.some(link => link.key === key && link.state === 'device' && link.kind === 'wifi')) return;
   const serial = key.startsWith('serial:') ? key.slice(7) : '';
-  const service = services.find(s => s.kind === 'adb-tls-connect' && (s.name === previous?.name ||
+  const service = services.find(s => s.kind === 'adb-tls-connect' && ((previous?.name && s.name === previous.name) ||
     (serial && (s.name === serial || s.name === 'adb-' + serial || s.name.startsWith('adb-' + serial + '-')))));
   const address = service?.address || previous?.address;
-  if (address && !address.includes('._adb-tls-connect._tcp')) await connectWireless(address).catch(() => {});
+  if (address && !address.includes('._adb-tls-connect._tcp')) await connectWireless(address, signal);
+}
+
+function cancelRecovery(id) {
+  const token = recoveries.get(id);
+  if (!token) return;
+  recoveries.delete(id);
+  pendingBroadcasts.delete(id);
+  token.controller.abort();
 }
 
 async function recoverSession(session) {
-  const delays = session.broadcastPlan || session.kind === 'wifi' ? networkRetryDelays : [650, 1600, 3200];
-  const token = { key: session.key };
-  const first = session.options.retryCount || 0;
-  if (first >= delays.length) return;
-  recoveries.set(session.id, token);
-  if (session.broadcastPlan) pendingBroadcasts.set(session.id, token);
-  publish();
+  const { id, key, name, kind, slot, broadcastPlan } = session;
+  const token = { key, name, kind, slot, broadcast: Boolean(broadcastPlan), requestId: randomUUID(), controller: new AbortController() };
+  cancelRecovery(id);
+  recoveries.set(id, token);
+  if (broadcastPlan) pendingBroadcasts.set(id, token);
+  const active = () => !quitting && recoveries.get(id) === token && !appLock?.isLocked()
+    && (!broadcastPlan || settings.stream.autoRetry);
   try {
-    for (let attempt = first; attempt < delays.length; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
-      if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
-      await discover();
-      if (quitting || recoveries.get(session.id) !== token) return;
-      let routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
-      if ((session.kind === 'wifi' || (session.kind === 'usb' && session.options.fallback))
-        && !routes.some((route) => route.state === 'device' && (route.kind === session.kind || route.kind === 'wifi'))) {
-        await reconnectKnownWireless(session.key);
-        if (quitting || recoveries.get(session.id) !== token || sessions.has(session.id)) return;
-        routes = groupDevices(connections, []).find((phone) => phone.key === session.key)?.connections || [];
-      }
-      if (session.kind === 'usb' && session.options.fallback && sessions.has(sessionID(session.key, 'wifi'))) {
-        log('Recovery', session.name + ' · existing Wi‑Fi mirror is still available');
-        recoveries.delete(session.id);
-        publish();
-        return;
-      }
-      const preferred = routes.find((route) => route.state === 'device' && route.kind === session.kind);
-      const fallback = session.kind === 'usb' && session.options.fallback
-        ? routes.find((route) => route.state === 'device' && route.kind === 'wifi') : null;
-      const route = preferred || fallback || (session.broadcastPlan && session.options.fallback
-        ? routes.find(r => r.state === 'device') : null);
-      if (!route) continue;
-      if (quitting || recoveries.get(session.id) !== token) return;
-      if (session.broadcastPlan && !settings.stream.autoRetry) return;
-      try {
-        const started = await startSession(session.key, route.kind, { ...session.options, retryCount: attempt + 1 }, session.broadcastPlan, () => recoveries.get(session.id) === token);
-        if (!started || recoveries.get(session.id) !== token) return;
-        sendNotice('Reconnected over ' + transportName(route.kind) + '.', 'info', phoneOf(session));
-        log('Recovery', session.name + ' · reconnected over ' + transportName(route.kind));
-        publish();
-        return;
-      } catch {
-        if (recoveries.get(session.id) !== token) return;
-      }
-    }
-    log('Recovery', session.name + ' · retry limit reached');
+    const outcome = await resumeMirror(session, {
+      signal: token.controller.signal, active,
+      progress(check, total) { Object.assign(token, { check, total, opening: false }); publish(); },
+      occupied: route => sessions.has(sessionID(key, route, slot)),
+      discover: async () => {
+        await discover();
+        return latestError ? [] : connections;
+      },
+      wireless: () => reconnectKnownWireless(key, active, token.controller.signal),
+      launch: (route, retryCount) => {
+        token.opening = true;
+        return startSession(key, route.kind, { ...session.options, retryCount, desktopSize: session.options.virtualDisplay },
+          broadcastPlan, active, session.usbOrigin);
+      },
+    });
+    if (outcome === 'exhausted') log('Recovery', name + ' · retry limit reached. Reconnect the phone and start the mirror again.');
+    if (outcome === 'occupied') log('Recovery', name + ' · keeping the existing mirror open');
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error;
   } finally {
-    if (recoveries.get(session.id) === token) recoveries.delete(session.id);
-    if (pendingBroadcasts.get(session.id) === token) pendingBroadcasts.delete(session.id);
+    if (recoveries.get(id) === token) cancelRecovery(id);
     publish();
   }
 }
@@ -2578,7 +2651,7 @@ function broadcastPlan(key) {
     key: url === streamKeyDestination ? streamKey : '' }];
 }
 
-async function startSession(key, kind, request, previousPlan, recoveryActive) {
+async function startSession(key, kind, request, previousPlan, recoveryActive, usbOrigin = false) {
   const target = requireDevice(key, kind);
   let outputs;
   if (request.goLive === true) {
@@ -2604,7 +2677,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
   if (sessions.has(id)) throw new Error(desktop
     ? 'The desktop mode is already open for this connection.'
     : 'This connection already has an open session.');
-  if (!recoveryActive) { recoveries.delete(id); pendingBroadcasts.delete(id); }
+  if (!recoveryActive) cancelRecovery(id);
   const name = saved.find((phone) => phone.key === key)?.name || target.title || target.model;
   const audio = ['off', 'output', 'mic', 'both', 'voice-call', 'voice-call-uplink', 'voice-call-downlink', 'voip'].includes(request.audio) ? request.audio : 'off';
   // Where the sound is heard. It is separate from the source, which says
@@ -2683,7 +2756,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
   const details = request.callCapture ? callDetails({ ...request.callCapture, audio, mode: (audioOnly || captureAudioOnly) ? 'audio' : 'video' }) : null;
   if (details && (!recording || camera || virtualDisplay)) throw new Error('Call capture uses the phone screen or audio.');
   const session = {
-    key, id, kind, slot, desktop, target, name, broadcastPlan: outputs, clock: Date.now(), stopping: false, finalizing: false, meters: [],
+    key, id, kind, slot, desktop, target, name, usbOrigin: kind === 'usb' || usbOrigin, broadcastPlan: outputs, clock: Date.now(), stopping: false, finalizing: false, meters: [],
     // Whether the device lets the app open the UHID device. It is null until
     // the device answers; false means the gamepad mode cannot work.
     uhidAllowed: null,
@@ -2698,11 +2771,12 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
       // what is being recorded and the native flags can be built from them.
       capture: capture || undefined,
       viewOnly: external != null || request.viewOnly === true || audioOnly || captureAudioOnly || Boolean(camera),
-      retryCount: Number.isInteger(request.retryCount) ? Math.max(0, Math.min(request.retryCount, outputs || kind === 'wifi' ? networkRetryDelays.length : 3)) : 0,
+      retryCount: recoveryActive ? request.retryCount : 0,
     },
   };
   sessions.set(id, session);
   try {
+    if (recoveryActive) publish();
     if (recording) {
       if (details) {
         session.callEntry = await callManager.prepare(details, { ...target, key }, name);
@@ -2893,12 +2967,23 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
 
     const legacyReady = recording && !(await nativeCapabilities()).has('stream-av-v2');
     if (session.stopping || quitting || (recoveryActive && !recoveryActive())) throw new Error('Session startup was cancelled.');
+    if (recoveryActive && requireDevice(key, kind).transport !== target.transport)
+      throw new Error('The phone reconnected while opening the mirror.');
     session.mirror = childMirror([
       ...mirrorArgs(target.serial, name + (primary.externalDisplay ? ' · ' + primary.externalDisplay.name : '')
         + (desktop ? ' · Desktop mode' : '') + ' (' + transportName(kind) + ') · OmniCast', primary), ...primaryMeter.args,
     ], { recordingTags: trackTags(session.callEntry, audioOnly ? 'media.m4a' : 'screen.mp4'), legacyReady, disconnect: primaryMeter.close, onInputDenied: () => sendNotice(inputHelp(target), 'caution', phoneOfTarget(target)), deviceKey: audioOnly ? undefined : key,
       displayTarget: external == null && !audioOnly && !camera && !virtualDisplay ? target : undefined,
       relay: session.relay,
+      onVideoReady: !recording && !outputs && !camera ? () => {
+        if (session.stopping || session.ending || sessions.get(id) !== session) return;
+        session.videoReadyAt = Date.now();
+        if (recoveryActive) {
+          sendNotice('Reconnected over ' + transportName(kind) + '.', 'info', phoneOf(session));
+          log('Recovery', name + ' · reconnected over ' + transportName(kind));
+        }
+        publish();
+      } : undefined,
       stream: streamSettings, onStreamStatus(index, status) {
         const item = session.broadcastOutputs?.[index];
         if (!item || session.stopping) return;
@@ -2961,6 +3046,7 @@ async function startSession(key, kind, request, previousPlan, recoveryActive) {
     session.mic?.stop();
     session.far?.stop();
     if (!session.mirror) {
+      session.relay?.close();
       for (const meter of session.meters) meter.close();
       sessions.delete(id);
     }
@@ -3203,8 +3289,8 @@ async function wirelessServices() {
   return wirelessScan;
 }
 
-async function connectWireless(address) {
-  const result = await adb(['connect', validateAddress(address)], { timeout: 12_000 });
+async function connectWireless(address, signal) {
+  const result = await adb(['connect', validateAddress(address)], { timeout: 12_000, signal });
   if (!/^(already )?connected to\b/i.test(result)) throw new Error(result || 'Could not connect to the phone.');
   await discover();
 }
@@ -3256,7 +3342,8 @@ async function disconnectWireless(address) {
       session.stopping = true;
       session.mirror?.stop();
     }
-    recoveries.delete(sessionID(target.key, 'wifi'));
+    cancelRecovery(sessionID(target.key, 'wifi'));
+    cancelRecovery(sessionID(target.key, 'wifi', 'desktop'));
     knownWireless.delete(target.key);
     await adb(['disconnect', target.serial]);
   }
@@ -3396,7 +3483,7 @@ async function startGroupMirror(keys, leader, columns) {
     group.child.done.then(result => {
       if (groupMirror !== group) return;
       stopGroupMirror();
-      if (result.code !== 0) logConnection('The lead mirror closed. Check the lead phone connection.');
+      if (result.code !== 0) logConnection('The lead mirror closed. Check the lead phone connection.', '', '', phoneForKey(leader) || target, target);
       publish();
     });
     await group.child.started;
@@ -3429,14 +3516,14 @@ async function startGroupMirror(keys, leader, columns) {
         group.relays.get(key)?.close();
         group.relays.delete(key);
         if (groupMirror === group) publish();
-        if (groupMirror === group && code !== 0) logConnection(route.title + ' mirror disconnected.');
+        if (groupMirror === group && code !== 0) logConnection('The mirror disconnected.', '', '', phoneForKey(key) || route, route);
       });
       await viewer.started;
       group.routes.set(key, { kind: route.kind, transport: route.transport });
     });
     if (groupMirror === group) {
       const failures = statuses.filter(row => !row.ok);
-      if (failures.length) logConnection(failures.map(row => row.key + ' · ' + row.error).join(' / '));
+      for (const row of failures) logConnection(row.error, '', '', phoneForKey(row.key) || saved.find(d=>d.key===row.key), preferredTarget(row.key));
     }
     publish();
   } catch (error) {
@@ -3472,7 +3559,7 @@ async function batchDevices(keys, operation, pkg) {
           detail: [
             'Apps to install or update: ' + (setup.apks.map(f => path.basename(f)).join(', ') || 'None'),
             'Shared folders: ' + (setup.folders.map(f => path.basename(f)).join(', ') || 'None'),
-            'Files at matching paths in these folders will be replaced.'
+            'Files at matching paths will be replaced. File contents have not been verified against the original phone.'
           ].join('\n'),
         });
         if (confirm.response !== 1) return;
@@ -3516,7 +3603,7 @@ async function startOtg(key) {
     if (otg !== child) return;
     otg = undefined;
     if (code !== 0) logConnection(output.split(/\r?\n/).find((line) => line.includes('ERROR:')) ||
-      'USB input closed. Check USB permissions and close other apps using the phone.');
+      'USB input closed. Check USB permissions and close other apps using the phone.', '', '', phoneForKey(key) || device, device || {kind:'usb'});
     publish();
   });
   await child.started;
@@ -4131,9 +4218,18 @@ if (isTheOnlyInstance) {
       });
       return { opened: true, raised: true };
     });
+    handle('cancel-recovery', requestId => {
+      for (const [id, token] of recoveries) {
+        if (token.requestId !== requestId || token.opening) continue;
+        cancelRecovery(id);
+        log('Recovery', token.name + ' · reconnect cancelled');
+        publish();
+        break;
+      }
+    });
     handle('stop', (key, kind, slot) => {
       const id = sessionID(key, kind, slot);
-      recoveries.delete(id);
+      cancelRecovery(id);
       const session = sessions.get(id);
       if (!session || session.finalizing) return;
       session.stopping = true;
@@ -4326,7 +4422,7 @@ if (isTheOnlyInstance) {
     handle('recording-destination-current', () => settings.recordingDestination || '');
     // A connection problem the page found. It goes to the Logs page with
     // the solution, and does not raise a popup.
-    handle('quiet-failure', (problem, detail) => logQuiet(problem, detail));
+    handle('quiet-failure', (problem, detail, key, kind) => logQuiet(problem, detail, key, kind));
     handle('download-batch', urls => {
       if (!openDownloads()) throw new Error(downloadsError);
       return downloads.addBatch(urls, settings.downloadDestination);
@@ -4493,7 +4589,7 @@ if (isTheOnlyInstance) {
       if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error('Enter the six digits shown on the phone.');
       return pairWireless(address, code);
     });
-    handle('connect', connectWireless);
+    handle('connect', address => connectWireless(address));
     handle('disconnect', disconnectWireless);
     handle('usb-wireless', (...args) => openUsbWireless().action(...args));
     handle('wireless-scan', wirelessServices);
@@ -4558,7 +4654,7 @@ if (isTheOnlyInstance) {
       }));
     });
     handle('broadcast-cancel-retry', id => {
-      if (pendingBroadcasts.has(id)) { recoveries.delete(id); pendingBroadcasts.delete(id); publish(); }
+      if (pendingBroadcasts.has(id)) { cancelRecovery(id); publish(); }
     });
     handle('stream-key', (key) => {
       // The stream key is never written to disk: it lives in memory only, and
@@ -4753,6 +4849,7 @@ if (isTheOnlyInstance) {
       // computer, so they are cleared when the app ends. Nothing is left
       // behind, and the computer forgets them.
       clearDockBundles();
+      for (const id of recoveries.keys()) cancelRecovery(id);
       if (quitting || !sessions.size) return;
       event.preventDefault();
       quitting = true;

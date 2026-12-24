@@ -23,7 +23,7 @@
 // The list is a set of words, because the type of an event is written by
 // hand at the place the event happens. A type that is not in this set is an
 // ordinary event.
-const FAILURE_TYPES = ['Error', 'Failure', 'Crash'];
+const FAILURE_TYPES = ['Error', 'Failure', 'Crash', 'USB warning'];
 
 // The words that say an event was a failure, even under an ordinary type.
 //

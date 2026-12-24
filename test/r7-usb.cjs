@@ -32,7 +32,7 @@ test('the packaged mirror renders video from the USB AQUOS R7', { skip: !resourc
   assert.ok(path.relative(path.resolve(resources), scrcpy).split(path.sep)[0] !== '..',
     'The packaged mirror must be used for this hardware check.');
   const args = mirrorArgs(serial, 'OmniCast R7 test', {
-    audio: 'off', viewOnly: true, size: '640', decoder: 'software'
+    audio: 'off', viewOnly: true, size: '720', decoder: 'software', advancedFlags: { noPowerOn: true }
   });
   const output = await run(scrcpy, [...args, '--time-limit=5'], { env, timeout: 30000 });
   assert.ok(/Texture: [1-9]\d*x[1-9]\d*/.test(output), 'No decoded frame reached the renderer.');

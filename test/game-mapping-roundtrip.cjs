@@ -1,6 +1,6 @@
 'use strict';
 
-const test = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const fs = require('node:fs');
@@ -11,6 +11,10 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { mappingText } = require('../src/game-mapping.cjs');
 
 const root = path.resolve(__dirname, '..');
+const scratch = [];
+after(() => {
+  for (const work of scratch) fs.rmSync(work, { recursive: true, force: true });
+});
 
 // The round-trip test.
 //
@@ -118,6 +122,7 @@ main(int argc, char *argv[]) {
 // shipped client is built from, so it is the tree the test has to read.
 function patchedSources() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-roundtrip-tree.'));
+  scratch.push(work);
   const upstream = path.join(root, 'third_party', 'scrcpy');
 
   const revision = spawnSync('git', ['-C', root, 'ls-tree', 'HEAD', 'third_party/scrcpy'],
@@ -138,6 +143,7 @@ function patchedSources() {
     return null;
   }
 
+  fs.cpSync(path.join(root, 'native'), work, { recursive: true });
   const applied = spawnSync('patch', ['-s', '-d', work, '-p1'],
     { input: fs.readFileSync(path.join(root, 'scripts', 'omnicast-mirror.patch')) });
   if (applied.status !== 0) {
@@ -173,6 +179,10 @@ function buildReader() {
   }
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'omnicast-roundtrip-'));
+  scratch.push(work);
+  // Meson normally generates this header. With no HAVE_* macros compat.c
+  // supplies the portable implementations needed by the standalone reader.
+  fs.writeFileSync(path.join(work, 'config.h'), '');
   const reader = path.join(work, 'reader.c');
   fs.writeFileSync(reader, READER);
 
@@ -185,12 +195,15 @@ function buildReader() {
   ];
 
   // The module logs through the client logger, which needs SDL.
+  const flags = spawnSync('pkg-config', ['--cflags', 'sdl3', 'libavcodec', 'libavformat', 'libavutil'], { encoding: 'utf8' });
   const build = spawnSync('cc',
-    ['-I', tree.src, '-I', '/usr/local/include', '-o', binary, ...sources,
+    ['-I', work, '-I', tree.src, '-I', '/usr/local/include',
+     ...(flags.status === 0 ? flags.stdout.trim().split(/\s+/).filter(Boolean) : []), '-o', binary, ...sources,
      ...sdlLibs()],
     { encoding: 'utf8' });
 
   if (build.status !== 0) {
+    if (flags.status === 0) assert.fail(build.stderr);
     cached = { available: false, reason: build.stderr };
     return cached;
   }

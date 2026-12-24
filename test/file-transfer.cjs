@@ -12,17 +12,26 @@ test('backup retains complete folders after a transfer failure and records the m
   t.after(() => fs.rm(temporary, { recursive: true, force: true }));
   const adb = async ([, , command, arg, remote, local]) => {
     if (command === 'shell') return arg.includes('Pictures') ? '' : 'exists';
+    await fs.mkdir(local);
+    await fs.writeFile(path.join(local, 'photo'), 'fixture');
     if (remote.endsWith('Documents')) throw new Error('Disconnected');
-    await fs.writeFile(local, 'fixture');
   };
   const result = await backupFiles(adb, ['-t', '17'], temporary, ['DCIM', 'Documents', 'Pictures', '../injected']);
   assert.match(result.path, /\.partial$/);
   assert.deepEqual(result.copied, ['DCIM']);
   assert.deepEqual(result.unavailable, ['Pictures']);
   assert.deepEqual(result.failed, ['Documents']);
-  assert.equal(await fs.readFile(path.join(result.path, 'DCIM'), 'utf8'), 'fixture');
+  assert.equal(result.bytes, 7);
+  assert.equal(await fs.readFile(path.join(result.path, 'DCIM', 'photo'), 'utf8'), 'fixture');
   const manifest = JSON.parse(await fs.readFile(path.join(result.path, 'omnicast-backup.json'), 'utf8'));
   assert.deepEqual(manifest.failed, ['Documents']);
+  assert.deepEqual(manifest.inventory, { DCIM: { files: 1, bytes: 7 } });
+  const { readSetup } = require('../src/group-setup.cjs');
+  assert.deepEqual((await readSetup(result.path)).folders, [path.join(result.path, 'DCIM')]);
+  await fs.truncate(path.join(result.path, 'DCIM', 'photo'), 2);
+  await assert.rejects(readSetup(result.path), /changed since backup/);
+  await fs.unlink(path.join(result.path, 'omnicast-backup.json'));
+  await assert.rejects(readSetup(result.path), /Missing backup manifest/);
 });
 
 test('sending rejects duplicate filenames before touching the target and uses a unique folder', async () => {

@@ -4,7 +4,7 @@ const format = 'omnicast-logs-v1';
 const fields = {
   events: ['type','message'],
   failures: ['type','message','category'],
-  connectionProblems: ['title','problem','solution','detail','kind','state'],
+  connectionProblems: ['title','problem','solution','detail','kind','state','deviceLabel','routeLabel','summary'],
 };
 function archive(source) {
   const result = {format};

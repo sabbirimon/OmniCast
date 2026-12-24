@@ -8,27 +8,22 @@ const backupFolders = ['DCIM', 'Pictures', 'Download', 'Movies', 'Music', 'Docum
 const transferTimeout = 60 * 60 * 1000;
 const batchName = () => new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomBytes(3).toString('hex');
 
-// How many bytes a folder holds, after it has been copied.
-//
-// The size is walked rather than added up by the transfer, because the
-// transfer tool does not report it. A folder that cannot be walked counts as
-// nothing, because nothing is known about it.
-async function folderBytes(directory) {
-  let total = 0;
-  const walk = async (current) => {
-    let entries;
-    try { entries = await fs.readdir(current, { withFileTypes: true }); }
-    catch { return; }
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else {
-        try { total += (await fs.stat(full)).size; } catch { /* it went away */ }
-      }
+// Count only regular files in a completed folder. No manifest, failed
+// partial file or linked content belongs in the reported payload.
+async function folderInventory(folder) {
+  if (!(await fs.lstat(folder)).isDirectory()) throw new Error('Expected a regular backup folder.');
+  let bytes = 0, files = 0;
+  async function visit(directory) {
+    for await (const entry of await fs.opendir(directory)) {
+      const child = path.join(directory, entry.name);
+      const stat = await fs.lstat(child);
+      if (stat.isDirectory()) await visit(child);
+      else if (stat.isFile()) { bytes += stat.size; files++; }
+      else throw new Error('Remove the link or special file before restoring: ' + child);
     }
-  };
-  await walk(directory);
-  return total;
+  }
+  await visit(folder);
+  return { files, bytes };
 }
 
 async function backupFiles(adb, target, parent, requested) {
@@ -38,6 +33,7 @@ async function backupFiles(adb, target, parent, requested) {
   const staging = destination + '.partial';
   await fs.mkdir(staging, { mode: 0o700 });
   const copied = [];
+  const inventory = {};
   const unavailable = [];
   const failed = [];
   const startedAt = Date.now();
@@ -47,6 +43,7 @@ async function backupFiles(adb, target, parent, requested) {
       const present = await adb([...target, 'shell', 'if test -d ' + remote + '; then echo exists; fi']);
       if (present !== 'exists') { unavailable.push(name); continue; }
       await adb([...target, 'pull', '-a', remote, path.join(staging, name)], { timeout: transferTimeout });
+      inventory[name] = await folderInventory(path.join(staging, name));
       copied.push(name);
     } catch { failed.push(name); }
   }
@@ -54,10 +51,10 @@ async function backupFiles(adb, target, parent, requested) {
     await fs.rmdir(staging);
     throw new Error('None of the selected folders are available through Android debugging. Unlock the phone and try again.');
   }
-  await fs.writeFile(path.join(staging, 'omnicast-backup.json'), JSON.stringify({ copied, unavailable, failed }, null, 2) + '\n', { mode: 0o600 });
+  await fs.writeFile(path.join(staging, 'omnicast-backup.json'), JSON.stringify({ copied, unavailable, failed, inventory }, null, 2) + '\n', { mode: 0o600 });
   if (!failed.length) await fs.rename(staging, destination);
   // What the backup cost, so a slow backup can be told from a fast one.
-  const bytes = await folderBytes(failed.length ? staging : destination);
+  const bytes = copied.reduce((total, name) => total + inventory[name].bytes, 0);
   return {
     path: failed.length ? staging : destination,
     copied,
@@ -97,4 +94,4 @@ async function sendFiles(adb, target, files, folder) {
   };
 }
 
-module.exports = { backupFiles, backupFolders, sendFiles };
+module.exports = { backupFiles, backupFolders, folderInventory, sendFiles };

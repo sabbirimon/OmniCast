@@ -23,6 +23,8 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
+    "test": "node --test --test-concurrency=3 \"test/*.cjs\"",
+    "test:reconnect": "electron scripts/smoke-reconnect.cjs",
     "package": "node scripts/package.cjs"
   },
   "devDependencies": {

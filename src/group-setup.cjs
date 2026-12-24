@@ -2,25 +2,26 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { backupFolders } = require('./file-transfer.cjs');
-
-async function checkContents(folder) {
-  for (const item of await fs.readdir(folder, { withFileTypes: true })) {
-    const child = path.join(folder, item.name);
-    if (item.isDirectory()) await checkContents(child);
-    else if (!item.isFile()) throw new Error('Remove the link or special file before restoring: ' + child);
-  }
-}
+const { backupFolders, folderInventory } = require('./file-transfer.cjs');
 
 async function readSetup(root) {
   const entries = await fs.readdir(root, { withFileTypes: true });
-  let allowed = backupFolders;
+  let allowed = backupFolders, inventory;
   if (entries.some(e => e.name === 'omnicast-backup.json')) {
     const manifestEntry = entries.find(e => e.name === 'omnicast-backup.json');
     if (!manifestEntry.isFile()) throw new Error('The backup manifest must be a regular file.');
+    if ((await fs.stat(path.join(root, manifestEntry.name))).size > 65536)
+      throw new Error('The backup manifest is too large. Choose another backup.');
     const manifest = JSON.parse(await fs.readFile(path.join(root, manifestEntry.name), 'utf8'));
     if (!Array.isArray(manifest.copied)) throw new Error('This backup has no list of completed folders.');
     allowed = backupFolders.filter(name => manifest.copied.includes(name));
+    inventory = manifest.inventory;
+    if (!allowed.length || allowed.length !== manifest.copied.length ||
+        allowed.some(name => !entries.some(item => item.name === name) ||
+          manifest.failed?.includes(name) || manifest.unavailable?.includes(name)))
+      throw new Error('The backup does not match its completed folders. Check the backup before restoring.');
+  } else if (/^OmniCast-backup-|\.partial$/i.test(path.basename(root))) {
+    throw new Error('Missing backup manifest. This copy may be incomplete. Choose a completed backup.');
   }
   const folders = [];
   const apks = [];
@@ -35,7 +36,9 @@ async function readSetup(root) {
         apks.push(path.join(folder, file.name));
       }
     } else {
-      await checkContents(folder);
+      const actual = await folderInventory(folder);
+      if (inventory !== undefined && (actual.files !== inventory?.[item.name]?.files || actual.bytes !== inventory?.[item.name]?.bytes))
+        throw new Error(item.name + ' has changed since backup. Check the files before restoring.');
       folders.push(folder);
     }
   }

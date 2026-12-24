@@ -22,9 +22,8 @@ const ui = path.join(root, 'src', 'ui');
 // The files the page asks for that live in node_modules. Without them the
 // page's own scripts 404, and the picture shows a broken app.
 const vendors = new Map([
-  ['/xterm.js', require.resolve('@xterm/xterm')],
-  ['/xterm.css', require.resolve('@xterm/xterm/css/xterm.css')],
-  ['/fit.js', require.resolve('@xterm/addon-fit')],
+  ['/ghostty.js', require.resolve('ghostty-web')],
+  ['/ghostty-vt.wasm', require.resolve('ghostty-web/ghostty-vt.wasm')],
   ['/jsqr.js', require.resolve('jsqr')],
   ['/qrcode.js', require.resolve('qrcode-generator')],
 ]);
