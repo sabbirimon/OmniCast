@@ -1110,6 +1110,20 @@ async function setPhoto(key, useCatalog, automatic = false) {
       if (image.isEmpty()) image = undefined;
       else attribution = known;
     }
+    // The photograph on the maker's own page.
+    //
+    // The table that comes with the app only knows the pictures that are on
+    // Wikimedia Commons, and a model that has no picture there used to fall
+    // through to a search that finds nothing for it either. The catalogue
+    // already carries the maker's own address for a dozen models, and that
+    // address was read by no one, so those models were drawn as a phone
+    // although a picture of them was one request away.
+    //
+    // It is asked after the table and before the search, because a picture
+    // on Commons has a photographer and a licence that the app can name, and
+    // a picture on a maker's page has neither. A maker's picture is written
+    // without a credit, which is what the read-back below already expects.
+    if (!image && model.photo) image = await readImage(model.photo);
     if (!image) {
       for await (const photo of modelPhotographs(catalogFetch, model.title, model.retailBrand, known)) {
         image = await readImage(photo.url);
