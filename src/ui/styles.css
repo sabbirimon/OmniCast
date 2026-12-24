@@ -738,3 +738,57 @@ main.page>.guide-card+*,main.page>.log-list,main.page>.settings-grid,.subpage>.c
 .mirror-shortcuts div { display:flex; gap:.65rem; align-items:baseline; }
 .mirror-shortcuts dd { margin:0; }
 .mirror-shortcuts kbd { white-space:nowrap; }
+
+/* The rhythm of the Mirror & record card.
+   ---------------------------------------------------------------------------
+   The card stacks five kinds of thing: the settings a session starts from, the
+   buttons that start it, the options that rarely change, the numbers a running
+   session shows, and where a recording is saved. Every one of them sat four to
+   twelve pixels from the next, so the card read as one block of controls with
+   nothing to say which belonged together.
+
+   The scale below is four steps. Things that belong to one another are a step
+   apart, and things that do not are two. Nothing is closer than the smallest
+   step, so two controls never touch. */
+#device-detail .card { --gap-tight: 6px; --gap: 10px; --gap-wide: 20px; --gap-block: 28px; }
+
+/* The settings. The rows are a step apart, and the block that follows the last
+   row is two steps away so the settings read as a group. */
+#device-detail .card > .options { gap: var(--gap) 13px; margin-block: 0 var(--gap-wide); }
+/* The remember box belongs to the settings above it, so it is a step away from
+   them, not two. */
+#device-detail .card > .checkbox { margin-block: 0 var(--gap-wide); }
+/* A note explains the setting above it, so it sits closer to that setting than
+   to the buttons that follow. */
+#device-detail .card > .capture-note { margin-block: var(--gap) var(--gap); }
+#device-detail .card > .capture-note:last-of-type { margin-block-end: var(--gap-wide); }
+
+/* The buttons. They are a step apart from each other, and two steps from the
+   settings above and from the disclosures below. */
+#device-detail .card > .action-row { gap: var(--gap); margin-block: var(--gap-wide); }
+
+/* The disclosures are the last thing in the group of controls, so they are a
+   step apart from each other and two from the numbers that follow. */
+#device-detail .card > details { margin-block: var(--gap) var(--gap-wide); }
+#device-detail .card > details + details { margin-block-start: 0; }
+
+/* The options that rarely change are their own group. */
+#device-detail .card > .recording-options { margin-block: 0 var(--gap-wide); }
+#device-detail .card > .recording-options .checkbox { margin-block: 0; }
+
+/* The numbers and the destination are the last group, and they are a step
+   apart because a running session reads them together. */
+#device-detail .card > .usb-wifi-shortcut { margin-block: 0 var(--gap); }
+#device-detail .card > #transfer { margin-block: 0 var(--gap-tight); }
+#device-detail .card > .elapsed,
+#device-detail .card > .stat-row { margin-block: var(--gap-tight); }
+#device-detail .card > .recording-destination { margin-block: var(--gap) 0; }
+
+/* The text of the card is small and set close together, which is what makes a
+   dark card look crowded. Smoothing the glyphs and giving the lines a little
+   more room costs nothing and the card reads more calmly. */
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+#device-detail .card > .checkbox,
+#device-detail .card > .capture-note,
+#device-detail .card > #transfer,
+#device-detail .card > .recording-destination { line-height: 1.55; }
