@@ -18,14 +18,23 @@ const transferTimeout = 60 * 60 * 1000;
 //
 // The command is the one Android understands everywhere: it prints one path
 // per line, and it does not fail when the folder is not there.
+//
+// The -p marks a folder with a slash at the end of its name, which is what
+// lets a folder be told from a file. Without it a folder in the watched
+// folder was listed like a file, and a pull of it copied everything inside it
+// into a folder of the computer, which for a folder of photos is thousands of
+// files nobody asked for. isPullable already refuses a name that ends in a
+// slash, and with -p that refusal is now given something to refuse.
 async function listRemote(adb, target, folder) {
   const remote = remoteFolder(folder);
-  const output = await adb([...target, 'shell', 'ls -1 ' + remote + ' 2>/dev/null']);
+  const output = await adb([...target, 'shell', 'ls -1p ' + remote + ' 2>/dev/null']);
   const lines = String(output || '').split('\n')
     .map(line => line.trim())
     .filter(Boolean)
     // The listing holds the names of the files, and the full path is added
     // back, so that the paths of the phone are the ones that are compared.
+    // A name that is already a full path keeps the slash that marks it a
+    // folder, so that the refusal below still sees it.
     .map(name => (name.startsWith('/') ? name : remote + '/' + name));
   return lines;
 }

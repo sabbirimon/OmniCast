@@ -14,7 +14,17 @@ function fakeAdb(listing, options = {}) {
   const adb = async (args) => {
     if (args.includes('shell') && args.some(arg => arg.startsWith('ls -1'))) {
       if (options.listingFails) throw new Error('the folder is not there');
-      return listing;
+      // The names are what the phone holds. A real phone answers a listing
+      // that does not ask for the folder marker with names that carry no
+      // marker, so a folder is named the same way a file is, and only the
+      // flag in the command can tell them apart.
+      const command = args.find(arg => arg.startsWith('ls -1'));
+      const names = Array.isArray(listing) ? listing : String(listing).split('\n').filter(Boolean);
+      const marked = command.includes('-1p');
+      return names.map(name => {
+        if (!options.folders?.includes(name)) return name;
+        return marked ? name + '/' : name;
+      }).join('\n') + (names.length ? '\n' : '');
     }
     if (args.includes('pull')) {
       // The command is "pull -a <source> <destination>".
@@ -52,6 +62,36 @@ test('a listing that already holds a full path is left alone', async () => {
 test('an empty listing holds no file', async () => {
   const adb = fakeAdb('');
   assert.deepStrictEqual(await listRemote(adb, [], 'Download'), []);
+});
+
+test('the listing keeps the slash that marks a folder', async () => {
+  const adb = fakeAdb(['a.txt', 'Photos-001'], { folders: ['Photos-001'] });
+  const listing = await listRemote(adb, ['-s', 'abc'], 'Download');
+  assert.deepStrictEqual(listing, ['/sdcard/Download/a.txt', '/sdcard/Download/Photos-001/']);
+});
+
+test('a folder in the watched folder is not pulled', async () => {
+  // A folder was listed like a file, and a pull of it copied everything
+  // inside it to the computer, which for a folder of photos is thousands of
+  // files nobody asked for.
+  const destination = await tempFolder();
+  const adb = fakeAdb(['a.txt', 'Photos-001', 'IMO'], { folders: ['Photos-001', 'IMO'] });
+  const seen = new Set();
+  const result = await pullArrivals(adb, ['-s', 'abc'], 'Download', destination, seen);
+  assert.deepStrictEqual(result.pulled, ['a.txt']);
+  assert.deepStrictEqual(adb.pulls.map(pull => pull.source), ['/sdcard/Download/a.txt']);
+  assert.strictEqual(seen.has('/sdcard/Download/Photos-001/'), false);
+  assert.strictEqual(seen.has('/sdcard/Download/IMO/'), false);
+});
+
+test('a folder alone in the watched folder leaves nothing behind', async () => {
+  const destination = await tempFolder();
+  const adb = fakeAdb(['Photos-001'], { folders: ['Photos-001'] });
+  const seen = new Set();
+  const result = await pullArrivals(adb, ['-s', 'abc'], 'Download', destination, seen);
+  assert.strictEqual(result, null);
+  assert.strictEqual(adb.pulls.length, 0);
+  assert.deepStrictEqual(await fs.readdir(destination), []);
 });
 
 test('the files that arrived are pulled into a folder of their own', async () => {
