@@ -1092,6 +1092,7 @@ async function setPhoto(key, useCatalog, automatic = false) {
   if (useCatalog === true) {
     if (!model.catalogPhoto) throw new Error('Identify this model before looking up its photo.');
     const tried = new Set();
+    let unreachable = false;
     const readImage = async (url) => {
       if (!url || tried.has(url)) return;
       tried.add(url);
@@ -1101,7 +1102,12 @@ async function setPhoto(key, useCatalog, automatic = false) {
           const decoded = nativeImage.createFromBuffer(product.data);
           if (!decoded.isEmpty()) return decoded;
         }
-      } catch { /* Try the next source if this thumbnail is unavailable. */ }
+      } catch (error) {
+        // A source that is unreachable because the network is down is kept,
+        // so that the panel can say that the picture is a connection away
+        // rather than that no picture exists.
+        if (offlineErrors.test(String(error?.message || '') + ' ' + String(error?.cause?.message || '') + ' ' + String(error?.cause?.code || ''))) unreachable = true;
+      }
     };
     const known = photoTable.lookup(model.title, model.retailBrand);
     const local = photoTable.localArtwork(known);
@@ -1130,7 +1136,14 @@ async function setPhoto(key, useCatalog, automatic = false) {
         if (image) { attribution = photo; break; }
       }
     }
-    if (!image) throw new Error('Could not load a verified model photo. Try again or choose a photo from your computer.');
+    if (!image) {
+      // Every source was tried and none gave a picture. Whether that was
+      // because the network could not be reached is carried out of here, so
+      // that the panel can say which of the two it was.
+      const failure = new Error('Could not load a verified model photo. Try again or choose a photo from your computer.');
+      failure.unreachable = unreachable;
+      throw failure;
+    }
   } else {
     const answer = await dialog.showOpenDialog(window, {
       title: 'Choose a device photo', properties: ['openFile'],
@@ -1162,6 +1175,7 @@ async function setPhoto(key, useCatalog, automatic = false) {
   }
   // The picture of the phone has changed, so the answer about which file it
   // is in is no longer the right one.
+  photoStates.delete(phone.key);
   forgetPhotos();
   refreshMirrorPhotos(phone.key, mirrorPortraitFile(phone));
   publish();
@@ -1175,8 +1189,12 @@ function loadCatalogPhotos() {
     if (file) { refreshMirrorPhotos(phone.key, file); continue; }
     if ((photoAttempts.get(catalog) || 0) > Date.now()) continue;
     photoAttempts.set(catalog, Infinity);
-    setPhoto(phone.key, true, true).then(() => photoAttempts.delete(catalog), () => {
+    setPhoto(phone.key, true, true).then(() => photoAttempts.delete(catalog), (error) => {
       photoAttempts.set(catalog, Date.now() + 5 * 60_000);
+      // The reason is remembered and published, so that the panel can say
+      // whether the picture is a connection away or whether none exists.
+      notePhotoFailure(phone.key, error?.unreachable ? { message: 'offline' } : error);
+      publish();
     });
   }
 }
@@ -1196,6 +1214,38 @@ function loadCatalogPhotos() {
 // they plug a phone in: the phone is on the list at once, and its picture
 // comes when it has been fetched.
 let photosDeferred = false;
+
+// Why the picture of a model was not found.
+//
+// The fetch used to end in silence. A phone whose picture could not be had
+// showed an icon, and nothing said whether the computer was off the network,
+// whether the picture was still being fetched, or whether no picture of that
+// model exists to be had. The three look the same on the screen and mean
+// different things, so the reason is kept and the panel says which it was.
+//
+// The reason is cleared as soon as a picture is found, so a phone that was
+// offline and is then connected does not keep saying that it was.
+const photoStates = new Map();
+
+// Whether the fetch failed because the network could not be reached, as
+// opposed to a picture that was fetched and turned out to be unusable.
+//
+// The catalog server being unavailable says nothing about the network, and a
+// fetch that was cut off after twelve seconds is a slow link rather than no
+// link. Only the errors that a missing network raises are counted.
+const offlineErrors = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETDOWN|ENETUNREACH|EHOSTUNREACH|network.*(?:down|unreachable)|fetch failed|failed to fetch|load failed|internet.*(?:offline|disconnected)|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/i;
+
+
+function photoStateOf(key) {
+  return photoStates.get(key) || '';
+}
+
+function notePhotoFailure(key, error) {
+  // The fetch itself says when the network could not be reached, and the text
+  // of the error is read as well for a failure that came from elsewhere.
+  const text = String(error?.message || '') + ' ' + String(error?.cause?.message || '') + ' ' + String(error?.cause?.code || '');
+  photoStates.set(key, error?.unreachable || offlineErrors.test(text) ? 'offline' : 'none');
+}
 
 function deferCatalogPhotos() {
   if (photosDeferred || quitting) return;
@@ -1255,6 +1305,9 @@ function snapshot() {
         ...phone, title: model.title, style: model.style, brand: model.brand, retailBrand: model.retailBrand,
         brandLogo: logo(model.brand, phone.manufacturer), catalogPhoto: model.catalogPhoto, attribution,
         photo: url,
+        // Why there is no picture: the network could not be reached, or no
+        // picture of this model was found. Empty when nothing was tried yet.
+        photoState: url ? '' : photoStateOf(phone.key),
         missing,
         connections: phone.connections.map(({ serial, hardwareSerial, photo: manufacturerImage, ...connection }) => ({ ...connection, powerActions: power.actionsFor(connection.state) })),
       };

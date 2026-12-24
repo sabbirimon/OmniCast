@@ -1877,7 +1877,9 @@ function renderDetail() {
     + (phone.canSave ? '<button type="button" class="button secondary" data-action="save">' + (phone.saved ? 'Edit saved device' : 'Save device') + '</button>' : '')
     + (phone.saved ? '<button type="button" class="link" data-action="forget">Forget</button>' : '') + '</div></div>'
     + (phone.photo ? '' : '<div class="device-photo-options"><span>Using a device icon</span>'
-      + (phone.catalogPhoto ? '<button type="button" class="link" data-action="productPhoto">Find model photo</button>' : '')
+      + (phone.photoState === 'offline' ? '<span class="photo-why">The model photo needs an internet connection. Connect to the internet and it is fetched on its own.</span>'
+        : phone.photoState === 'none' ? '<span class="photo-why">No free photo of this model was found. You can choose one from your computer.</span>' : '')
+      + (phone.catalogPhoto ? '<button type="button" class="link" data-action="productPhoto">' + (phone.photoState ? 'Try again' : 'Find model photo') + '</button>' : '')
       + '<button type="button" class="link" data-action="localPhoto">Choose photo…</button>' + phoneDBLink(phone) + '</div>')
     + '<section class="card"><div class="card-head"><h2>Mirror &amp; record</h2><div id="live-badges" class="toolbar">' + live + '</div></div>'
     + (!connections && !total.length ? '<div class="mirror-offline"><p>Reconnect this phone over USB or Wi-Fi to mirror or record.</p>'
