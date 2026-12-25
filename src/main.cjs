@@ -324,6 +324,7 @@ const connectionProblems = [];
 const connectionContext = require('./connection-context.cjs');
 const usbEvidence = require('./usb-evidence.cjs');
 const usbLink = require('./usb-link.cjs');
+const player = require('./player.cjs');
 let nextProblemId = 0, dismissedProblem = 0;
 // The recent notices of the app.
 //
@@ -4263,7 +4264,13 @@ if (isTheOnlyInstance) {
     handle('call-open', (id, name) => {
       const entry = callManager.entryFor(id);
       if (!entry.files.some(f => f.name === name)) throw new Error('Choose a recorded media file.');
-      return shell.openPath(path.join(entry.directory, name));
+      const file = path.join(entry.directory, name);
+      // A recording is played by VLC when VLC is installed, because it plays
+      // every format a phone can produce and the system player does not. VLC
+      // is started as a program of its own and nothing of it is bundled, so
+      // its licence does not touch this app.
+      if (player.isMedia(name) && player.open(file)) return '';
+      return shell.openPath(file);
     });
     handle('external-display-tools', externalDisplayTools);
     handle('desktop-mode-state', async (key, kind) => {
