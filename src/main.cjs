@@ -3001,10 +3001,20 @@ async function startSession(key, kind, request, previousPlan, recoveryActive, us
           // the mirror runs. The panel shows the reading, so the number is
           // this session's and not a figure from a bench.
           relay.onSent = ms => {
-            const reading = session.latency.add(ms);
+            session.latency.add(ms);
             // The panel is updated at the pace of the sessions, not at the
             // pace of the keys.
-            if (reading.count % 5 === 0) publish();
+            //
+            // The count of the reading cannot be used for that. It is the
+            // size of the window the meter keeps, which stops at thirty, and
+            // thirty is a multiple of five, so from the thirtieth key onward
+            // every single write published the whole state. A held key or a
+            // scroll sent one snapshot for each event.
+            const now = Date.now();
+            if (now - (session.lastLatencyPublish || 0) >= 1000) {
+              session.lastLatencyPublish = now;
+              publish();
+            }
           };
           // The device -> host direction. The native client copies the raw
           // device messages back, and the clipboard reply is the one the app
