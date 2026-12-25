@@ -112,6 +112,9 @@ let controlCheck;
 const deviceTiles = new Map();
 // The quick settings tiles of each phone, grouped as the phone has them.
 const deviceTileGroups = new Map();
+// The apps each phone can open, and the ones the person has chosen to show.
+const deviceApps = new Map();
+const deviceAppFilter = new Map();
 // The state of each switchable tile of each phone, so the panel can say which
 // tiles are on.
 const deviceTileStates = new Map();
@@ -130,6 +133,9 @@ const nativeShortcuts = {
   Privacy: ['privacy', 'location', 'accessibility', 'notificationsMenu', 'cast', 'developer'],
 };
 const pendingSessions = new Set();
+// How many apps are drawn before the list is cut. A phone can carry well over
+// a hundred, and a grid of all of them is a wall rather than a control.
+const APP_SHORTCUT_LIMIT = 24;
 
 // Tell the user what happened.
 //
@@ -1597,7 +1603,48 @@ function renderShortcuts(disabled) {
     + '>Load pinned app tiles</button></div>'
     + (customTiles ? '<h3 class="shortcut-group">Pinned app tiles</h3><div class="pad">' + customTiles + '</div>'
       : tiles ? '<p class="capture-note">No app tiles are pinned for this Android user.</p>' : '')
-    + '<p class="capture-note">Open Android tiles for device-specific and installed app shortcuts such as Flashlight, Camera access, and Quick Share.</p></section>';
+    + '<p class="capture-note">Open Android tiles for device-specific and installed app shortcuts such as Flashlight, Camera access, and Quick Share.</p>'
+    + appShortcutsSection(disabled) + '</section>';
+}
+
+// The apps of the connected phone, as buttons that open them.
+//
+// The list comes from the phone, so it matches whatever is installed rather
+// than a fixed set that would be wrong on half the phones. With a hundred and
+// sixty apps on a phone a full grid is unusable, so it is shown as a search
+// box over a short list: the filter is applied as the person types and the
+// list is capped, with a note saying how many more there are.
+function appShortcutsSection(disabled) {
+  const key = current().phone?.key;
+  const apps = deviceApps.get(key);
+  const filter = (deviceAppFilter.get(key) || '').trim();
+  if (!apps) {
+    return '<h3 class="shortcut-group">Apps</h3><div class="action-row device-tools">'
+      + '<button type="button" class="button secondary" data-action="loadApps"' + disabled + '>Load installed apps</button></div>';
+  }
+  if (!apps.known) {
+    return '<h3 class="shortcut-group">Apps</h3>'
+      + '<p class="capture-note">The phone did not list its apps. Unlock it and try again.</p>';
+  }
+  if (!apps.apps.length) {
+    return '<h3 class="shortcut-group">Apps</h3>'
+      + '<p class="capture-note">This phone has no launchable apps.</p>';
+  }
+  const needle = filter.toLowerCase();
+  const matched = needle
+    ? apps.apps.filter(app => app.label.toLowerCase().includes(needle) || app.package.toLowerCase().includes(needle))
+    : apps.apps;
+  const shown = matched.slice(0, APP_SHORTCUT_LIMIT);
+  const rows = shown.map(app => '<button type="button" class="button secondary app-shortcut" data-open-app="'
+    + esc(app.package) + '" title="' + esc(app.package) + '"' + disabled + '>' + esc(app.label) + '</button>').join('');
+  const more = matched.length - shown.length;
+  return '<h3 class="shortcut-group">Apps</h3>'
+    + '<div class="app-filter"><label>Find an app<input type="search" data-app-filter value="' + esc(filter)
+    + '" placeholder="Search ' + apps.apps.length + ' apps"' + disabled + '></label></div>'
+    + (rows ? '<div class="pad app-pad">' + rows + '</div>' : '<p class="capture-note">No app matches that.</p>')
+    + (more > 0 ? '<p class="capture-note">' + more + ' more app' + (more === 1 ? '' : 's')
+      + (needle ? ' match. Keep typing to narrow it.' : ' not shown. Search to find one.') + '</p>' : '')
+    + '<p class="capture-note">Opening an app takes the phone away from the mirror until you come back.</p>';
 }
 
 // A quick settings tile of the connected phone.
@@ -3053,6 +3100,21 @@ document.addEventListener('click', async (event) => {
     }
     return;
   }
+  if (action === 'loadApps' && route?.state === 'device') {
+    const result = await invokeKind(window.omni.installedApps(phone.key, route.kind));
+    if (result) {
+      deviceApps.set(phone.key, result.result);
+      if (current().phone?.key === phone.key) renderDetail();
+    }
+    return;
+  }
+  // Opening an app is not a toggle, so it says what it did rather than
+  // quietly taking the phone away from the mirror.
+  if (button.dataset.openApp && route?.state === 'device') {
+    const answer = await invokeKind(window.omni.openApp(phone.key, route.kind, button.dataset.openApp));
+    if (answer) showNotice('Opened ' + button.textContent.trim() + ' on the phone.', 'success');
+    return;
+  }
   if (button.dataset.tile !== undefined && route?.state === 'device') {
     const component = deviceTiles.get(phone.key)?.[Number(button.dataset.tile)];
     if (component) await invokeKind(window.omni.clickQuickTile(phone.key, route.kind, component));
@@ -3514,6 +3576,19 @@ document.addEventListener('input', (event) => {
   if (field.dataset.advanced) {
     advanced[field.dataset.advanced] = field.type === 'checkbox' ? field.checked : field.value.trim();
     rememberMirror();
+    return;
+  }
+  // The app search filters as the person types. The list is redrawn rather
+  // than patched, so the count under it and the buttons stay in step; the
+  // caret is put back where it was, because redrawing a field loses it.
+  if (field.dataset.appFilter !== undefined) {
+    const key = current().phone?.key;
+    if (!key) return;
+    deviceAppFilter.set(key, field.value);
+    const caret = field.selectionStart;
+    renderDetail();
+    const again = document.querySelector('[data-app-filter]');
+    if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(caret, caret); }
   }
 });
 

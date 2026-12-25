@@ -115,6 +115,8 @@ contextBridge.exposeInMainWorld('omni', {
   clipboardPush: (key, kind, text) => ipcRenderer.invoke('clipboard-push', key, kind, text),
   clipboardGet: (key, kind) => ipcRenderer.invoke('clipboard-get', key, kind),
   quickTiles: (key, kind) => ipcRenderer.invoke('quick-tiles', key, kind),
+  installedApps: (key, kind) => ipcRenderer.invoke('installed-apps', key, kind),
+  openApp: (key, kind, pkg) => ipcRenderer.invoke('open-app', key, kind, pkg),
   clickQuickTile: (key, kind, component) => ipcRenderer.invoke('quick-tile-click', key, kind, component),
   deviceTiles: (key, kind) => ipcRenderer.invoke('device-tiles', key, kind),
   deviceTileStates: (key, kind) => ipcRenderer.invoke('device-tile-states', key, kind),

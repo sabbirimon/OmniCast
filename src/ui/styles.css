@@ -892,3 +892,12 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
    the row indented for a picture that is not there. A row whose picture is
    hidden falls back to the plain layout. */
 .session-row.has-photo:has(.session-photo[hidden]){padding-left:10px;gap:6px}
+
+/* The apps of the connected phone. The search box sits above a grid of
+   buttons, and the grid is allowed to scroll rather than growing the panel
+   without limit: a phone can carry well over a hundred apps. */
+.app-filter{margin:6px 0 8px}
+.app-filter label{display:grid;gap:4px;font-size:var(--type-note,12px);color:var(--muted)}
+.app-filter input{width:100%;max-width:320px}
+.app-pad{max-height:230px;overflow-y:auto;align-content:start}
+.app-shortcut{justify-content:flex-start;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

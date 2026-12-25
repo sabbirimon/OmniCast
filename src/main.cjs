@@ -24,6 +24,7 @@ const studioResources = process.defaultApp && fs.existsSync(path.join(appResourc
 const { pathToFileURL } = require('node:url');
 const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress, engineFallbackState } = require('./devices.cjs');
 const { createAgentServer } = require('./agent-server.cjs');
+const { parseApps, validComponent, validPackage } = require('./installed-apps.cjs');
 const { createAgentBridge } = require('./agent-bridge.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
@@ -2131,6 +2132,11 @@ async function clickQuickTile(key, kind, component) {
 // A phone that does not answer is not an error: the page then falls back to
 // the settings it knows, and says so.
 const deviceTileCache = new Map();
+// The apps a phone can open. They do not change while a phone stays
+// connected, so the answer is kept for a minute rather than being asked for
+// every time the panel is drawn.
+const installedAppCache = new Map();
+const installedAppAge = 60_000;
 const deviceTileAge = 60_000;
 
 async function deviceTiles(key, kind) {
@@ -4754,6 +4760,42 @@ if (isTheOnlyInstance) {
     handle('clipboard-push', (key, kind, text) => clipboardService.set(key, kind, text, { paste: false }));
     handle('clipboard-get', (key, kind) => clipboardService.get(key, kind));
     handle('quick-tiles', quickTiles);
+
+    // The apps a phone can open, as shortcuts.
+    //
+    // The phone answers with package and activity names only, so the label is
+    // worked out in installed-apps.cjs. A phone that does not answer is not an
+    // error: the panel then says there is no list rather than showing nothing.
+    handle('installed-apps', async (key, kind) => {
+      const target = requireDevice(key, kind);
+      const cached = installedAppCache.get(key);
+      if (cached && Date.now() - cached.at < installedAppAge && cached.kind === kind) return cached.value;
+      const listing = await adb([...adbTarget(target), 'shell', 'cmd', 'package', 'query-activities',
+        '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER'],
+      { timeout: 20000 }).catch(() => '');
+      const value = { apps: parseApps(listing), known: listing.length > 0, at: Date.now(), kind };
+      installedAppCache.set(key, value);
+      return value;
+    });
+
+    // Open one of them.
+    //
+    // The package is checked here as well as in the page, because a caller is
+    // not obliged to honour a schema, and it is passed as its own argument
+    // rather than being built into a command line.
+    handle('open-app', async (key, kind, pkg) => {
+      const name = validPackage(pkg);
+      if (!name) throw new Error('That is not an app on this phone.');
+      const target = requireDevice(key, kind);
+      const route = adbTarget(target);
+      const component = await resolveLauncher(adb, route, name);
+      if (!validComponent(component)) throw new Error('The phone did not name an activity to open.');
+      const out = await adb([...route, 'shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+        '-c', 'android.intent.category.LAUNCHER', '-n', "'" + component + "'"], { timeout: 15000 });
+      if (!/^Status:\s*ok\s*$/im.test(out) || /^(?:Error|Exception)/im.test(out))
+        throw new Error('Android did not confirm that the app opened. Unlock the phone and try again.');
+      return component;
+    });
     handle('quick-tile-click', clickQuickTile);
     handle('device-tiles', deviceTiles);
     handle('device-tile-states', deviceTileStates);
