@@ -60,12 +60,23 @@ async function pullArrivals(adb, target, folder, destination, seen, options = {}
   const failed = [];
   for (const remote of arrivals) {
     const name = uniqueName(fileName(remote), taken);
+    // The file is pulled under a name that says it is not finished, and it is
+    // given its real name only once the whole of it is on the computer.
+    //
+    // A pull writes straight to where it is told, so one that is cut off left
+    // a file that looked finished and was not. It was not removed, so the
+    // person kept a broken copy, and because a file that failed is not
+    // remembered the same one was tried again every check, each time leaving
+    // another broken copy in a folder of its own.
+    const partial = path.join(output, '.' + name + '.partial');
     try {
-      await adb([...target, 'pull', '-a', remote, path.join(output, name)], { timeout: transferTimeout });
+      await adb([...target, 'pull', '-a', remote, partial], { timeout: transferTimeout });
+      await fs.rename(partial, path.join(output, name));
       taken.add(name);
       pulled.push(name);
       seen.add(remote);
     } catch {
+      await fs.rm(partial, { force: true }).catch(() => {});
       // A file that cannot be pulled is not remembered, so it is tried again
       // at the next check.
       failed.push(name);

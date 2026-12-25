@@ -94,6 +94,30 @@ test('a folder alone in the watched folder leaves nothing behind', async () => {
   assert.deepStrictEqual(await fs.readdir(destination), []);
 });
 
+test('a pull that is cut off leaves nothing behind', async () => {
+  // A pull writes straight to where it is told, so one that failed used to
+  // leave a file that looked finished and was not, and the same file was
+  // tried again at every check, each time leaving another broken copy.
+  const destination = await tempFolder();
+  const adb = fakeAdb(['a.txt'], { pullFails: () => true });
+  const seen = new Set();
+  const result = await pullArrivals(adb, ['-s', 'abc'], 'Download', destination, seen);
+  assert.deepStrictEqual(result.failed, ['a.txt']);
+  assert.strictEqual(seen.has('/sdcard/Download/a.txt'), false);
+  // The empty batch folder is taken away, and no .partial is left in it.
+  assert.deepStrictEqual(await fs.readdir(destination), []);
+});
+
+test('a file is only given its name once all of it has arrived', async () => {
+  const destination = await tempFolder();
+  const adb = fakeAdb(['a.txt']);
+  const seen = new Set();
+  const result = await pullArrivals(adb, ['-s', 'abc'], 'Download', destination, seen);
+  const folder = path.join(destination, path.basename(result.folder));
+  assert.deepStrictEqual(await fs.readdir(folder), ['a.txt']);
+  assert.strictEqual(adb.pulls[0].destination.endsWith('.partial'), true);
+});
+
 test('the files that arrived are pulled into a folder of their own', async () => {
   const destination = await tempFolder();
   const adb = fakeAdb('a.txt\nb.txt\n');
