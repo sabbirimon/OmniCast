@@ -200,50 +200,86 @@ test('a phone that floods the pipe is cut off instead of filling memory', async 
   delete process.env.FAKE_ADB_MODE;
 });
 
+// A stand-in for the real relay: a framed socket to the native client that
+// takes a finished control packet through sendControl and reports whether the
+// client is there through `connected`.
+function fakeRelay({ refuse = false } = {}) {
+  const sent = [];
+  return {
+    sent,
+    connected: true,
+    sendControl(packet) {
+      if (refuse) return false;
+      sent.push(packet);
+      return true;
+    },
+  };
+}
+
 test('a running mirror is used for touches, and a dead one falls back to adb', async () => {
-  const written = [];
-  const live = { write: buffer => written.push(buffer) };
+  const live = fakeRelay();
   const { api, calls } = bridge({ relayFor: () => live });
   await api.tap(device, 630, 1365);
   // Two 32-byte packets, a press and a release.
-  assert.equal(written.length, 2);
-  assert.equal(written[0][0], 2);
-  assert.equal(written[0][1], 0);
-  assert.equal(written[1][1], 1);
-  assert.equal(written[0].length, 32);
+  assert.equal(live.sent.length, 2);
+  assert.equal(live.sent[0][0], 2);
+  assert.equal(live.sent[0][1], 0);
+  assert.equal(live.sent[1][1], 1);
+  assert.equal(live.sent[0].length, 32);
   assert.equal(calls().length, 0, 'a working mirror must not also call adb');
 
-  const dead = { write: () => { throw new Error('socket closed'); } };
-  const fallback = bridge({ relayFor: () => dead });
-  await fallback.api.tap(device, 630, 1365);
-  assert.equal(fallback.calls().length, 1, 'a dead mirror must not lose the tap');
-  assert.deepEqual(fallback.calls()[0].args.slice(-4), ['input', 'tap', '630', '1365']);
+  // A mirror whose client has not arrived is not used at all.
+  const absent = fakeRelay();
+  absent.connected = false;
+  const noMirror = bridge({ relayFor: () => absent });
+  await noMirror.api.tap(device, 630, 1365);
+  assert.equal(noMirror.calls().length, 1);
+  assert.equal(absent.sent.length, 0);
+
+  // A mirror that throws, or one that refuses the press, must not lose the tap.
+  for (const bad of [{ connected: true, sendControl: () => { throw new Error('socket closed'); } }, fakeRelay({ refuse: true })]) {
+    const fallback = bridge({ relayFor: () => bad });
+    await fallback.api.tap(device, 630, 1365);
+    assert.equal(fallback.calls().length, 1, 'a broken mirror must not lose the tap');
+    assert.deepEqual(fallback.calls()[0].args.slice(-4), ['input', 'tap', '630', '1365']);
+  }
 });
 
 test('a running mirror is used for text, and a dead one falls back without losing it', async () => {
-  const written = [];
-  const { api, calls } = bridge({ relayFor: () => ({ write: buffer => written.push(buffer) }) });
+  const live = fakeRelay();
+  const { api, calls } = bridge({ relayFor: () => live });
   await api.type(device, 'hello');
-  assert.equal(written.length, 1);
-  assert.equal(written[0][0], 1);
-  assert.equal(written[0].subarray(5).toString('utf8'), 'hello');
+  assert.equal(live.sent.length, 1);
+  assert.equal(live.sent[0][0], 1);
+  assert.equal(live.sent[0].subarray(5).toString('utf8'), 'hello');
   assert.equal(calls().length, 0);
 
-  const fallback = bridge({ relayFor: () => ({ write: () => { throw new Error('socket closed'); } }) });
-  await fallback.api.type(device, 'hello');
-  assert.equal(fallback.calls().length, 1);
-  assert.ok(fallback.calls()[0].stdin.includes(Buffer.from('hello', 'utf8').toString('base64')));
+  // Text over a relay carries no shell at all, so hostile text is just text.
+  const hostile = fakeRelay();
+  const viaRelay = bridge({ relayFor: () => hostile });
+  await viaRelay.api.type(device, 'a; echo PWN $(id) `id` | id && id');
+  assert.equal(hostile.sent[0].subarray(5).toString('utf8'), 'a; echo PWN $(id) `id` | id && id');
+
+  for (const bad of [{ connected: true, sendControl: () => { throw new Error('socket closed'); } }, fakeRelay({ refuse: true })]) {
+    const fallback = bridge({ relayFor: () => bad });
+    await fallback.api.type(device, 'hello');
+    assert.equal(fallback.calls().length, 1, 'a broken mirror must not lose the text');
+    assert.ok(fallback.calls()[0].stdin.includes(Buffer.from('hello', 'utf8').toString('base64')));
+  }
 });
 
 test('a swipe over a running mirror moves in steps and ends where asked', async () => {
-  const written = [];
-  const { api, calls } = bridge({ relayFor: () => ({ write: buffer => written.push(buffer) }) });
+  const live = fakeRelay();
+  const { api, calls } = bridge({ relayFor: () => live });
   await api.swipe(device, 100, 2000, 100, 800, 160);
-  assert.ok(written.length >= 3, 'a swipe needs a press, moves, and a release');
-  assert.equal(written[0][1], 0, 'starts with a press');
-  assert.equal(written.at(-1)[1], 1, 'ends with a release');
+  assert.ok(live.sent.length >= 3, 'a swipe needs a press, moves, and a release');
+  assert.equal(live.sent[0][1], 0, 'starts with a press');
+  assert.equal(live.sent.at(-1)[1], 1, 'ends with a release');
   // Every packet is a touch packet of the right size.
-  for (const packet of written) { assert.equal(packet[0], 2); assert.equal(packet.length, 32); }
+  for (const packet of live.sent) { assert.equal(packet[0], 2); assert.equal(packet.length, 32); }
+  // It really travels: the last move is above the first press.
+  const yOf = packet => packet.readUInt32BE(14);
+  assert.ok(yOf(live.sent.at(-1)) < yOf(live.sent[0]));
   assert.equal(calls().length, 0);
 });
 

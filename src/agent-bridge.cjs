@@ -83,8 +83,16 @@ function createAgentBridge({ adb, relayFor, listDevices, screenSize, log = () =>
   const forDevice = device => (device.serial ? ['-s', device.serial] : []);
 
   // The mirror's control socket, when a mirror is running for this phone.
+  //
+  // The relay is a framed socket to the native client, not a stream: it takes
+  // a finished scrcpy control packet through sendControl and says whether the
+  // client is there through `connected`. Anything sent before the client
+  // arrives is queued, and sendControl answers false when it cannot hold more.
   const relay = device => {
-    try { return relayFor ? relayFor(device) : null; } catch { return null; }
+    try {
+      const link = relayFor ? relayFor(device) : null;
+      return link && link.connected ? link : null;
+    } catch { return null; }
   };
 
   // A whole number, or nothing goes to the phone.
@@ -142,9 +150,11 @@ function createAgentBridge({ adb, relayFor, listDevices, screenSize, log = () =>
           // The protocol wants a share of the screen, not pixels.
           const shareX = px / size.width;
           const shareY = py / size.height;
-          link.write(touchPacket('down', shareX, shareY, size.width, size.height));
+          // A press that is not accepted would leave the finger down for ever,
+          // so a refusal falls through to adb rather than being ignored.
+          if (!link.sendControl(touchPacket('down', shareX, shareY, size.width, size.height))) throw new Error('the mirror refused the press');
           await new Promise(resolve => setTimeout(resolve, holdMs));
-          link.write(touchPacket('up', shareX, shareY, size.width, size.height));
+          link.sendControl(touchPacket('up', shareX, shareY, size.width, size.height));
           log(`tap via relay ${px},${py}`);
           return { via: 'relay' };
         } catch (error) {
@@ -163,16 +173,16 @@ function createAgentBridge({ adb, relayFor, listDevices, screenSize, log = () =>
         try {
           const size = await screenSize(device);
           const steps = Math.max(2, Math.min(24, Math.round(ms / 16)));
-          link.write(touchPacket('down', values[0] / size.width, values[1] / size.height, size.width, size.height));
+          if (!link.sendControl(touchPacket('down', values[0] / size.width, values[1] / size.height, size.width, size.height))) throw new Error('the mirror refused the press');
           for (let step = 1; step < steps; step += 1) {
             const share = step / steps;
-            link.write(touchPacket('move',
+            link.sendControl(touchPacket('move',
               (values[0] + (values[2] - values[0]) * share) / size.width,
               (values[1] + (values[3] - values[1]) * share) / size.height,
               size.width, size.height));
             await new Promise(resolve => setTimeout(resolve, ms / steps));
           }
-          link.write(touchPacket('up', values[2] / size.width, values[3] / size.height, size.width, size.height));
+          link.sendControl(touchPacket('up', values[2] / size.width, values[3] / size.height, size.width, size.height));
           log(`swipe via relay ${values.slice(0, 4).join(',')}`);
           return { via: 'relay' };
         } catch (error) { log(`relay swipe failed, using adb instead: ${error.message}`); }
@@ -193,7 +203,7 @@ function createAgentBridge({ adb, relayFor, listDevices, screenSize, log = () =>
       const link = relay(device);
       if (link) {
         try {
-          link.write(textPacket(value));
+          if (!link.sendControl(textPacket(value))) throw new Error('the mirror refused the text');
           log('text via relay');
           return { via: 'relay' };
         } catch (error) { log(`relay text failed, using adb instead: ${error.message}`); }
