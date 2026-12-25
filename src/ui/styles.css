@@ -881,3 +881,14 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .settings-feature-title{margin-bottom:14px;font-size:18px;letter-spacing:-.4px;text-wrap:balance}
 .settings-feature > .guide-card:last-child{margin-bottom:0}
 .settings-feature .page-intro{display:none}
+
+/* A session row shows the phone's picture beside its name, so a row can be
+   recognised without reading it. The picture is the same one the device panel
+   uses, at the size that fits a row rather than a panel. */
+.session-row.has-photo{padding-left:8px;gap:9px}
+.session-photo{width:24px;height:36px;object-fit:contain;flex:0 0 auto;border-radius:3px}
+.session-row.has-photo .link{flex:1 1 auto;min-width:0}
+/* A picture that failed to load is hidden by the shared handler, which leaves
+   the row indented for a picture that is not there. A row whose picture is
+   hidden falls back to the plain layout. */
+.session-row.has-photo:has(.session-photo[hidden]){padding-left:10px;gap:6px}

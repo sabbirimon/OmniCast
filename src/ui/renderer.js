@@ -381,16 +381,20 @@ function brandMark(phone) {
   return label ? '<span class="brand-label">' + esc(label) + '</span>' : '';
 }
 
+// A picture that arrives hides the icon it was standing in for, and a picture
+// that fails puts the icon back. Not every picture has an icon beside it: a
+// session row shows the picture on its own, so the sibling is optional and
+// must not be assumed.
 document.addEventListener('load', event => {
   const img = event.target;
   if (!img.matches?.('[data-device-photo],[data-brand-image]')) return;
-  if (img.naturalWidth) img.previousElementSibling.hidden = true;
+  if (img.naturalWidth && img.previousElementSibling) img.previousElementSibling.hidden = true;
 }, true);
 document.addEventListener('error', event => {
   const img = event.target;
   if (!img.matches?.('[data-device-photo],[data-brand-image]')) return;
   img.hidden = true;
-  img.previousElementSibling.hidden = false;
+  if (img.previousElementSibling) img.previousElementSibling.hidden = false;
 }, true);
 
 function deviceStatus(phone) {
@@ -669,8 +673,19 @@ function renderSessions() {
     // The desktop mode is a session of its own, so it says so, and it is
     // closed on its own.
     const kind = session.desktop ? 'Desktop mode' : routes[session.kind];
-    return '<div class="session-row"><button type="button" class="link" data-inspect-session="' + index + '"><strong>'
-      + esc(label) + '</strong><span>' + esc(kind + ' · ' + status) + '</span>' + sessionClock(session) + '</button>'
+    // The picture of the phone, when one is known, so a row can be recognised
+    // at a glance rather than read. It is decorative: the name beside it is
+    // the label, so the image carries no alt text.
+    const picture = phone?.photo
+      ? '<img class="session-photo" data-device-photo src="' + esc(phone.photo) + '" alt="" aria-hidden="true">' : '';
+    // The model, when it is something more than the name already says. A
+    // phone with no name of its own shows its model here instead of nowhere.
+    const model = phone && phone.model && phone.model !== 'Android device' && phone.model !== label
+      ? phone.model : '';
+    const facts = [kind, status, model].filter(Boolean).join(' · ');
+    return '<div class="session-row' + (picture ? ' has-photo' : '') + '">' + picture
+      + '<button type="button" class="link" data-inspect-session="' + index + '"><strong>'
+      + esc(label) + '</strong><span>' + esc(facts) + '</span>' + sessionClock(session) + '</button>'
       + '<button type="button" class="icon-button" data-stop-session="' + index + '" aria-label="Stop ' + esc(label + ' ' + kind)
       + '"' + (session.finalizing ? ' disabled' : '') + '>×</button></div>';
   }).join('');
