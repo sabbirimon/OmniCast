@@ -659,7 +659,11 @@ function renderEngineState() {
 
 function renderSessions() {
   const pending = state.pendingMirrors || [];
-  $('active-mirrors').hidden = !state.sessions.length && !pending.length;
+  // A paused session is not running, so it is not in state.sessions. It still
+  // has to keep this card open, or pausing the only mirror would take away the
+  // very row that lets it come back.
+  const pausedSessions = state.paused || [];
+  $('active-mirrors').hidden = !state.sessions.length && !pending.length && !pausedSessions.length;
   const list = $('pending-mirror-list');
   const focused = document.activeElement?.dataset.cancelRecovery;
   list.hidden = !pending.length;

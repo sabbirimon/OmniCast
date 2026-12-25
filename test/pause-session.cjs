@@ -74,3 +74,16 @@ test('a paused row says a recording was saved rather than implying it continues'
   assert.match(renderer, /Paused · recording saved/,
     'a paused recording must say it ended, not look like it is still running');
 });
+
+test('pausing the only session does not take the card away with it', () => {
+  // This is the bug that shipped: the card was hidden whenever nothing was
+  // running, and a paused session is not running, so pausing the only mirror
+  // removed the section holding the Resume button.
+  const line = /\$\('active-mirrors'\)\.hidden = ([^;]+);/.exec(renderer);
+  assert.ok(line, 'the visibility of the session card was not found');
+  const condition = line[1];
+  assert.match(condition, /paused/i,
+    'the card must stay open while anything is paused, or the Resume button goes with it');
+  // And it must still close when there is genuinely nothing to show.
+  assert.match(condition, /state\.sessions\.length/);
+});
