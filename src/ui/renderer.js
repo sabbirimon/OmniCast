@@ -1856,6 +1856,14 @@ function renderDetail() {
   // The desktop mode is a session of its own, so it has its own chip.
   if (desktop) live += '<span class="chip active">Desktop mode</span>';
   if (active?.recordingReady && !active.finalizing) live += sessionClock(active);
+  // Where the sound is being heard. Without this a person watching a mirror
+  // cannot tell whether the sound is on the phone, on this computer, on both,
+  // or nowhere at all, and the choice is only visible before a mirror starts.
+  const soundRoute = active?.audio === 'off' ? '' : active?.audioRoute;
+  if (soundRoute && soundRoute !== 'off') {
+    const label = (audioRoutes().find(item => item[0] === soundRoute) || [])[1];
+    if (label) live += '<span class="chip active">Sound: ' + esc(label) + '</span>';
+  }
   if (active?.micActive) live += '<span class="chip capture">● Mic active</span>';
   if (active?.cameraActive) live += '<span class="chip capture">● Camera active</span>';
   if (active?.keepActive) live += '<span class="chip active">Keep awake</span>';

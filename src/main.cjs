@@ -1335,6 +1335,10 @@ function snapshot() {
       const tracks = meters.map((meter) => meter.stats());
       return {
         key, kind, slot: slot || '', desktop: Boolean(desktop), clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), capture: Boolean(options.capture), captureSource: options.capture?.source || '', recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs, captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
+        // Where the sound is being heard. It is not on the panel otherwise,
+        // so a person watching a mirror cannot tell whether the sound is on
+        // the phone, on this computer, on both, or nowhere at all.
+        audioRoute: options.audioRoute || '',
         // Whether the device lets the app open the UHID device. Null means
         // the device has not answered yet.
         uhidAllowed: uhidAllowed === undefined ? null : uhidAllowed,

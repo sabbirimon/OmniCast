@@ -267,6 +267,15 @@ test('the route selector is hidden while the sound is muted', () => {
     'The route selector is shown even when nothing is heard.');
 });
 
+test('the panel says where the sound is going while a mirror runs', () => {
+  assert.ok(renderer.includes("active?.audioRoute"), 'The panel cannot read where the sound is going.');
+  assert.ok(renderer.includes('Sound: '), 'The panel does not show where the sound is going.');
+});
+
+test('the session publishes the route it is using', () => {
+  assert.ok(main.includes('audioRoute: options.audioRoute'), 'The session does not publish where the sound is going.');
+});
+
 test('the settings form has a sound management section', () => {
   assert.ok(renderer.includes('Sound management'), 'There is no sound management section.');
   assert.ok(renderer.includes("choices('Sound goes to','audioRoute',audioRoutes())"),
