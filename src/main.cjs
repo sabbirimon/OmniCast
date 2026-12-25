@@ -1476,6 +1476,12 @@ function snapshot() {
       };
     }),
     nativeDisplayReports: Object.fromEntries(nativeDisplayReports),
+    // The sessions a person has paused. They are not running, so they carry
+    // nothing but what a row needs to draw itself and to start again.
+    paused: [...pausedSessions.values()].map(({ key, kind, slot, options, name, desktop, pausedAt }) => ({
+      key, kind, slot: slot || '', name, desktop: Boolean(desktop), pausedAt,
+      recording: Boolean(options.record), streamStatus: options.goLive ? 'live' : '',
+    })),
     // Whether TalkBack is running on a phone, as it was last seen.
     talkBack: Object.fromEntries(talkBackStates),
     ...(callManager?.snapshot() || {}), tasks: taskQueue?.list() || [], error: latestError, lastRecording: lastRecording ? path.basename(lastRecording) : '',
@@ -2136,6 +2142,13 @@ const deviceTileCache = new Map();
 // connected, so the answer is kept for a minute rather than being asked for
 // every time the panel is drawn.
 const installedAppCache = new Map();
+// Sessions a person has paused.
+//
+// The engine has no way to hold a picture still, so a pause is a real stop:
+// the mirror process ends and the phone is released. What is kept here is
+// everything needed to start it again exactly as it was, so Resume is not a
+// fresh mirror with default settings.
+const pausedSessions = new Map();
 const installedAppAge = 60_000;
 const deviceTileAge = 60_000;
 
@@ -4456,6 +4469,9 @@ if (isTheOnlyInstance) {
     });
     handle('stop', (key, kind, slot) => {
       const id = sessionID(key, kind, slot);
+      // Stopping a paused session forgets it, so the row goes away for good
+      // rather than coming back on the next refresh.
+      pausedSessions.delete(id);
       cancelRecovery(id);
       const session = sessions.get(id);
       if (!session || session.finalizing) return;
@@ -4463,6 +4479,46 @@ if (isTheOnlyInstance) {
       session.mirror?.stop();
       session.mic?.stop();
     });
+
+    // Pause and resume a mirror.
+    //
+    // Pausing stops the mirror and puts the session aside instead of letting
+    // it disappear, so the row stays with a Resume button on it. A recording
+    // or a call capture is finished and saved on the way out, because a pause
+    // ends that file: resuming starts a new one rather than pretending the
+    // old one carried on.
+    handle('pause-session', (key, kind, slot) => {
+      const id = sessionID(key, kind, slot);
+      const session = sessions.get(id);
+      if (!session || session.finalizing) return false;
+      pausedSessions.set(id, { key, kind, slot, options: { ...session.options }, name: session.name,
+        desktop: session.desktop, pausedAt: Date.now() });
+      cancelRecovery(id);
+      session.stopping = true;
+      session.pausing = true;
+      session.mirror?.stop();
+      session.mic?.stop();
+      return true;
+    });
+    handle('resume-session', async (key, kind, slot) => {
+      const id = sessionID(key, kind, slot);
+      const paused = pausedSessions.get(id);
+      if (!paused) throw new Error('That session is not paused.');
+      if (sessions.has(id)) throw new Error('That session is already running.');
+      pausedSessions.delete(id);
+      // A recording or a capture must not silently resume: the file that was
+      // being written is finished, so continuing would make a new file and
+      // the person would not know.
+      const options = { ...paused.options, record: '', capture: undefined, callCapture: undefined, goLive: false };
+      try {
+        await startSession(key, kind, options);
+      } catch (error) {
+        pausedSessions.set(id, paused);
+        throw error;
+      }
+      return true;
+    });
+
     handle('group-action', async (keys, action) => {
       if (groupBusy || taskQueue?.busy()) throw new Error('Wait for the active group operation to finish.');
       const group = groupMirror;

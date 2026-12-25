@@ -901,3 +901,13 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .app-filter input{width:100%;max-width:320px}
 .app-pad{max-height:230px;overflow-y:auto;align-content:start}
 .app-shortcut{justify-content:flex-start;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* A paused session is not running, so its row is quieter than a live one and
+   says so in words. The name is still a button, because it is the way back:
+   pressing it resumes the mirror. */
+.session-row.paused{opacity:.78}
+.session-row.paused .link span{color:var(--muted)}
+.session-row .icon-button{color:var(--muted)}
+.session-row .icon-button:hover{color:var(--ink)}
+.pause-icon{display:block;margin:auto}
+.play-icon{display:block;margin:auto}

@@ -692,10 +692,43 @@ function renderSessions() {
     return '<div class="session-row' + (picture ? ' has-photo' : '') + '">' + picture
       + '<button type="button" class="link" data-inspect-session="' + index + '"><strong>'
       + esc(label) + '</strong><span>' + esc(facts) + '</span>' + sessionClock(session) + '</button>'
+      // Pause puts the mirror down and keeps the row; Stop ends it for good.
+      // Two buttons, because "stop for now" and "I am done" are different
+      // intentions and one button cannot mean both.
+      + '<button type="button" class="icon-button" data-pause-session="' + index + '" aria-label="Pause ' + esc(label + ' ' + kind)
+      + '" title="Pause"' + (session.finalizing ? ' disabled' : '') + '>' + pauseIcon + '</button>'
       + '<button type="button" class="icon-button" data-stop-session="' + index + '" aria-label="Stop ' + esc(label + ' ' + kind)
-      + '"' + (session.finalizing ? ' disabled' : '') + '>×</button></div>';
+      + '" title="Stop"' + (session.finalizing ? ' disabled' : '') + '>×</button></div>';
+  }).join('')
+  // The sessions a person has paused. They are not running, so a paused row
+  // has no clock and no picture changing, only the name and a way back.
+  + (state.paused || []).map((session) => {
+    const label = session.name || session.key;
+    const kind = session.desktop ? 'Desktop mode' : routes[session.kind] || session.kind;
+    const was = session.recording ? 'Paused · recording saved' : 'Paused';
+    return '<div class="session-row paused">'
+      + '<button type="button" class="link" data-resume-session="' + esc(session.key) + '" data-resume-kind="' + esc(session.kind)
+      + '" data-resume-slot="' + esc(session.slot || '') + '"><strong>' + esc(label) + '</strong><span>'
+      + esc(kind + ' · ' + was) + '</span></button>'
+      + '<button type="button" class="icon-button" data-resume-session="' + esc(session.key) + '" data-resume-kind="' + esc(session.kind)
+      + '" data-resume-slot="' + esc(session.slot || '') + '" aria-label="Resume ' + esc(label + ' ' + kind)
+      + '" title="Resume">' + playIcon + '</button>'
+      + '<button type="button" class="icon-button" data-forget-session="' + esc(session.key) + '" data-forget-kind="' + esc(session.kind)
+      + '" data-forget-slot="' + esc(session.slot || '') + '" aria-label="Stop ' + esc(label + ' ' + kind)
+      + '" title="Stop">×</button></div>';
   }).join('');
 }
+
+// The play triangle. It is nudged right of centre because a triangle's visual
+// centre is not its geometric one: centred by its box it looks too far left.
+const playIcon = '<svg class="play-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">'
+  + '<path d="M5 2.6v10.8a.6.6 0 0 0 .92.5l8.2-5.4a.6.6 0 0 0 0-1L5.92 2.1A.6.6 0 0 0 5 2.6z" fill="currentColor"/></svg>';
+
+// Two bars, drawn rather than typed, so the control reads as pause and not
+// as a letter. It is sized to sit with the × beside it.
+const pauseIcon = '<svg class="pause-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">'
+  + '<rect x="3.5" y="2.5" width="3.2" height="11" rx="1" fill="currentColor"/>'
+  + '<rect x="9.3" y="2.5" width="3.2" height="11" rx="1" fill="currentColor"/></svg>';
 
 function selectElement(label, key, values, disabled = false) {
   return '<label>' + label + '<select data-config="' + key + '"' + (disabled ? ' disabled' : '') + '>'
@@ -2920,6 +2953,25 @@ document.addEventListener('click', async (event) => {
     // The slot names the window, so the desktop mode is closed on its own
     // and the phone screen keeps running.
     if (session) await invoke(window.omni.stop(session.key, session.kind, session.slot));
+    return;
+  }
+  // Pause keeps the row and the settings; Stop ends the session for good.
+  if (button.dataset.pauseSession !== undefined) {
+    const session = state.sessions[Number(button.dataset.pauseSession)];
+    if (!session) return;
+    const done = await invoke(window.omni.pauseSession(session.key, session.kind, session.slot));
+    if (done) showNotice('Paused ' + (session.name || session.key) + '. The row stays until you stop it.', 'success');
+    return;
+  }
+  if (button.dataset.resumeSession !== undefined) {
+    const { resumeSession: key, resumeKind: kind, resumeSlot: slot } = button.dataset;
+    const done = await invoke(window.omni.resumeSession(key, kind, slot));
+    if (done) showNotice('Resumed. It starts a new mirror, not the old one.', 'success');
+    return;
+  }
+  if (button.dataset.forgetSession !== undefined) {
+    const { forgetSession: key, forgetKind: kind, forgetSlot: slot } = button.dataset;
+    await invoke(window.omni.stop(key, kind, slot));
     return;
   }
   if (button.dataset.inspectSession !== undefined) {

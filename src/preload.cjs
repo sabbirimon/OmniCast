@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld('omni', {
   start: (key, kind, options) => ipcRenderer.invoke('start', key, kind, options),
   mobileView: (key, kind, options) => ipcRenderer.invoke('mobile-view', key, kind, options),
   stop: (key, kind, slot) => ipcRenderer.invoke('stop', key, kind, slot),
+  pauseSession: (key, kind, slot) => ipcRenderer.invoke('pause-session', key, kind, slot),
+  resumeSession: (key, kind, slot) => ipcRenderer.invoke('resume-session', key, kind, slot),
   cancelRecovery: requestId => ipcRenderer.invoke('cancel-recovery', requestId),
   control: (key, kind, action, shade) => ipcRenderer.invoke('control', key, kind, action, shade),
   controlState: (key, kind) => ipcRenderer.invoke('control-state', key, kind),
