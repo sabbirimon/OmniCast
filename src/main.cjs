@@ -1333,7 +1333,7 @@ function snapshot() {
     sessions: [...sessions.values()].map(({ key, kind, slot, desktop, clock, options, finalizing, meters = [], mirror, physicalFallback, recordingStartedAt, streamStatus, broadcastOutputs, screenSampleId, target, relay, primaryStartedAt, uhidAllowed, latency }) => {
       const tracks = meters.map((meter) => meter.stats());
       return {
-        key, kind, slot: slot || '', desktop: Boolean(desktop), clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs, captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
+        key, kind, slot: slot || '', desktop: Boolean(desktop), clock, keepActive: !options.viewOnly && options.keepActive, recording: Boolean(options.record), callCapture: Boolean(options.callCapture), capture: Boolean(options.capture), captureSource: options.capture?.source || '', recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs, captureWarning: options.captureWarning || '', audio: options.audio, camera: options.camera, finalizing, physicalFallback,
         // Whether the device lets the app open the UHID device. Null means
         // the device has not answered yet.
         uhidAllowed: uhidAllowed === undefined ? null : uhidAllowed,
@@ -1345,7 +1345,7 @@ function snapshot() {
         startedAt: primaryStartedAt,
         recordingStartedAt,
         // What the session negotiated. The panel names it.
-        options: { size: options.size, fps: options.fps, codec: options.codec, decoder: options.decoder, bitRate: options.bitRate },
+        options: { size: options.size, fps: options.fps, codec: options.codec, decoder: options.decoder, bitRate: options.bitRate, capture: options.capture || null },
         externalDisplay: options.externalDisplay?.name || (options.virtualDisplay ? 'Virtual display · ' + options.virtualDisplay : undefined),
         protectedScreen: !options.externalDisplay && !options.camera && !options.audioOnly && !options.virtualDisplay && nativeDisplayReports.has(key),
         screenSampleId, screenTransport: screenSampleId ? target.transport : undefined,
@@ -1363,7 +1363,7 @@ function snapshot() {
           recordingStartedAt, recordingReady: Boolean(recordingStartedAt), streamStatus, broadcastOutputs,
           down: tracks.reduce((sum, rate) => sum + rate.down, 0),
           up: tracks.reduce((sum, rate) => sum + rate.up, 0),
-          options: { size: options.size, fps: options.fps, codec: options.codec, decoder: options.decoder, bitRate: options.bitRate },
+          options: { size: options.size, fps: options.fps, codec: options.codec, decoder: options.decoder, bitRate: options.bitRate, capture: options.capture || null },
           // The input delay of this session, measured while it runs.
           latency: latencyRows(latency),
         }),

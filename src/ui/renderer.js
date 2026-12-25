@@ -2618,7 +2618,14 @@ function applyState(next) {
     clearThemePreview();
   }
   const usbBadges = state.usbWireless?.map(({key, transport, address, connected}) => [key, transport, address, connected]);
-  const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, ...item }) => item), state.canMix, state.settings,
+  // The statistics of a session are left out of the shape. Their elapsed row
+  // is counted from the clock, so the shape changed once a second while any
+  // mirror ran, and with it the whole panel below was rebuilt: the label that
+  // shows where recordings are saved, the text being typed into the clipboard
+  // box and any menu that was open were all thrown away every two and a half
+  // seconds. The ticker above already writes the elapsed time into the panel
+  // it finds, so nothing is lost by leaving the rows out here.
+  const shape = JSON.stringify([state.phones, state.bootDevices, usbBadges, state.sessions.map(({ down, up, stats, ...item }) => item), state.canMix, state.settings,
     state.error, state.usbPhones, state.usbModels, state.otg, state.controlLibrary, state.nearbyWireless, state.transfers, state.lastBackups,
     state.transferRows, state.pendingMirrors]);
   if (shape !== stateShape) {
