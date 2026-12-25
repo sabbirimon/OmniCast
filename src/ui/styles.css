@@ -796,3 +796,14 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 #device-detail .card > .capture-note,
 #device-detail .card > #transfer,
 #device-detail .card > .recording-destination { line-height: 1.55; }
+
+/* The agent panel. The stopped line and the connection details are the two
+   things a person needs to find fast, so they are set apart rather than
+   left as more body text. */
+.agent-line{margin-top:12px}
+.agent-stopped{color:var(--warn)}
+.agent-stopped strong{color:var(--red)}
+.agent-config{margin-top:12px;padding:13px;border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--teal);color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:var(--type-label);line-height:1.5;overflow-x:auto;white-space:pre;max-height:260px}
+#agent-control .action-row{margin-top:12px}
