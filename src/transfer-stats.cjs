@@ -43,9 +43,11 @@ function seconds(ms) {
   if (ms < 1000) return Math.round(ms) + ' ms';
   const total = ms / 1000;
   if (total < 60) return total.toFixed(1) + ' s';
-  const minutes = Math.floor(total / 60);
-  const rest = Math.round(total - minutes * 60);
-  return minutes + ' min ' + rest + ' s';
+  // The seconds are rounded from the whole, not from what is left after the
+  // minutes are taken off. Rounding the remainder could reach sixty, so a
+  // transfer of a little under two minutes read "1 min 60 s".
+  const whole = Math.round(total);
+  return Math.floor(whole / 60) + ' min ' + (whole % 60) + ' s';
 }
 
 /**

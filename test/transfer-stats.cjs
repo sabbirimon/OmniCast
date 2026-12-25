@@ -37,6 +37,20 @@ test('a time is read in the unit that fits it', () => {
   assert.equal(seconds(90_000), '1 min 30 s');
 });
 
+test('a time never reads sixty seconds', () => {
+  // The seconds were rounded from what was left after the minutes were taken
+  // off, and that could reach sixty, so a transfer of a little under two
+  // minutes read "1 min 60 s".
+  assert.equal(seconds(119_600), '2 min 0 s');
+  assert.equal(seconds(179_500), '3 min 0 s');
+  assert.equal(seconds(3_599_600), '60 min 0 s');
+  assert.equal(seconds(60_000), '1 min 0 s');
+  assert.equal(seconds(3_600_000), '60 min 0 s');
+  for (let ms = 60_000; ms < 7_200_000; ms += 137) {
+    assert.ok(!/60 s$/.test(seconds(ms)), seconds(ms) + ' reads sixty seconds');
+  }
+});
+
 test('the rate says how fast the bytes moved', () => {
   // A megabyte in a second is one megabyte per second.
   assert.equal(transferRate(1_000_000, 1000), '1.00 MB/s');

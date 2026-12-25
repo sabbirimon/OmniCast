@@ -4213,7 +4213,21 @@ if (isTheOnlyInstance) {
       if (answer.canceled) return;
       const directory = await fs.promises.mkdtemp(path.join(answer.filePaths[0], 'OmniCast-download-'));
       const destination = path.join(directory, path.basename(entry.path));
-      await adb([...adbTarget(target), 'pull', entry.path, destination], { timeout: 3600000 });
+      // A pull that fails used to leave the folder behind with part of a file
+      // in it, and nothing named it, so repeating the download filled the
+      // chosen folder with folders that would never be cleaned up. The folder
+      // this download made is taken away with it when the pull does not
+      // finish, and a file too large to be worth an hour of waiting is refused
+      // before anything is copied.
+      const limit = 8 * 1024 * 1024 * 1024;
+      if (Number.isFinite(entry.size) && entry.size > limit)
+        throw new Error('That file is ' + Math.round(entry.size / 1073741824) + ' GB, which is over the 8 GB download limit.');
+      try {
+        await adb([...adbTarget(target), 'pull', entry.path, destination], { timeout: 3600000 });
+      } catch (error) {
+        await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => {});
+        throw error;
+      }
       shell.showItemInFolder(destination);
       return destination;
     });
