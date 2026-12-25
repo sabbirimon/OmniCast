@@ -10,7 +10,19 @@ const sessionView = typeof require === 'function'
 const nameOf = (phone) => phone.name || phone.title || phone.model;
 const routes = { usb: 'USB', wifi: 'Wi‑Fi', emulator: 'Emulator' };
 const silhouettes = new Set(['aquos', 'galaxy', 'pixel', 'tablet', 'tv']);
-const mirrorDefaults = { audio: 'off', size: '1440', source: 'screen', keyboard: 'default', audioRoute: 'device', retry: true, fallback: true };
+// The options a mirror session owns. The panel builds its dropdowns from this
+// list and launch sends exactly these keys, so a control that is not here is a
+// control the mirror never hears about.
+//
+// The video settings are here because Settings already offers them and the
+// engine already reads them, but the panel had no way to change them: they were
+// in the preferences and absent from this list, so every mirror ran at whatever
+// the saved defaults happened to be. A phone on a slow Wi-Fi link had no way to
+// ask for fewer frames or a smaller bitrate before starting.
+const mirrorDefaults = {
+  audio: 'off', size: '1440', source: 'screen', keyboard: 'default', audioRoute: 'device', retry: true, fallback: true,
+  fps: '0', bitRate: '8', codec: 'h264', decoder: 'auto',
+};
 const config = {...mirrorDefaults};
 let mirrorPhone;
 const advanced = { virtualDisplay: '', flex: false, startApp: '', webcam: '' };
@@ -1935,6 +1947,10 @@ function renderDetail() {
     + selectElement('Sound', 'audio', audioItems, lock)
     + routeChoice
     + selectElement('Resolution limit', 'size', videoSizes, lock)
+    + selectElement('Frame rate limit', 'fps', [['0', 'Automatic'], ...[15, 30, 60, 90, 120].map((n) => [String(n), n + ' fps'])], lock)
+    + selectElement('Video codec', 'codec', [['h264', 'H.264'], ['h265', 'H.265 (HEVC)'], ['av1', 'AV1']], lock)
+    + selectElement('Video bitrate', 'bitRate', [2, 4, 8, 12, 16, 24].map((n) => [String(n), n + ' Mb/s']), lock)
+    + selectElement('Video decoding', 'decoder', [['auto', 'Automatic (prefer hardware)'], ['hardware', 'Hardware acceleration'], ['software', 'Software decoding']], lock)
     + selectElement('Keyboard input', 'keyboard', keyboardModes, lock)
     + '</div>'
     + '<label class="checkbox"><input type="checkbox" id="mirror-remember"' + (phoneChoices('mirror', phone.key) ? ' checked' : '') + '> Remember mirror options for this phone</label>'
