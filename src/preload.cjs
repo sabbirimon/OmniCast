@@ -146,6 +146,15 @@ contextBridge.exposeInMainWorld('omni', {
   appLockBiometricEnable: () => ipcRenderer.invoke('app-lock-biometric-enable'),
   appLockBiometricDisable: () => ipcRenderer.invoke('app-lock-biometric-disable'),
   appLockBiometricUnlock: () => ipcRenderer.invoke('app-lock-biometric-unlock'),
+  // The agent. Starting and stopping go through the setting, so the page and
+  // the file can never disagree about whether a port is open. Resuming is the
+  // one thing only this window can do, and it is never exposed to the agent.
+  agentStart: () => ipcRenderer.invoke('agent-start'),
+  agentStopServer: () => ipcRenderer.invoke('agent-stop-server'),
+  agentHalt: () => ipcRenderer.invoke('agent-halt'),
+  agentResume: () => ipcRenderer.invoke('agent-resume'),
+  agentConfig: () => ipcRenderer.invoke('agent-config'),
+  agentStatus: () => ipcRenderer.invoke('agent-status'),
   broadcastSite: (action, value) => ipcRenderer.invoke('broadcast-site', action, value),
   broadcastStart: () => ipcRenderer.invoke('broadcast-start'),
   broadcastCancelRetry: id => ipcRenderer.invoke('broadcast-cancel-retry', id),

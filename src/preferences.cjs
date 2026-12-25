@@ -35,6 +35,15 @@ const defaults = {
   // the route says where it is heard. The phone is the default: a mirror
   // should not take the sound away from the phone.
   audioRoute: DEFAULT_ROUTE,
+  // Whether an outside program may drive the phones.
+  //
+  // This is off until a person turns it on. It opens a port that can tap,
+  // type and open apps on a phone with no further asking, so it is never
+  // something the app decides for itself.
+  agentEnabled: false,
+  // The port the agent listens on. Loopback only; the host is not a setting,
+  // because a port on every interface would put the phone on the network.
+  agentPort: 8765,
   // The live stream settings. The stream key is not stored here: it comes
   // from the OMNICAST_STREAM_KEY environment variable, so it never ends up
   // in the preferences file.
@@ -121,6 +130,14 @@ function normalizePreferences(options = {}) {
     // The lock of the app. The secret is not in the preferences file, so
     // this holds only the choices.
     appLock: normalizeAppLock(options.appLock || {}),
+    // The agent is off unless it was explicitly turned on, and the port has
+    // to be a usable one: a port under 1024 needs privileges this app does
+    // not have, and one that is not a whole number cannot be listened on.
+    agentEnabled: toggle('agentEnabled'),
+    agentPort: (() => {
+      const port = Number(options.agentPort);
+      return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : defaults.agentPort;
+    })(),
   };
 }
 

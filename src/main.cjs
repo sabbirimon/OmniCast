@@ -23,6 +23,8 @@ const studioResources = process.defaultApp && fs.existsSync(path.join(appResourc
   ? appResourceDirectory : process.resourcesPath;
 const { pathToFileURL } = require('node:url');
 const { macUsbDebuggingModels, findTools, groupDevices, identityFor, mirrorArgs, readDevices, resolveLauncher, run, validateAddress, engineFallbackState } = require('./devices.cjs');
+const { createAgentServer } = require('./agent-server.cjs');
+const { createAgentBridge } = require('./agent-bridge.cjs');
 const { startVoipCapture } = require('./voip-capture.cjs');
 const { createStorageBrowser } = require('./storage-browser.cjs');
 const { trackName, trackTags } = require('./call-recordings.cjs');
@@ -453,6 +455,104 @@ function relayFor(key, kind) {
 const virtualHid = require('./virtual-hid.cjs');
 const {parseUsbPhones, openUsbRelay} = require('./usb-input.cjs');
 let inputPanel, usbScan, usbScannedAt = 0, usbPhones = [];
+
+// The agent server, when a person has turned it on.
+//
+// It is created on demand and torn down when it is turned off, so an app
+// that never enables it never opens a port and never writes a token.
+let agentServer = null;
+let agentStarting = null;
+let agentError = '';
+
+// The phones an agent may drive: the same ones the app itself can drive,
+// with a usable route each. A phone that is present but not authorized is
+// left out, because a command to it would fail anyway.
+function agentDevices() {
+  return groupDevices(connections, saved).flatMap(phone => {
+    const route = ['usb', 'wifi', 'emulator'].map(kind =>
+      phone.connections.find(c => c.state === 'device' && c.kind === kind)).find(Boolean);
+    if (!route) return [];
+    return [{ key: phone.key, title: phone.title, model: phone.model, state: route.state,
+      kind: route.kind, serial: route.serial, transport: route.transport }];
+  });
+}
+
+function agentStatus() {
+  if (!agentServer) return { enabled: false, listening: false, port: settings.agentPort, stopped: false, reason: '', actions: 0, error: agentError, tools: [] };
+  const { stopped, reason } = agentServer.stopState();
+  return {
+    enabled: true, listening: agentServer.listening, port: agentServer.port,
+    stopped, reason, actions: agentServer.state.actions, error: agentError,
+    tools: agentServer.tools(), url: agentServer.url(), tokenFile: agentServer.tokenFile,
+    logFile: agentServer.logFile, stopFile: agentServer.stopFile,
+  };
+}
+
+// Turning it on and off. Both are idempotent, because the page may ask
+// twice and the app may be closing while it asks.
+async function startAgent() {
+  if (agentServer?.listening) return agentStatus();
+  if (agentStarting) return agentStarting;
+  agentStarting = (async () => {
+    try {
+      agentError = '';
+      if (!agentServer) {
+        const { adb: executable } = platformTools ||= findTools(studioResources, { adbOnly: true });
+        const bridge = createAgentBridge({
+          adb: executable,
+          // The same relay a person's own taps travel over, so the agent and
+          // the window never fight over the screen.
+          relayFor: device => relayFor(device.key, device.kind),
+          listDevices: async () => agentDevices(),
+          screenSize: device => screenSizes.size(device.key, async () => {
+            const displays = await adb([...adbTarget(device), 'shell',
+              "dumpsys window displays | grep -E 'Display: mDisplayId=| cur=[0-9]+x[0-9]+'"]);
+            return displaySize(displays);
+          }),
+          log: message => log('Agent', message),
+        });
+        agentServer = createAgentServer({
+          directory: path.join(app.getPath('userData'), 'agent'),
+          port: settings.agentPort,
+          bridge,
+        });
+      }
+      await agentServer.start();
+      log('Agent', `Listening on ${agentServer.url()}`);
+    } catch (error) {
+      agentError = String(error?.message || error);
+      log('Agent failed to start', agentError);
+      // A server that could not listen is torn down, so a later attempt
+      // builds a fresh one rather than reusing a half-started object.
+      agentServer = null;
+    } finally {
+      agentStarting = null;
+      publish();
+    }
+    return agentStatus();
+  })();
+  return agentStarting;
+}
+
+async function stopAgent() {
+  agentError = '';
+  if (agentServer) {
+    try { await agentServer.close(); } catch { /* It is going away regardless. */ }
+    agentServer = null;
+  }
+  publish();
+  return agentStatus();
+}
+
+// The server follows the setting: on when it is on, off when it is off, and
+// restarted on a new port when the port changes.
+async function applyAgentSetting() {
+  if (settings.agentEnabled) {
+    if (agentServer && agentServer.port !== settings.agentPort) await stopAgent();
+    return startAgent();
+  }
+  return stopAgent();
+}
 
 function publicUsbPhones() {
   return usbPhones.map(({serial, ...phone}) => {
@@ -1479,6 +1579,9 @@ function snapshot() {
     // What the computer can do about the biometric. A computer that cannot
     // do one says so, and the option is not offered.
     appLockBiometric: biometricCapability(),
+    // The agent. The token is not here: the page asks for it only when a
+    // person opens the panel that shows the configuration to paste.
+    agent: agentStatus(),
   };
 }
 
@@ -4713,7 +4816,7 @@ if (isTheOnlyInstance) {
     handle('wireless-scan', wirelessServices);
     handle('wireless-qr-new', () => qrCredentials().payload);
     handle('wireless-qr-poll', pollPairingQR);
-    handle('settings', (options) => {
+    handle('settings', async (options) => {
       // The stream settings that are already stored are merged with the new
       // ones, so a partial update does not lose them.
       const autoChanged = typeof options?.autoWirelessOnUsb === 'boolean' && settings.autoWirelessOnUsb !== options.autoWirelessOnUsb;
@@ -4740,10 +4843,44 @@ if (isTheOnlyInstance) {
         appLock.settings.idleMinutes = updated.appLock.idleMinutes;
         appLock.save();
       }
+      // The agent follows the setting: turning it on starts it, turning it
+      // off closes the port, and a new port restarts it.
+      if ('agentEnabled' in (options || {}) || 'agentPort' in (options || {})) await applyAgentSetting();
       publish();
       return updated;
     });
-    handle('settings-defaults', () => {
+    // The page's own controls for the agent. Starting and stopping go
+    // through the setting, so there is one place that decides whether a port
+    // is open. Resuming is deliberately separate and is never something an
+    // agent can reach: only this window can do it.
+    handle('agent-start', async () => {
+      saveSettings({ agentEnabled: true });
+      return applyAgentSetting();
+    });
+    handle('agent-stop-server', async () => {
+      saveSettings({ agentEnabled: false });
+      return applyAgentSetting();
+    });
+    handle('agent-resume', async () => {
+      if (!agentServer) return agentStatus();
+      agentServer.resume();
+      publish();
+      return agentStatus();
+    });
+    handle('agent-halt', async () => {
+      if (!agentServer) return agentStatus();
+      agentServer.stop('Stopped from the OmniCast window.', 'person');
+      publish();
+      return agentStatus();
+    });
+    // The configuration to paste into an MCP client. This is the one place
+    // the token leaves the main process, and only the app's own window can
+    // ask for it.
+    handle('agent-config', () => (agentServer ? agentServer.clientConfig() : null));
+    // Reading the state. This changes nothing, so the page can ask after a
+    // save without any risk of starting something that was just turned off.
+    handle('agent-status', () => agentStatus());
+    handle('settings-defaults', async () => {
       // The defaults are written whole, so a setting that the page does not
       // know about is put back to what it was. The theme is one of them, so
       // the page goes back to the colours it was drawn with.
@@ -4757,6 +4894,10 @@ if (isTheOnlyInstance) {
       // still on, and a biometric that had been turned on was lost.
       const updated = saveSettings({ ...defaults, appLock: settings.appLock, currentStream: settings.stream });
       applyTheme();
+      // The defaults turn the agent off, so the port has to close with them.
+      // Leaving it listening because the reset was not followed through would
+      // leave the page saying off while the port was still open.
+      await applyAgentSetting();
       publish();
       return updated;
     });
@@ -4965,8 +5106,13 @@ if (isTheOnlyInstance) {
       if (workerOnly) return;
       app.quit();
     });
+    // An agent that was left on comes back with the app. The token is the
+    // same one as before, so a client's configuration keeps working.
+    if (settings.agentEnabled) applyAgentSetting().catch(() => {});
     app.on('before-quit', (event) => {
     closeInputPanel();
+      // The port closes with the app, so nothing is left listening.
+      agentServer?.close().catch(() => {});
       if (finishHdmiBeforeClosing(event, true)) return;
       nativeDisplayWatch.close();
       storageBrowser?.close();
