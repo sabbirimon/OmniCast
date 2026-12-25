@@ -515,10 +515,16 @@ body{grid-template-rows:auto 1fr auto auto}
 .catalog-export-row span {font-size:12px;color:var(--muted,#9fb3c1)}
 
 .donate-toolbar,.donate-top {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#f5a6de,#ffdc83,#8aece1);background-size:220% 100%}
-.donate-highlight:is(:hover,:focus-visible){animation:donate-gradient 5s linear 1}
+.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#8aece1,#60a5fa,#a78bfa,#f5a6de,#ffdc83,#4ade80,#ff9e6b,#8aece1);background-size:200% 100%;animation:donate-gradient 6s linear infinite,donate-glow 2.6s ease-in-out infinite alternate}
+/* The gradient starts and ends on the same colour, so one image width is a
+   seamless repeat. With background-size:200% the image is twice the button,
+   and background-position is measured against (button - image), so travelling
+   to 200% moves exactly one image width. At 220% it would be 183.333%, and
+   the old 200% overshot to 1.09 of a repeat and jumped at the end. */
 @keyframes donate-gradient {to {background-position:200% 0}}
-@media (prefers-reduced-motion:reduce) {.donate-highlight:is(:hover,:focus-visible) {animation:none}}
+@keyframes donate-glow {from {box-shadow:0 0 0 0 #8aece100,0 0 9px 1px #8aece1aa} to {box-shadow:0 0 0 2px #f5a6de55,0 0 24px 6px #f5a6decc}}
+.donate-highlight:hover {filter:brightness(1.12) saturate(1.15)}
+@media (prefers-reduced-motion:reduce) {.donate-highlight {animation:none}}
 .donate-mini {display:inline-flex;padding:0;border:1px solid #aebfca;border-radius:5px;background:white}
 .donate-mini img,#donation-dialog img {display:block;image-rendering:pixelated;background:#fff;border-radius:4px}
 #donation-dialog {max-width:calc(100vw - 24px)}
