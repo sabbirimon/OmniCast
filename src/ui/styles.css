@@ -826,3 +826,49 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   background:var(--teal);color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   font-size:var(--type-label);line-height:1.5;overflow-x:auto;white-space:pre;max-height:260px}
 #agent-control .action-row{margin-top:12px}
+
+/* The About card.
+   It had no styles of its own, so it inherited the reset that zeroes the
+   margin on every heading and paragraph. A heading sat on top of its own
+   text, a paragraph ran straight into the next heading, and the button
+   touched the line above it. The body text also ran the whole width of the
+   window, which is about eighty characters a line; past roughly seventy-five
+   the eye loses the start of the next line.
+
+   The sections are spaced on a rhythm rather than by eye: a heading owns the
+   space above it, never below, so a heading always belongs to the text under
+   it and never floats between two blocks. */
+.about-app{padding:22px 24px 24px}
+.about-app > *{max-width:66ch}
+.about-app h2{margin-bottom:10px;text-wrap:balance}
+.about-app h3{margin-top:26px;margin-bottom:8px;text-wrap:balance}
+.about-app h3:first-of-type{margin-top:20px}
+/* text-wrap:pretty stops a last line holding one or two words, which is what
+   makes a paragraph look ragged rather than short. */
+.about-app p{font-size:var(--type-body,14px);line-height:1.6;text-wrap:pretty}
+.about-app p + p{margin-top:10px}
+/* A control needs air above it, or it reads as part of the sentence. */
+.about-app .action-row{margin-top:16px}
+.about-app .catalog-export-row{margin-top:16px;margin-bottom:0}
+.about-app .about-build{margin-top:16px}
+/* The build block is a list of labels and values, so it takes the full width
+   of the card rather than the reading measure. */
+.about-app .about-build,
+.about-app .about-donation,
+.about-app .about-sponsorship{max-width:none}
+/* The blocks that sit side by side still hold text, so the text inside them
+   gets the reading measure even though the block itself is full width. Without
+   this the donation note ran to ninety-four characters a line. */
+.about-app .about-donation > div,
+.about-app .about-sponsorship > p{max-width:66ch}
+.about-app .about-donation{margin-top:18px;gap:20px}
+.about-app .about-sponsorship{margin-top:22px;padding-top:20px;border-top:1px solid var(--line)}
+.about-app .about-sponsorship h3{margin-top:0}
+.about-app .about-sponsorship .button{margin-top:6px}
+/* The privacy note is its own thought, not part of the sponsorship block, so
+   it needs a gap and a rule of its own or it reads as a stray line under the
+   button. */
+.about-app .about-sponsorship + p{margin-top:22px;padding-top:18px;border-top:1px solid var(--line);font-size:var(--type-label,13px)}
+/* The address is a long unbroken string, so it has to be allowed to break
+   rather than push the card wider. */
+.about-app .donation-address{overflow-wrap:anywhere}
