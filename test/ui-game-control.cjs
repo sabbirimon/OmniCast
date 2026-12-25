@@ -11,9 +11,15 @@ const gameUi = fs.readFileSync(path.join(root, 'src', 'ui', 'game-ui.js'), 'utf8
 const preload = fs.readFileSync(path.join(root, 'src', 'preload.cjs'), 'utf8');
 const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
 
-test('the game control page is reachable from the tabs', () => {
-  assert.ok(html.includes('data-page="games"'), 'There is no Game control tab.');
-  assert.ok(/<main[^>]*id="games"/.test(html), 'There is no Game control page.');
+test('game control is reachable, as a section of Settings', () => {
+  // It used to be a tab of its own. It is a section inside Settings now, so
+  // the tab is gone and what matters is that the section is on the Settings
+  // page and still carries the id the script looks for.
+  assert.ok(!html.includes('data-page="games"'), 'Game control should no longer be a tab.');
+  const settings = /<main[^>]*id="settings"[\s\S]*?<\/main>/.exec(html);
+  assert.ok(settings, 'There is no Settings page.');
+  assert.ok(/<section[^>]*id="games"/.test(settings[0]), 'Game control is not inside Settings.');
+  assert.ok(!/<main[^>]*id="games"/.test(html), 'Game control should not be a page of its own.');
 });
 
 test('the page holds the profile of a game', () => {

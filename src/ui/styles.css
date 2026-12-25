@@ -872,3 +872,12 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 /* The address is a long unbroken string, so it has to be allowed to break
    rather than push the card wider. */
 .about-app .donation-address{overflow-wrap:anywhere}
+
+/* Game control and the setup guide are sections of Settings now rather than
+   tabs of their own. They keep the cards they always had; this only gives the
+   group a heading and separates it from what sits around it, so a section can
+   be found by scrolling and by the settings search. */
+.settings-feature{margin-top:34px;padding-top:26px;border-top:1px solid var(--line)}
+.settings-feature-title{margin-bottom:14px;font-size:18px;letter-spacing:-.4px;text-wrap:balance}
+.settings-feature > .guide-card:last-child{margin-bottom:0}
+.settings-feature .page-intro{display:none}

@@ -880,7 +880,7 @@ function refreshStreamPlatform() {
 
 function filterSettings() {
   const words = $('settings-find').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const sections = document.querySelectorAll('#settings-form > section, #settings > .about-app, #issue-form');
+  const sections = document.querySelectorAll('#settings-form > section, #settings > .about-app, #settings > .settings-feature, #issue-form');
   let shown = 0;
   for (const section of sections) {
     const text = section.textContent.toLowerCase();
@@ -2746,18 +2746,33 @@ document.getElementById('donation-about').addEventListener('click', () => {
   title.focus({preventScroll:true});
 });
 
-const navIcons = {devices:'monitor',groups:'network',storage:'hard-drive',captures:'camera',calls:'mic',games:'grip',downloads:'arrow-down','adb-tools':'square-terminal',logs:'list-filter',setup:'info',settings:'settings'};
+const navIcons = {devices:'monitor',groups:'network',storage:'hard-drive',captures:'camera',calls:'mic',downloads:'arrow-down','adb-tools':'square-terminal',logs:'list-filter',settings:'settings'};
 for (const tab of document.querySelectorAll('.tab')) tab.insertAdjacentHTML('afterbegin',controlIcon(navIcons[tab.dataset.page]));
 function setPage(page) {
-  const changed = currentPage !== page;
-  currentPage = page;
-  for (const item of document.querySelectorAll('main.page')) item.hidden = item.id !== page;
+  // Game control and the setup guide are sections of Settings now, not pages
+  // of their own. A link that still names one has to open Settings and go to
+  // the section, or it would ask for a page that is no longer there and show
+  // nothing at all.
+  const section = document.getElementById(page);
+  const target = section && !section.classList.contains('page') ? 'settings' : page;
+  const changed = currentPage !== target;
+  currentPage = target;
+  for (const item of document.querySelectorAll('main.page')) item.hidden = item.id !== target;
   for (const tab of document.querySelectorAll('.tab')) {
-    if (tab.dataset.page === page) tab.setAttribute('aria-current', 'page');
+    if (tab.dataset.page === target) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
   updateControlHighlights();
-  if (changed) window.scrollTo(0, 0);
+  if (target === 'settings' && section && !section.classList.contains('page')) {
+    // A search could be hiding the very section the link points at, so the
+    // search is cleared before scrolling to it.
+    if ($('settings-find').value) { $('settings-find').value = ''; filterSettings(); }
+    requestAnimationFrame(() => {
+      section.scrollIntoView({ block: 'start' });
+      const heading = section.querySelector('h2');
+      if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus({ preventScroll: true }); }
+    });
+  } else if (changed) window.scrollTo(0, 0);
   document.dispatchEvent(new Event('omni-selection'));
 }
 

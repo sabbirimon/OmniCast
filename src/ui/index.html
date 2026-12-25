@@ -87,11 +87,9 @@
       <button type="button" class="tab" data-page="storage">Storage</button>
       <button type="button" class="tab" data-page="captures">Capture</button>
       <button type="button" class="tab" data-page="calls">Call capture</button>
-      <button type="button" class="tab" data-page="games">Game control</button>
       <button type="button" class="tab" data-page="downloads">Downloads</button>
       <button type="button" class="tab" data-page="adb-tools">ADB tools</button>
       <button type="button" class="tab" data-page="logs">Logs</button>
-      <button type="button" class="tab" data-page="setup">Setup guide</button>
       <button type="button" class="tab" data-page="settings">Settings</button>
     </nav>
     <div class="top-action donate-toolbar"><button type="button" class="button secondary" id="wireless">Wireless manager</button><div class="donate-top">
@@ -296,40 +294,7 @@
     <section><h2>Call library</h2><p>Media and a call.json sidecar stay in your chosen computer folder. Phone copies go to Movies/OmniCast/Calls or Music/OmniCast/Calls. A failed copy can be retried here.</p><div id="call-library"></div></section>
   </main>
 
-  <main id="games" class="page subpage" hidden>
-    <div class="page-intro"><h1>Game control</h1><p>Map the buttons of a controller onto the screen of a game. Each game has its own profile, so the mapping follows the game rather than the phone.</p></div>
-    <section class="guide-card">
-      <form id="game-form">
-        <div class="options">
-          <label>Android package<select id="game-package"></select></label>
-          <label>Game name<input id="game-name" maxlength="80" autocomplete="off"></label>
-          <label>Controller<select id="game-gamepad"><option value="off">Do not forward the controller</option><option value="uhid">Forward it as a USB gamepad</option><option value="aoa">Forward it over the accessory protocol</option></select></label>
-        </div>
-        <div class="action-row">
-          <button type="button" class="button secondary" id="game-add">Add a game</button>
-          <button type="button" class="button secondary" id="game-import">Import a profile…</button>
-          <button type="button" class="button secondary" id="game-export">Export this profile</button>
-          <button type="button" class="button secondary danger" id="game-remove">Delete this profile</button>
-        </div>
-        <p id="game-status" role="status"></p>
-      </form>
-    </section>
-    <section class="guide-card">
-      <h2>Button mapping</h2>
-      <p>Choose a button, then pick what it does. A tap presses the screen at one place, a swipe drags, a key sends a button to Android, and a macro replays a recorded sequence.</p>
-      <div class="action-row">
-        <button type="button" class="button secondary" id="game-hid">Virtual keyboard &amp; mouse</button>
-        <button type="button" class="button primary" id="game-map-open">Map a button</button>
-        <button type="button" class="button secondary" id="game-macro-open">Record a macro</button>
-      </div>
-      <div id="game-mapping-list"></div>
-    </section>
-    <section class="guide-card">
-      <h2>Macros</h2>
-      <p>A macro is a sequence of taps and keys. It is played when the button it is bound to is pressed.</p>
-      <div id="game-macro-list"></div>
-    </section>
-  </main>
+
 
   <main id="downloads" class="page subpage" hidden>
     <div class="page-intro"><h1>Downloads</h1><p>Choose a quality for one video, or queue several links at their best available quality.</p></div>
@@ -516,31 +481,7 @@
     </section>
   </main>
 
-  <main id="setup" class="page subpage" hidden>
-    <div class="page-intro"><h1>Connect your Android</h1><p>Use a USB data cable or pair over the local network. An internet connection is optional.</p></div>
-    <section class="guide-card">
-      <h2>Enable Developer options</h2>
-      <div class="steps">
-        <article><span class="step-number">1</span><div class="guide-phone" aria-hidden="true"><b>Settings</b><span>Network &amp; internet</span><span>Apps</span><span class="illustration-focus">About phone ›</span></div><h3>Open About phone</h3><p>Go to <strong>Settings → About phone</strong>. On Samsung, also open <strong>Software information</strong>.</p></article>
-        <article><span class="step-number">2</span><div class="guide-phone" aria-hidden="true"><b>About phone</b><span>Android version</span><span class="illustration-focus">Build number <em>Tap × 7</em></span><span>Enter PIN if asked</span></div><h3>Tap seven times</h3><p>Tap <strong>Build number</strong> seven times. Enter the phone PIN if Android asks.</p></article>
-        <article><span class="step-number">3</span><div class="guide-phone" aria-hidden="true"><b>System</b><span>Languages</span><span>Gestures</span><span class="illustration-focus">Developer options ›</span></div><h3>Open Developer options</h3><p>Go to <strong>Settings → System → Developer options</strong>. Some phones list it directly in Settings.</p></article>
-      </div>
-    </section>
-    <div class="guide-grid">
-      <section class="guide-card">
-        <h2>Connect with USB</h2>
-        <div class="guide-phone guide-wide" aria-hidden="true"><b>Developer options</b><span class="illustration-focus">USB debugging <em>● On</em></span><span class="illustration-dialog">Allow USB debugging? <em>Allow</em></span></div>
-        <ol><li>Turn on <strong>USB debugging</strong> in Developer options.</li><li>Connect the phone to this computer with a USB data cable.</li><li>Unlock the phone and tap <strong>Allow USB debugging</strong>.</li><li>In OmniCast, select the phone and click <strong>Mirror &amp; Control</strong>.</li></ol>
-        <p>If a Windows PC needs a driver, use your phone maker’s USB driver. On Linux, make sure your user has USB access through the Android udev rules.</p>
-      </section>
-      <section class="guide-card">
-        <h2>Pair over Wi‑Fi</h2>
-        <div class="guide-phone guide-wide" aria-hidden="true"><b>Wireless debugging</b><span class="illustration-focus">Pair device with pairing code ›</span><span class="illustration-dialog">192.168.1.20:37001 <em>123456</em></span></div>
-        <ol><li>Put the phone and computer on the same local network.</li><li>On Android 11 or later, open <strong>Developer options → Wireless debugging</strong>.</li><li>Tap <strong>Pair device with pairing code</strong> and leave that screen open.</li><li>In OmniCast, open <strong>Wireless manager</strong> and enter the pairing address and six digits. For QR pairing, show an OmniCast QR code and scan it on the phone.</li></ol>
-        <p>If pairing succeeds and the phone does not appear, use <strong>Connect</strong> with the other address on the main Wireless debugging screen.</p>
-      </section>
-    </div>
-  </main>
+
 
   <main id="settings" class="page subpage" hidden>
     <div class="page-intro"><h1>Settings</h1><p>Defaults apply the next time a mirror opens.</p></div>
@@ -575,6 +516,71 @@
             <p>GitHub issues are public. Keep voucher codes, account details, and shipping addresses private.</p>
           </div>
           <p id="donate-status" role="status"></p>
+        </section>
+
+        <section class="settings-feature" id="games" aria-labelledby="games-title">
+          <h2 id="games-title" class="settings-feature-title" tabindex="-1">Game control</h2>
+
+    <div class="page-intro"><h1>Game control</h1><p>Map the buttons of a controller onto the screen of a game. Each game has its own profile, so the mapping follows the game rather than the phone.</p></div>
+    <section class="guide-card">
+      <form id="game-form">
+        <div class="options">
+          <label>Android package<select id="game-package"></select></label>
+          <label>Game name<input id="game-name" maxlength="80" autocomplete="off"></label>
+          <label>Controller<select id="game-gamepad"><option value="off">Do not forward the controller</option><option value="uhid">Forward it as a USB gamepad</option><option value="aoa">Forward it over the accessory protocol</option></select></label>
+        </div>
+        <div class="action-row">
+          <button type="button" class="button secondary" id="game-add">Add a game</button>
+          <button type="button" class="button secondary" id="game-import">Import a profile…</button>
+          <button type="button" class="button secondary" id="game-export">Export this profile</button>
+          <button type="button" class="button secondary danger" id="game-remove">Delete this profile</button>
+        </div>
+        <p id="game-status" role="status"></p>
+      </form>
+    </section>
+    <section class="guide-card">
+      <h2>Button mapping</h2>
+      <p>Choose a button, then pick what it does. A tap presses the screen at one place, a swipe drags, a key sends a button to Android, and a macro replays a recorded sequence.</p>
+      <div class="action-row">
+        <button type="button" class="button secondary" id="game-hid">Virtual keyboard &amp; mouse</button>
+        <button type="button" class="button primary" id="game-map-open">Map a button</button>
+        <button type="button" class="button secondary" id="game-macro-open">Record a macro</button>
+      </div>
+      <div id="game-mapping-list"></div>
+    </section>
+    <section class="guide-card">
+      <h2>Macros</h2>
+      <p>A macro is a sequence of taps and keys. It is played when the button it is bound to is pressed.</p>
+      <div id="game-macro-list"></div>
+    </section>
+        </section>
+
+        <section class="settings-feature" id="setup" aria-labelledby="setup-title">
+          <h2 id="setup-title" class="settings-feature-title" tabindex="-1">Setup guide</h2>
+
+    <div class="page-intro"><h1>Connect your Android</h1><p>Use a USB data cable or pair over the local network. An internet connection is optional.</p></div>
+    <section class="guide-card">
+      <h2>Enable Developer options</h2>
+      <div class="steps">
+        <article><span class="step-number">1</span><div class="guide-phone" aria-hidden="true"><b>Settings</b><span>Network &amp; internet</span><span>Apps</span><span class="illustration-focus">About phone ›</span></div><h3>Open About phone</h3><p>Go to <strong>Settings → About phone</strong>. On Samsung, also open <strong>Software information</strong>.</p></article>
+        <article><span class="step-number">2</span><div class="guide-phone" aria-hidden="true"><b>About phone</b><span>Android version</span><span class="illustration-focus">Build number <em>Tap × 7</em></span><span>Enter PIN if asked</span></div><h3>Tap seven times</h3><p>Tap <strong>Build number</strong> seven times. Enter the phone PIN if Android asks.</p></article>
+        <article><span class="step-number">3</span><div class="guide-phone" aria-hidden="true"><b>System</b><span>Languages</span><span>Gestures</span><span class="illustration-focus">Developer options ›</span></div><h3>Open Developer options</h3><p>Go to <strong>Settings → System → Developer options</strong>. Some phones list it directly in Settings.</p></article>
+      </div>
+    </section>
+    <div class="guide-grid">
+      <section class="guide-card">
+        <h2>Connect with USB</h2>
+        <div class="guide-phone guide-wide" aria-hidden="true"><b>Developer options</b><span class="illustration-focus">USB debugging <em>● On</em></span><span class="illustration-dialog">Allow USB debugging? <em>Allow</em></span></div>
+        <ol><li>Turn on <strong>USB debugging</strong> in Developer options.</li><li>Connect the phone to this computer with a USB data cable.</li><li>Unlock the phone and tap <strong>Allow USB debugging</strong>.</li><li>In OmniCast, select the phone and click <strong>Mirror &amp; Control</strong>.</li></ol>
+        <p>If a Windows PC needs a driver, use your phone maker’s USB driver. On Linux, make sure your user has USB access through the Android udev rules.</p>
+      </section>
+      <section class="guide-card">
+        <h2>Pair over Wi‑Fi</h2>
+        <div class="guide-phone guide-wide" aria-hidden="true"><b>Wireless debugging</b><span class="illustration-focus">Pair device with pairing code ›</span><span class="illustration-dialog">192.168.1.20:37001 <em>123456</em></span></div>
+        <ol><li>Put the phone and computer on the same local network.</li><li>On Android 11 or later, open <strong>Developer options → Wireless debugging</strong>.</li><li>Tap <strong>Pair device with pairing code</strong> and leave that screen open.</li><li>In OmniCast, open <strong>Wireless manager</strong> and enter the pairing address and six digits. For QR pairing, show an OmniCast QR code and scan it on the phone.</li></ol>
+        <p>If pairing succeeds and the phone does not appear, use <strong>Connect</strong> with the other address on the main Wireless debugging screen.</p>
+      </section>
+    </div>
         </section>
 
         <form id="issue-form" class="card guide-card">

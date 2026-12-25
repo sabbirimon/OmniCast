@@ -704,9 +704,11 @@
   });
 
   let visible = false;
-  // Reload when the tab opens. Device polls must not reset an edit.
+  // Reload when Settings opens. Game control is a section of Settings now, so
+  // the check is for the page that holds it. Device polls must not reset an
+  // edit, which is why this only reloads on the way in.
   document.addEventListener('omni-selection', () => {
-    if (currentPage === 'games' && !visible) void load().catch(error => say(error.message, true));
-    visible = currentPage === 'games';
+    if (currentPage === 'settings' && !visible) void load().catch(error => say(error.message, true));
+    visible = currentPage === 'settings';
   });
 })();
