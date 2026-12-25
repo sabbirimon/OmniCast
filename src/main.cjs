@@ -4216,9 +4216,17 @@ if (isTheOnlyInstance) {
     handle('storage-open-on-phone', async (key, id) => {
       const entry = storageBrowser.nodeFor(key, id);
       const target = groupTarget(key);
+      // The path comes from the phone and is only checked to be a string. A
+      // name on Android may hold a semicolon, and adb shell joins its words
+      // with spaces and hands the result to the phone's shell, so a file
+      // called "x.jpg; rm -rf /sdcard/DCIM" ran the second half as a command
+      // of its own when the file was opened. The whole command is quoted as
+      // one string instead, which is what every other handler here does, and
+      // the shell sees a single argument.
       const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-      const answer = await adb([...adbTarget(target), 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW',
-        '-d', 'file://' + entry.path, '-t', mediaType(entry.name)], { timeout: 30000 });
+      const answer = await adb([...adbTarget(target), 'shell',
+        'am start -a android.intent.action.VIEW -d ' + quote('file://' + entry.path) + ' -t ' + quote(mediaType(entry.name))],
+      { timeout: 30000 });
       if (/Error|Exception|Unable to resolve|ActivityNotFoundException/i.test(answer || ''))
         throw new Error('No app on the phone can open that file.');
       return entry.path;
