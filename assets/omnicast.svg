@@ -1,20 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <title>OmniCast</title>
+  <!--
+    The mark is a drop lying on its side: the point is at the upper left and
+    the belly is at the lower right, with one pale oval inside it.
+
+    It is flat: no rounded square behind it and no gradient across it, so the
+    same drawing works at sixteen pixels in a window title as it does at a
+    thousand in a bundle. The drop fills the canvas rather than sitting on a
+    tile, because a tile of a different colour is what made the mark read as
+    dull against a dark window.
+
+    The drop is the coral of the reference and the oval is a paler tint of the
+    same hue. The oval sits where the light would catch a rounded surface,
+    which is what gives a flat shape its volume.
+  -->
   <defs>
-    <linearGradient id="background" x2="1" y2="1">
-      <stop stop-color="#b04a0e"/>
-      <stop offset="1" stop-color="#4a1d06"/>
-    </linearGradient>
-    <linearGradient id="edge" x2="0" y2="1">
-      <stop stop-color="#f0913c"/>
-      <stop offset="1" stop-color="#7d3d10"/>
-    </linearGradient>
+    <clipPath id="drop">
+      <!-- Drawn pointing straight up, then turned by the group below.
+           The point is sharp because both sides leave it heading almost
+           straight down and only spread afterwards, which gives an angle of
+           about twenty degrees at the tip. The belly is a circle of radius
+           36, so the drop is markedly longer than it is wide. -->
+      <path d="M 64 2
+               C 68 36, 100 58, 100 90
+               A 36 36 0 0 1 28 90
+               C 28 58, 60 36, 64 2
+               Z"/>
+    </clipPath>
   </defs>
-  <rect x="6.5" y="6.5" width="115" height="115" rx="27.5" fill="url(#background)" stroke="url(#edge)"/>
-  <path d="M68 75H35a8 8 0 0 1-8-8V42a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v8M39 88h27" fill="none" stroke="#fff7ee" stroke-width="8" stroke-linecap="round"/>
-  <rect x="77" y="59" width="25" height="42" rx="7" fill="#5c2609" stroke="#ffb469" stroke-width="7"/>
-  <path d="M87 92h5" stroke="#ffd9ae" stroke-width="3" stroke-linecap="round"/>
-  <path d="m50 47 12 8-12 8z" fill="#fff7ee"/>
-  <rect x="96" y="28" width="6" height="6" rx="2" fill="#ffd9ae"/>
-  <rect x="103" y="38" width="5" height="5" rx="1.5" fill="#ffb469"/>
+
+  <!-- Turned so the point leans to the upper left, the way the reference does. -->
+  <g transform="rotate(-40 64 64)">
+    <g clip-path="url(#drop)">
+      <rect width="128" height="128" fill="#f0563a"/>
+      <ellipse cx="51" cy="70" rx="13" ry="7.5"
+               transform="rotate(-22 51 70)" fill="#ffc9b8"/>
+    </g>
+  </g>
 </svg>
