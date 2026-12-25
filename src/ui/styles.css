@@ -515,18 +515,29 @@ body{grid-template-rows:auto 1fr auto auto}
 .catalog-export-row span {font-size:12px;color:var(--muted,#9fb3c1)}
 
 .donate-toolbar,.donate-top {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(110deg,#00d5cc,#00d0ea,#00c9ff,#3abeff,#6fb6fe,#8bafff,#a2a8fe,#b89ffe,#d190ff,#ec81f2,#fd7ad6,#ff81b6,#fe879c,#ff8a83,#ff8d65,#ff9139,#fb9600,#e8a400,#ceb100,#afbd00,#88c72a,#52cf5e,#00d486,#00d6aa,#00d5cc);background-size:200% 100%;animation:donate-gradient 6s linear infinite,donate-glow 2.6s ease-in-out infinite alternate}
-/* The colours are 24 even steps round the hue wheel, not hand-picked. A
-   hand-picked list reads as bands: seven colours put up to 153 degrees between
-   neighbours, and past about 90 the eye sees an edge rather than a blend. At
-   15 degrees a step is roughly thirteen pixels on this button, which is too
-   small to see. The steps are generated in OKLCH at one lightness, so no band
-   is brighter or darker than the next, and each one is pulled back only as far
-   as the display gamut requires. Text stays at 7.97:1 on every colour. */
+/* The Donate button. Four registered custom properties drive one gradient:
+   --h0 where the colour wheel starts, --c how vivid it is, --a the direction
+   of the sweep, --w how many degrees the wheel covers. They are registered
+   as <number> and <angle> so the browser can interpolate them, which is what
+   lets the whole gradient morph instead of cutting between two pictures.
+
+   The wheel always covers exactly 360 degrees, so the first stop and the last
+   are the same colour and the loop has no seam. Randomising the span instead
+   was tried and broke that: the wrap became visible as a hard edge.
+   Nothing about the seam depends on --h0, --c or --a, so those are free to
+   change while the animation runs.
+
+   A 110deg sweep on a box twice as wide as it is tall tiles cleanly, which
+   was checked at 70, 90, 100, 110 and 135 degrees. A colour step is 15
+   degrees, roughly thirteen pixels here, too small to see as a band. */
+@property --h0 { syntax: "<number>"; inherits: false; initial-value: 190; }
+@property --c { syntax: "<number>"; inherits: false; initial-value: 0.118; }
+@property --a { syntax: "<angle>"; inherits: false; initial-value: 110deg; }
+.donate-highlight {border:1px solid #edbbff;border-radius:8px;padding:7px 12px;font-weight:700;color:#13101e;background:linear-gradient(var(--a),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.041666666666666664)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.08333333333333333)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.125)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.16666666666666666)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.20833333333333334)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.25)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.2916666666666667)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.3333333333333333)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.375)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.4166666666666667)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.4583333333333333)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.5)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.5416666666666666)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.5833333333333334)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.625)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.6666666666666666)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.7083333333333334)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.75)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.7916666666666666)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.8333333333333334)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.875)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.9166666666666666)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 0.9583333333333334)),oklch(0.76 var(--c) calc(var(--h0) + 360 * 1)));background-size:200% 100%;animation:donate-gradient 6s linear infinite,donate-glow 2.6s ease-in-out infinite alternate;transition:--h0 1.6s ease,--c 1.6s ease,--a 1.6s ease}
 @keyframes donate-gradient {to {background-position:200% 0}}
-@keyframes donate-glow {from {box-shadow:0 0 0 0 #00d5cc00,0 0 9px 1px #00d5ccaa} to {box-shadow:0 0 0 2px #ec81f255,0 0 24px 6px #ec81f2cc}}
+@keyframes donate-glow {from {box-shadow:0 0 0 0 oklch(0.76 var(--c) var(--h0) / 0),0 0 9px 1px oklch(0.76 var(--c) var(--h0) / .67)} to {box-shadow:0 0 0 2px oklch(0.76 var(--c) calc(var(--h0) + 180) / .33),0 0 24px 6px oklch(0.76 var(--c) calc(var(--h0) + 180) / .8)}}
 .donate-highlight:hover {filter:brightness(1.12) saturate(1.15)}
-@media (prefers-reduced-motion:reduce) {.donate-highlight {animation:none}}
+@media (prefers-reduced-motion:reduce) {.donate-highlight {animation:none;transition:none}}
 .donate-mini {display:inline-flex;padding:0;border:1px solid #aebfca;border-radius:5px;background:white}
 .donate-mini img,#donation-dialog img {display:block;image-rendering:pixelated;background:#fff;border-radius:4px}
 #donation-dialog {max-width:calc(100vw - 24px)}
