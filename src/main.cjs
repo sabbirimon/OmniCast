@@ -4682,6 +4682,12 @@ if (isTheOnlyInstance) {
           options = { ...options, stream: { ...options.stream, url: '' } };
         } else if (url || privateStreamDestination?.platform !== platform) privateStreamDestination = undefined;
       }
+      // The lock's choices are merged over the ones already stored. The page
+      // sends only the kind, the mode and the idle time, and a wholesale
+      // replace wrote enabled:false and biometric:false into the file while
+      // the lock itself was still on, so a later start read a file that said
+      // the lock was off and a biometric that had been turned on was lost.
+      if (options?.appLock) options = { ...options, appLock: { ...settings.appLock, ...options.appLock } };
       const updated = saveSettings(options || {});
       if (autoChanged && !workerOnly) openUsbWireless().preferenceChanged();
       // The choices of the lock are kept in the lock itself as well, so that
@@ -4700,7 +4706,13 @@ if (isTheOnlyInstance) {
       // the page goes back to the colours it was drawn with.
       streamKey = '';
       privateStreamDestination = undefined;
-      const updated = saveSettings({ ...defaults, currentStream: settings.stream });
+      // The lock is left as it is. Whether it is on and whether a biometric
+      // opens it belong to the lock, which has its own way of turning them
+      // off, and the comment at the top of the lock's start-up says a reset
+      // of the settings must not throw the secret away. Writing the defaults
+      // over them left the file saying the lock was off while the lock was
+      // still on, and a biometric that had been turned on was lost.
+      const updated = saveSettings({ ...defaults, appLock: settings.appLock, currentStream: settings.stream });
       applyTheme();
       publish();
       return updated;

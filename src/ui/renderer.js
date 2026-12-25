@@ -2711,7 +2711,16 @@ async function launch(action) {
   renderDetail();
   const record = action === 'record' ? 'video' : action === 'recordAudio' ? 'audio' : '';
   const special = record === 'audio' ? {} : config.source !== 'screen' ? { webcam: advanced.webcam } : advanced;
-  await invoke(window.omni.start(phone.key, route.kind, { ...config, ...special, record, goLive: action === 'goLive', viewOnly: action === 'view' || action === 'goLive' }));
+  // Only the options a mirror owns are sent.
+  //
+  // config is the whole of the preferences copied in from the state, and the
+  // preferences always carry a capture section. Sending that section asked
+  // the main process for a camera capture, and the main process refuses to
+  // start a live broadcast when a capture is asked for, so Go live failed
+  // every time with a message about the phone screen. rememberMirror already
+  // builds the options this way, and this is the same list.
+  const options = Object.fromEntries(Object.keys(mirrorDefaults).map(name => [name, config[name]]));
+  await invoke(window.omni.start(phone.key, route.kind, { ...options, ...special, record, goLive: action === 'goLive', viewOnly: action === 'view' || action === 'goLive' }));
   pendingSessions.delete(id);
   renderDetail();
 }

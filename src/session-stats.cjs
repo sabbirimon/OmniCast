@@ -62,8 +62,13 @@ function resolution(options) {
 }
 
 // The frame rate of a session.
+//
+// The preferences keep the frame rate and the bitrate as the strings the
+// menus use, so "60" and 60 both have to work. Number.isFinite("60") is
+// false, and with it both rows were left out of the statistics while the
+// panel that says what was measured still showed them.
 function frameRate(options) {
-  const fps = options?.fps;
+  const fps = Number(options?.fps);
   if (!Number.isFinite(fps) || fps <= 0) return '';
   return Math.round(fps) + ' fps';
 }
@@ -73,7 +78,7 @@ function frameRate(options) {
 // The phone's encoder decides what it really uses, so this is the request
 // and not the result. The measured rate in the panel is the result.
 function bitRate(options) {
-  const bits = options?.bitRate;
+  const bits = Number(options?.bitRate);
   if (!Number.isFinite(bits) || bits <= 0) return '';
   return Math.round(bits) + ' Mb/s';
 }
