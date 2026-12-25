@@ -323,6 +323,7 @@ const failures = [];
 const connectionProblems = [];
 const connectionContext = require('./connection-context.cjs');
 const usbEvidence = require('./usb-evidence.cjs');
+const usbLink = require('./usb-link.cjs');
 let nextProblemId = 0, dismissedProblem = 0;
 // The recent notices of the app.
 //
@@ -824,8 +825,15 @@ function logConnection(problem, state = '', detail = '', phone = null, route = n
         if (diagnosis) Object.assign(entry, diagnosis);
         else entry.title = 'USB disconnected · Cause unknown';
         entry.summary = entry.title;
-        log('USB warning', [entry.deviceLabel, entry.routeLabel, entry.title, entry.detail].filter(Boolean).join(' · '));
-        publish();
+        // What the cable was carrying when the connection went. The log says
+        // that a device went away; it does not say whether the link was ever
+        // fast enough for a mirror, and that is the part a person cannot see.
+        usbLink.read(route.usbPath || route.path, (link) => {
+          if (!connectionProblems.includes(entry)) return;
+          if (link) entry.detail = [entry.detail, link.advice].filter(Boolean).join(' · ');
+          log('USB warning', [entry.deviceLabel, entry.routeLabel, entry.title, entry.detail].filter(Boolean).join(' · '));
+          publish();
+        });
       });
     }
     return entry;
