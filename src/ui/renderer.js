@@ -956,41 +956,6 @@ function revealSettingsCard(card) {
   }
 }
 $('settings-find').addEventListener('input',filterSettings);
-// The panel for letting an outside program drive the phones.
-//
-// It is off until a person turns it on, because it opens a port that can tap,
-// type and open apps with no further asking. The page shows the state the main
-// process reports rather than the state of the form, so it cannot say "off"
-// while the port is listening.
-function agentSection() {
-  const agent = state.agent || { enabled: false, listening: false, stopped: false, actions: 0 };
-  const port = state.settings?.agentPort || 8765;
-  const rows = [];
-  if (agent.listening) {
-    rows.push('<p class="agent-line"><strong>Listening</strong> on ' + esc(agent.url || ('http://127.0.0.1:' + agent.port + '/mcp')) + ' · ' + agent.actions + ' action(s) taken.</p>');
-    if (agent.stopped) {
-      rows.push('<p class="agent-line agent-stopped"><strong>Stopped.</strong> ' + esc(agent.reason || '') + ' Every action is refused until you resume it.</p>');
-    }
-    rows.push('<div class="action-row">'
-      + (agent.stopped
-        ? '<button type="button" class="button primary" data-agent-resume>Resume agent</button>'
-        : '<button type="button" class="button secondary" data-agent-halt>Stop agent now</button>')
-      + '<button type="button" class="button secondary" data-agent-config>Show connection details</button>'
-      + '<button type="button" class="button secondary" data-agent-off>Turn off</button></div>');
-  } else if (agent.error) {
-    rows.push('<p class="agent-line agent-stopped"><strong>Could not start.</strong> ' + esc(agent.error) + '</p>');
-  }
-  return '<section class="guide-card" id="agent-control"><h2>Agent control</h2>'
-    + '<p>Let an AI agent or a script drive your phones the way a person does: it reads the screen as a numbered list of controls, then taps, types and swipes. Any MCP client can connect, such as Claude Code or Cursor.</p>'
-    + '<p><strong>It acts without asking you.</strong> It can send messages, make payments and delete things. The only guard is the stop button here, and the agent cannot clear it — once stopped, it stays stopped until you resume it.</p>'
-    + check('Let an agent drive the phones', 'agentEnabled')
-    + '<div class="options"><label>Port<input name="agentPort" type="number" min="1024" max="65535" step="1" value="' + esc(port) + '"></label></div>'
-    + '<p>It listens on this computer only, never on the network, and every call needs a token kept in a file only you can read. Password fields on the phone are never listed for it to see or type into.</p>'
-    + rows.join('')
-    + '<pre class="agent-config" id="agent-config" hidden></pre>'
-    + '</section>';
-}
-
 function settingsForm() {
   const saved = state.settings;
   if (!saved) return;
@@ -1057,7 +1022,6 @@ function settingsForm() {
     + '<p id="stream-platform-note">' + esc(streamPlatformNote()) + '</p>'
     + streamCustomSiteFields()
     + '<p>Save your destination, then choose Go live on the Devices page. A private endpoint or stream key lasts for this app session.</p></section>'
-    + agentSection()
     + autoPullSection()
     + advancedFlagsSection()
     + '<div class="settings-save action-row"><span id="settings-status" role="status">Saved defaults</span><button class="button primary" type="submit">Save settings</button>'
@@ -3549,10 +3513,6 @@ $('settings-form').addEventListener('submit', async (event) => {
   delete values.appLockIdleMinutes;
   delete values.appLockSecret;
 
-  // The agent. Only the switch and the port are settings; the buttons act
-  // straight away through their own calls, so they are not form fields.
-  values.agentEnabled = Boolean(values.agentEnabled);
-  values.agentPort = Number(values.agentPort) || 8765;
 
   const result = await invoke(window.omni.settings(values));
   if (result) {
@@ -3568,54 +3528,9 @@ $('settings-form').addEventListener('submit', async (event) => {
     if (keyField) keyField.value = '';
     Object.assign(config, result.result);
     renderDetail();
-    // The save may have started or stopped the port, so the panel is redrawn
-    // from the state the main process reports rather than from the form.
-    // This only reads: it must never turn the agent on, or saving with the
-    // switch off would start it anyway.
-    const agentNow = await invoke(window.omni.agentStatus().catch(() => null));
-    if (agentNow) state.agent = agentNow;
     $('settings-status').textContent = 'Settings saved';
     showNotice('Settings saved. They apply to the next mirror.');
   }
-});
-
-// The agent buttons act at once and then redraw from what the main process
-// says, so the page can never show a state the port is not actually in.
-//
-// Stop is deliberately not a form field: it has to work while the form is
-// unsaved, because the moment a person wants it is not the moment to ask them
-// to press Save first.
-document.addEventListener('click', async (event) => {
-  const button = event.target.closest('[data-agent-resume], [data-agent-halt], [data-agent-config], [data-agent-off]');
-  if (!button) return;
-  const kind = button.dataset.agentResume ? 'resume' : button.dataset.agentHalt ? 'halt' : button.dataset.agentConfig ? 'config' : 'off';
-  button.disabled = true;
-  try {
-    if (kind === 'config') {
-      const box = $('agent-config');
-      const config = await invoke(window.omni.agentConfig());
-      if (!config) { showNotice('Turn the agent on first, then show the details.'); return; }
-      box.textContent = JSON.stringify(config, null, 2);
-      box.hidden = false;
-      return;
-    }
-    const status = await invoke(window.omni[{
-      resume: 'agentResume', halt: 'agentHalt', off: 'agentStopServer',
-    }[kind]]());
-    if (status) {
-      state.agent = status;
-      // Turning it off must also untick the box, or the page would offer to
-      // start something the main process has just closed.
-      const toggle = document.querySelector('#agent-control input[name="agentEnabled"]');
-      if (toggle && kind === 'off') toggle.checked = false;
-      settingsForm();
-      showNotice({
-        resume: 'Agent resumed. It can act on the phones again.',
-        halt: 'Agent stopped. It cannot act again until you resume it.',
-        off: 'Agent turned off and the port is closed.',
-      }[kind]);
-    }
-  } finally { button.disabled = false; }
 });
 
 $('controls-form').addEventListener('submit', (event) => {
